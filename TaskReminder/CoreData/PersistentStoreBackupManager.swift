@@ -1,0 +1,216 @@
+import Foundation
+import CoreData
+
+enum PersistentStoreBackupError: LocalizedError {
+    case incompatibleStore
+    case backupVerificationFailed(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .incompatibleStore:
+            return "The existing TaskReminder database is not compatible with a known model version. It was left unchanged."
+        case .backupVerificationFailed(let message):
+            return "The pre-upgrade TaskReminder database backup could not be verified: \(message)"
+        }
+    }
+}
+
+struct PersistentStoreBackupManager {
+    private let fileManager: FileManager
+
+    init(fileManager: FileManager = .default) {
+        self.fileManager = fileManager
+    }
+
+    /// Creates and verifies a snapshot before the additive V4 migration.
+    @discardableResult
+    func createVerifiedPreV4BackupIfNeeded(
+        sourceURL: URL = CoreDataStack.productionStoreURL,
+        now: Date = Date()
+    ) throws -> URL? {
+        guard fileManager.fileExists(atPath: sourceURL.path) else { return nil }
+        let metadata = try NSPersistentStoreCoordinator.metadataForPersistentStore(
+            ofType: NSSQLiteStoreType,
+            at: sourceURL,
+            options: nil
+        )
+        let v4Model = CoreDataStack.makeManagedObjectModel(version: .v4)
+        if v4Model.isConfiguration(withName: nil, compatibleWithStoreMetadata: metadata) {
+            return nil
+        }
+        let knownModels: [NSManagedObjectModel] = [
+            CoreDataStack.makeManagedObjectModel(version: .v3),
+            CoreDataStack.makeManagedObjectModel(version: .v2),
+            CoreDataStack.makeManagedObjectModel(version: .v1),
+            CoreDataStack.makeLegacyPreTransferManagedObjectModel()
+        ]
+        guard let sourceModel = knownModels.first(where: {
+            $0.isConfiguration(withName: nil, compatibleWithStoreMetadata: metadata)
+        }) else {
+            throw PersistentStoreBackupError.incompatibleStore
+        }
+
+        let backupDirectory = sourceURL.deletingLastPathComponent()
+            .appendingPathComponent("Backups", isDirectory: true)
+        try fileManager.createDirectory(at: backupDirectory, withIntermediateDirectories: true)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let backupURL = backupDirectory.appendingPathComponent(
+            "TaskReminder-pre-v4-\(formatter.string(from: now)).sqlite"
+        )
+
+        let copyingCoordinator = NSPersistentStoreCoordinator(managedObjectModel: sourceModel)
+        try copyingCoordinator.replacePersistentStore(
+            at: backupURL,
+            destinationOptions: nil,
+            withPersistentStoreFrom: sourceURL,
+            sourceOptions: [NSReadOnlyPersistentStoreOption: true],
+            ofType: NSSQLiteStoreType
+        )
+        do {
+            let verifier = NSPersistentStoreCoordinator(managedObjectModel: sourceModel)
+            let store = try verifier.addPersistentStore(
+                ofType: NSSQLiteStoreType,
+                configurationName: nil,
+                at: backupURL,
+                options: [NSReadOnlyPersistentStoreOption: true]
+            )
+            try verifier.remove(store)
+        } catch {
+            throw PersistentStoreBackupError.backupVerificationFailed(error.localizedDescription)
+        }
+        return backupURL
+    }
+
+    /// Creates and reopens a Core Data-aware snapshot before the additive V3 migration. Release 5
+    /// normally sees V2, but recognizing V1 lets an older installation roll forward safely too.
+    @discardableResult
+    func createVerifiedPreV3BackupIfNeeded(
+        sourceURL: URL = CoreDataStack.productionStoreURL,
+        now: Date = Date()
+    ) throws -> URL? {
+        guard fileManager.fileExists(atPath: sourceURL.path) else { return nil }
+        let metadata = try NSPersistentStoreCoordinator.metadataForPersistentStore(
+            ofType: NSSQLiteStoreType,
+            at: sourceURL,
+            options: nil
+        )
+        let v3Model = CoreDataStack.makeManagedObjectModel(version: .v3)
+        if v3Model.isConfiguration(withName: nil, compatibleWithStoreMetadata: metadata) {
+            return nil
+        }
+        let knownModels = [
+            CoreDataStack.makeManagedObjectModel(version: .v2),
+            CoreDataStack.makeManagedObjectModel(version: .v1),
+            CoreDataStack.makeLegacyPreTransferManagedObjectModel()
+        ]
+        guard let sourceModel = knownModels.first(where: {
+            $0.isConfiguration(withName: nil, compatibleWithStoreMetadata: metadata)
+        }) else {
+            throw PersistentStoreBackupError.incompatibleStore
+        }
+
+        let backupDirectory = sourceURL.deletingLastPathComponent()
+            .appendingPathComponent("Backups", isDirectory: true)
+        try fileManager.createDirectory(at: backupDirectory, withIntermediateDirectories: true)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let backupURL = backupDirectory.appendingPathComponent(
+            "TaskReminder-pre-v3-\(formatter.string(from: now)).sqlite"
+        )
+
+        let copyingCoordinator = NSPersistentStoreCoordinator(managedObjectModel: sourceModel)
+        try copyingCoordinator.replacePersistentStore(
+            at: backupURL,
+            destinationOptions: nil,
+            withPersistentStoreFrom: sourceURL,
+            sourceOptions: [NSReadOnlyPersistentStoreOption: true],
+            ofType: NSSQLiteStoreType
+        )
+        do {
+            let verifier = NSPersistentStoreCoordinator(managedObjectModel: sourceModel)
+            let store = try verifier.addPersistentStore(
+                ofType: NSSQLiteStoreType,
+                configurationName: nil,
+                at: backupURL,
+                options: [NSReadOnlyPersistentStoreOption: true]
+            )
+            try verifier.remove(store)
+        } catch {
+            throw PersistentStoreBackupError.backupVerificationFailed(error.localizedDescription)
+        }
+        return backupURL
+    }
+
+    /// Creates a Core Data-aware snapshot before the first V1 -> V2 migration. If the
+    /// source is new, absent, or already V2-compatible, this is a no-op.
+    @discardableResult
+    func createVerifiedPreV2BackupIfNeeded(
+        sourceURL: URL = CoreDataStack.productionStoreURL,
+        now: Date = Date()
+    ) throws -> URL? {
+        guard fileManager.fileExists(atPath: sourceURL.path) else { return nil }
+
+        let metadata = try NSPersistentStoreCoordinator.metadataForPersistentStore(
+            ofType: NSSQLiteStoreType,
+            at: sourceURL,
+            options: nil
+        )
+        let v2Model = CoreDataStack.makeManagedObjectModel(version: .v2)
+        if v2Model.isConfiguration(withName: nil, compatibleWithStoreMetadata: metadata) {
+            return nil
+        }
+        let v1Models = [
+            CoreDataStack.makeManagedObjectModel(version: .v1),
+            CoreDataStack.makeLegacyPreTransferManagedObjectModel()
+        ]
+        guard let sourceModel = v1Models.first(where: {
+            $0.isConfiguration(withName: nil, compatibleWithStoreMetadata: metadata)
+        }) else {
+            throw PersistentStoreBackupError.incompatibleStore
+        }
+
+        let backupDirectory = sourceURL.deletingLastPathComponent()
+            .appendingPathComponent("Backups", isDirectory: true)
+        try fileManager.createDirectory(
+            at: backupDirectory,
+            withIntermediateDirectories: true
+        )
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let backupURL = backupDirectory
+            .appendingPathComponent("TaskReminder-pre-v2-\(formatter.string(from: now)).sqlite")
+
+        let copyingCoordinator = NSPersistentStoreCoordinator(managedObjectModel: sourceModel)
+        try copyingCoordinator.replacePersistentStore(
+            at: backupURL,
+            destinationOptions: nil,
+            withPersistentStoreFrom: sourceURL,
+            sourceOptions: [NSReadOnlyPersistentStoreOption: true],
+            ofType: NSSQLiteStoreType
+        )
+
+        do {
+            let verifier = NSPersistentStoreCoordinator(managedObjectModel: sourceModel)
+            let store = try verifier.addPersistentStore(
+                ofType: NSSQLiteStoreType,
+                configurationName: nil,
+                at: backupURL,
+                options: [NSReadOnlyPersistentStoreOption: true]
+            )
+            try verifier.remove(store)
+        } catch {
+            throw PersistentStoreBackupError.backupVerificationFailed(
+                error.localizedDescription
+            )
+        }
+        return backupURL
+    }
+}

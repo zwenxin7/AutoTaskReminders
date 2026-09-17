@@ -1,0 +1,58 @@
+{
+  "colors": {
+    "primaryRed": "#FF3B30",
+    "primaryBlue": "#007AFF",
+    "primaryGreen": "#34C759",
+    "primaryOrange": "#FF9500",
+    "primaryYellow": "#FFCC00",
+    "background": "#F5F5F7",
+    "cardBackground": "#FFFFFF",
+    "borderColor": "#E5E5EA",
+    "textPrimary": "#1C1C1E",
+    "textSecondary": "#8E8E93",
+    "urgentBadge": "#FF3B30",
+    "habitBadge": "#34C759",
+    "darkBackground": "#1C1C1E",
+    "darkCardBackground": "#2C2C2E",
+    "darkBorderColor": "#3A3A3C",
+    "darkTextPrimary": "#F5F5F7",
+    "darkTextSecondary": "#98989D"
+  },
+  "typography": {
+    "title": { "size": 20, "weight": "bold" },
+    "subtitle": { "size": 16, "weight": "semibold" },
+    "body": { "size": 14, "weight": "regular" },
+    "caption": { "size": 12, "weight": "regular" },
+    "badge": { "size": 11, "weight": "medium" },
+    "timer": { "size": 18, "weight": "monospaced" }
+  },
+  "spacing": {
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "xl": 24,
+    "xxl": 32
+  },
+  "cornerRadius": {
+    "window": 16,
+    "card": 12,
+    "button": 8,
+    "badge": 6,
+    "input": 6
+  },
+  "animation": {
+    "springResponse": 0.3,
+    "springDamping": 0.7,
+    "celebrationDuration": 3.0,
+    "fadeInDuration": 0.25
+  },
+  "windowSizes": {
+    "alertPopup": { "width": 520, "height": 380 },
+    "miniProgress": { "width": 280, "height": 200 },
+    "miniProgressExpanded": { "width": 280, "height": 400 },
+    "settings": { "width": 650, "height": 500 },
+    "habitForm": { "width": 420, "height": 400 },
+    "taskForm": { "width": 400, "height": 280 }
+  }
+}

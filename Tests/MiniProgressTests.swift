@@ -1,0 +1,155 @@
+import Foundation
+@testable import TaskReminder
+
+struct MiniProgressTests {
+    @MainActor
+    static func runAll() -> (passed: Int, failed: Int) {
+        var passed = 0
+        var failed = 0
+
+        func assert(_ condition: Bool, _ name: String) {
+            if condition {
+                passed += 1
+            } else {
+                failed += 1
+                print("FAIL: \(name)")
+            }
+        }
+
+        let session = ProgressSession(
+            startTime: Date(timeIntervalSince1970: 100),
+            endTime: nil,
+            startProgress: 0.2,
+            endProgress: nil,
+            note: ""
+        )
+        let item = MiniProgressItem(
+            id: "mini-task",
+            title: "Mini task",
+            progress: 0.2,
+            elapsedTime: 120,
+            isPaused: false,
+            estimatedMinutes: 30,
+            notes: "",
+            sessions: [session],
+            type: .task
+        )
+
+        let updated = MiniProgressController.itemByUpdatingProgress(item, progress: 0.65)
+        assert(updated.progress == 0.65, "Mini progress should update to the selected value")
+        assert(updated.sessions.last?.endProgress == 0.65, "Mini progress should update its active session")
+
+        let clampedLow = MiniProgressController.itemByUpdatingProgress(item, progress: -1)
+        let clampedHigh = MiniProgressController.itemByUpdatingProgress(item, progress: 2)
+        assert(clampedLow.progress == 0, "Mini progress should clamp values below zero")
+        assert(clampedHigh.progress == 1, "Mini progress should clamp values above 100 percent")
+
+        let noteDate = Date(timeIntervalSince1970: 200)
+        let withNote = MiniProgressController.itemByAddingNote(
+            updated,
+            note: "  Draft completed  ",
+            progress: 0.7,
+            at: noteDate
+        )
+        assert(withNote.noteHistory?.count == 1, "Mini progress should append progress notes")
+        assert(withNote.noteHistory?.first?.note == "Draft completed", "Progress notes should be trimmed")
+        assert(withNote.noteHistory?.first?.progress == 0.7, "Progress notes should capture the current slider percentage")
+        assert(withNote.noteHistory?.first?.timestamp == noteDate, "Progress notes should capture their timestamp")
+
+        let finished = MiniProgressController.itemByFinishingSession(
+            withNote,
+            progress: 0.7,
+            at: Date(timeIntervalSince1970: 300)
+        )
+        assert(finished.progress == 0.7, "That's It for Now should save unfinished progress")
+        assert(finished.sessions.last?.endProgress == 0.7, "That's It for Now should close the current session")
+        assert(finished.sessions.last?.endTime == Date(timeIntervalSince1970: 300), "Ending a session should save its end time")
+        let finishedAtOneHundred = MiniProgressController.itemByFinishingSession(item, progress: 1.0)
+        assert(finishedAtOneHundred.progress < 1.0, "That's It for Now should never complete a task")
+
+        var acceptanceCalls = 0
+        let rejected = MiniProgressController.isDurablyAccepted(
+            id: item.id,
+            item: updated,
+            by: { _, _ in
+                acceptanceCalls += 1
+                return false
+            }
+        )
+        assert(!rejected, "Mini progress must retain its prior UI state when persistence rejects an update")
+        assert(acceptanceCalls == 1, "Mini progress should cross the durable acceptance boundary exactly once")
+
+        var pausedItem = updated
+        pausedItem.id = "paused-task"
+        pausedItem.title = "Paused task"
+        pausedItem.isPaused = true
+        var overtimeItem = updated
+        overtimeItem.id = "overtime-habit"
+        overtimeItem.title = "Overtime habit"
+        overtimeItem.elapsedTime = 4_000
+        overtimeItem.estimatedMinutes = 30
+        overtimeItem.type = .habit
+        let petState = MiniProgressPetState(items: [updated, pausedItem, overtimeItem])
+        assert(petState.taskCount == 3, "The shared companion should represent every active item")
+        assert(petState.hasRunningTask, "The companion should report when at least one item is running")
+        assert(!petState.allTasksPaused, "A mixed companion state should not report every item as paused")
+        assert(petState.hasOvertimeTask, "The companion should expose overtime state")
+        assert(
+            petState.tasks.map(\.id) == [updated.id, pausedItem.id, overtimeItem.id],
+            "Companion progress segments should preserve stable task order"
+        )
+        assert(
+            MiniProgressPetState(items: [pausedItem]).allTasksPaused,
+            "A paused-only companion should expose its paused state"
+        )
+        assert(
+            MiniProgressPetState.formatTime(3_661) == "1:01:01",
+            "Companion elapsed time should use the full hour format"
+        )
+        assert(
+            MiniProgressLayout.petIconSize.width == 56 && MiniProgressLayout.petIconSize.height == 56,
+            "The passive companion should remain a 56 point icon"
+        )
+        let screenFrame = NSRect(x: 100, y: 50, width: 1_000, height: 700)
+        let petFrame = MiniProgressLayout.bottomRightFrame(
+            in: screenFrame,
+            size: MiniProgressLayout.petIconSize
+        )
+        assert(
+            petFrame.maxX == screenFrame.maxX - MiniProgressLayout.screenMargin &&
+                petFrame.minY == screenFrame.minY + MiniProgressLayout.screenMargin,
+            "The companion should remain inside the current screen's bottom-right margin"
+        )
+
+        var mainTask = TaskItem(
+            id: item.id,
+            title: item.title,
+            reminderID: item.id,
+            progress: item.progress
+        )
+        mainTask.progress = updated.progress
+        mainTask.mergeProgressNotes(withNote.noteHistory ?? [])
+        let engine = ReminderSyncEngine()
+        engine.allTasks = [TaskItem(id: item.id, title: item.title, reminderID: item.id, progress: item.progress)]
+        _ = engine.applyTaskToInMemoryStore(mainTask, status: .inProgress, isCompleted: false)
+        assert(
+            engine.allTasks.first(where: { $0.id == item.id })?.progress == 0.65,
+            "Mini progress updates should immediately refresh the main task record"
+        )
+        assert(
+            engine.allTasks.first(where: { $0.id == item.id })?.progressNotes.first?.note == "Draft completed",
+            "Mini progress notes should immediately refresh the main task record"
+        )
+
+        var deduplicatedTask = mainTask
+        deduplicatedTask.mergeProgressNotes(withNote.noteHistory ?? [])
+        assert(deduplicatedTask.progressNotes.count == 1, "Repeated mini callbacks should not duplicate progress notes")
+
+        let originalTask = TaskItem(id: "same-id", progress: 0.2)
+        let changedTask = TaskItem(id: "same-id", progress: 0.6)
+        assert(originalTask != changedTask, "Task changes with the same ID should still refresh SwiftUI")
+
+        print("MiniProgressTests: \(passed)/\(passed + failed) passed")
+        return (passed, failed)
+    }
+}

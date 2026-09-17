@@ -1,0 +1,26 @@
+# Xcode
+*.xcuserdata
+*.xcworkspace/xcuserdata
+build/
+DerivedData/
+*.xcresult
+
+# SPM
+.build/
+Packages/
+
+# macOS
+.DS_Store
+.Spotlight-V100
+.Trashes
+
+# User-specific
+*.mode1v3
+*.mode2v3
+*.pbxuser
+!default.pbxuser
+!default.mode1v3
+!default.mode2v3
+# Packaged releases
+release/
+.swiftpm/

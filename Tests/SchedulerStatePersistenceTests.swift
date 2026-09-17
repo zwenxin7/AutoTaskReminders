@@ -1,0 +1,325 @@
+import XCTest
+@testable import TaskReminder
+
+final class SchedulerStatePersistenceTests: XCTestCase {
+    private let calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        return calendar
+    }()
+
+    func testSnapshotRolloverClearsOnlyDayScopedState() throws {
+        let dayOne = try date(year: 2026, month: 8, day: 20, hour: 14)
+        let dayTwo = try date(year: 2026, month: 8, day: 21, hour: 9)
+        let habitID = UUID()
+        let popupTime = dayOne.addingTimeInterval(-600)
+        let habitReminderTime = dayOne.addingTimeInterval(-300)
+        var snapshot = SchedulerSnapshot(
+            dailyStateDate: dayOne,
+            taskSnoozeDeadlines: ["task-a": dayTwo],
+            taskLastPopupTimes: ["task-a": popupTime],
+            pendingClassificationTaskIDs: ["task-b", "task-a", "task-b", ""],
+            habitLastReminderTimes: [habitID.uuidString.lowercased(): habitReminderTime],
+            habitSkippedTodayIDs: [habitID.uuidString, habitID.uuidString.lowercased(), "bad-id"]
+        )
+
+        snapshot.normalize(for: dayTwo, calendar: calendar)
+
+        XCTAssertTrue(snapshot.taskSnoozeDeadlines.isEmpty)
+        XCTAssertTrue(snapshot.habitSkippedTodayIDs.isEmpty)
+        XCTAssertEqual(snapshot.taskLastPopupTimes, ["task-a": popupTime])
+        XCTAssertEqual(snapshot.pendingClassificationTaskIDs, ["task-b", "task-a"])
+        XCTAssertEqual(snapshot.habitLastReminderTimes, [habitID.uuidString: habitReminderTime])
+        XCTAssertTrue(calendar.isDate(snapshot.dailyStateDate, inSameDayAs: dayTwo))
+    }
+
+    func testSnapshotDoesNotClearSameDayState() throws {
+        let morning = try date(year: 2026, month: 8, day: 20, hour: 8)
+        let evening = try date(year: 2026, month: 8, day: 20, hour: 20)
+        let habitID = UUID()
+        var snapshot = SchedulerSnapshot(
+            dailyStateDate: morning,
+            taskSnoozeDeadlines: ["task": evening],
+            habitSkippedTodayIDs: [habitID.uuidString]
+        )
+
+        snapshot.normalize(for: evening, calendar: calendar)
+
+        XCTAssertEqual(snapshot.taskSnoozeDeadlines, ["task": evening])
+        XCTAssertEqual(snapshot.habitSkippedTodayIDs, [habitID.uuidString])
+    }
+
+    func testUserDefaultsStoreIgnoresCorruptAndUnknownPayloads() throws {
+        let suiteName = "SchedulerStatePersistenceTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let key = "scheduler-state"
+        let store = UserDefaultsSchedulerStateStore(defaults: defaults, storageKey: key)
+
+        defaults.set(Data([0x00, 0xFF, 0x01]), forKey: key)
+        XCTAssertNil(store.load())
+
+        let recovered = store.update { snapshot in
+            snapshot.pendingClassificationTaskIDs = ["recovered"]
+        }
+        XCTAssertEqual(recovered.pendingClassificationTaskIDs, ["recovered"])
+        XCTAssertEqual(store.load()?.pendingClassificationTaskIDs, ["recovered"])
+
+        let futureSnapshot = SchedulerSnapshot(version: 99)
+        defaults.set(try JSONEncoder().encode(futureSnapshot), forKey: key)
+        XCTAssertNil(store.load())
+    }
+
+    func testStoreUpdatesPreserveFieldsOwnedByOtherSchedulers() throws {
+        let day = try date(year: 2026, month: 8, day: 20, hour: 12)
+        let habitID = UUID()
+        let store = InMemorySchedulerStateStore()
+
+        store.update { snapshot in
+            snapshot.dailyStateDate = day
+            snapshot.taskSnoozeDeadlines = ["task": day.addingTimeInterval(1_800)]
+        }
+        store.update { snapshot in
+            snapshot.habitSkippedTodayIDs = [habitID.uuidString]
+        }
+
+        XCTAssertEqual(
+            store.load()?.taskSnoozeDeadlines,
+            ["task": day.addingTimeInterval(1_800)]
+        )
+        XCTAssertEqual(store.load()?.habitSkippedTodayIDs, [habitID.uuidString])
+    }
+
+    func testDailyPlanShownFlagBecomesFalseOnTheNextDay() throws {
+        let suiteName = "DailyPlanManagerTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let clock = MutableSchedulerClock(
+            now: try date(year: 2026, month: 9, day: 16, hour: 9)
+        )
+        let manager = DailyPlanManager(
+            defaults: defaults,
+            nowProvider: { clock.now },
+            calendar: calendar
+        )
+
+        XCTAssertFalse(manager.hasShownPlanToday)
+        manager.markPlanShown()
+        XCTAssertTrue(manager.hasShownPlanToday)
+
+        clock.now = try date(year: 2026, month: 9, day: 17, hour: 9)
+        XCTAssertFalse(manager.hasShownPlanToday)
+        XCTAssertTrue(manager.shouldShowPlanToday())
+    }
+
+    @MainActor
+    func testDailyPlanRetryIntervalIsTwentyMinutes() {
+        XCTAssertEqual(TaskScheduler.dailyPlanRetryInterval, 20 * 60)
+    }
+
+    func testClassificationQueueRestoresOrderAndDeduplicatesIDs() {
+        var queue = NewTaskClassificationQueue()
+        let a = TaskItem(id: "a", title: "A")
+        let b = TaskItem(id: "b", title: "B")
+        let stale = TaskItem(id: "stale", title: "Stale")
+        XCTAssertTrue(queue.enqueue(stale))
+
+        queue.restore(
+            taskIDs: ["b", "a", "b"],
+            availableTasks: [a, b],
+            preserveUnlistedTasks: false
+        )
+
+        XCTAssertEqual(queue.tasks, [b, a])
+        XCTAssertFalse(queue.enqueue(b))
+    }
+
+    @MainActor
+    func testTaskSchedulerRestoresStateAndPrunesMissingClassifications() throws {
+        let now = try date(year: 2026, month: 8, day: 20, hour: 10)
+        let futureSnooze = now.addingTimeInterval(1_800)
+        let expiredSnooze = now.addingTimeInterval(-10)
+        let popupTime = now.addingTimeInterval(-300)
+        let store = InMemorySchedulerStateStore(snapshot: SchedulerSnapshot(
+            dailyStateDate: now,
+            taskSnoozeDeadlines: [
+                "future": futureSnooze,
+                "expired": expiredSnooze
+            ],
+            taskLastPopupTimes: ["future": popupTime],
+            pendingClassificationTaskIDs: ["b", "missing", "a", "c", "b"]
+        ))
+        let scheduler = TaskScheduler(
+            stateStore: store,
+            stateMode: .restore,
+            nowProvider: { now },
+            calendar: calendar,
+            hasClassificationMetadata: { $0 == "a" }
+        )
+
+        XCTAssertEqual(scheduler.snoozeDeadline(for: "future"), futureSnooze)
+        XCTAssertNil(scheduler.snoozeDeadline(for: "expired"))
+        XCTAssertEqual(scheduler.lastPopupTime(for: "future"), popupTime)
+
+        let a = TaskItem(id: "a", title: "A")
+        let b = TaskItem(id: "b", title: "B")
+        let c = TaskItem(id: "c", title: "C")
+        scheduler.restoreState(availableTasks: [a, b, c])
+
+        XCTAssertEqual(scheduler.queuedClassificationTaskIDs, ["b", "c"])
+        XCTAssertEqual(store.load()?.pendingClassificationTaskIDs, ["b", "c"])
+        XCTAssertEqual(store.load()?.taskSnoozeDeadlines, [:])
+        XCTAssertEqual(store.load()?.taskLastPopupTimes, [:])
+    }
+
+    @MainActor
+    func testTaskSchedulerUsesConfiguredSnoozeDelayForDeadline() throws {
+        let now = try date(year: 2026, month: 8, day: 20, hour: 10)
+        let scheduler = TaskScheduler(
+            stateStore: InMemorySchedulerStateStore(),
+            stateMode: .memoryOnly,
+            nowProvider: { now },
+            calendar: calendar,
+            hasClassificationMetadata: { _ in false },
+            snoozeDelayMinutes: { 60 }
+        )
+
+        XCTAssertEqual(
+            scheduler.configuredSnoozeDeadline(after: now),
+            now.addingTimeInterval(60 * 60)
+        )
+    }
+
+    func testHabitSchedulerRestoresAndRollsSkippedIDsAtMidnight() throws {
+        let dayOne = try date(year: 2026, month: 8, day: 20, hour: 23)
+        let dayTwo = try date(year: 2026, month: 8, day: 21, hour: 8)
+        let oldHabitID = UUID()
+        let newHabit = HabitItem(id: UUID(), name: "Stretch")
+        let clock = MutableSchedulerClock(now: dayOne)
+        let store = InMemorySchedulerStateStore(snapshot: SchedulerSnapshot(
+            dailyStateDate: dayOne,
+            habitLastReminderTimes: [oldHabitID.uuidString: dayOne.addingTimeInterval(-60)],
+            habitSkippedTodayIDs: [oldHabitID.uuidString]
+        ))
+        let scheduler = HabitScheduler(
+            stateStore: store,
+            stateMode: .restore,
+            nowProvider: { clock.now },
+            calendar: calendar
+        )
+
+        XCTAssertTrue(scheduler.wasSkippedToday(habitID: oldHabitID))
+        XCTAssertEqual(
+            scheduler.lastReminderTime(for: oldHabitID),
+            dayOne.addingTimeInterval(-60)
+        )
+
+        clock.now = dayTwo
+        scheduler.skipHabitToday(newHabit)
+
+        XCTAssertFalse(scheduler.wasSkippedToday(habitID: oldHabitID))
+        XCTAssertTrue(scheduler.wasSkippedToday(habitID: newHabit.id))
+        XCTAssertEqual(store.load()?.habitSkippedTodayIDs, [newHabit.id.uuidString])
+        XCTAssertEqual(
+            store.load()?.habitLastReminderTimes[oldHabitID.uuidString],
+            dayOne.addingTimeInterval(-60)
+        )
+    }
+
+    func testMemoryOnlyModeDoesNotReadOrWriteDurableHabitState() throws {
+        let now = try date(year: 2026, month: 8, day: 20, hour: 12)
+        let persistedID = UUID()
+        let newHabit = HabitItem(id: UUID(), name: "Walk")
+        let original = SchedulerSnapshot(
+            dailyStateDate: now,
+            habitSkippedTodayIDs: [persistedID.uuidString]
+        )
+        let store = InMemorySchedulerStateStore(snapshot: original)
+        let scheduler = HabitScheduler(
+            stateStore: store,
+            stateMode: .memoryOnly,
+            nowProvider: { now },
+            calendar: calendar
+        )
+
+        XCTAssertFalse(scheduler.wasSkippedToday(habitID: persistedID))
+        scheduler.skipHabitToday(newHabit)
+        XCTAssertTrue(scheduler.wasSkippedToday(habitID: newHabit.id))
+        XCTAssertEqual(store.load(), original)
+    }
+
+    func testDualWriteModeStartsFromMemoryAndBecomesRestorable() throws {
+        let now = try date(year: 2026, month: 8, day: 20, hour: 12)
+        let oldID = UUID()
+        let newHabit = HabitItem(id: UUID(), name: "Read")
+        let store = InMemorySchedulerStateStore(snapshot: SchedulerSnapshot(
+            dailyStateDate: now,
+            habitSkippedTodayIDs: [oldID.uuidString]
+        ))
+        let dualWriteScheduler = HabitScheduler(
+            stateStore: store,
+            stateMode: .dualWrite,
+            nowProvider: { now },
+            calendar: calendar
+        )
+
+        XCTAssertFalse(dualWriteScheduler.wasSkippedToday(habitID: oldID))
+        dualWriteScheduler.skipHabitToday(newHabit)
+        XCTAssertEqual(store.load()?.habitSkippedTodayIDs, [newHabit.id.uuidString])
+
+        let restoredScheduler = HabitScheduler(
+            stateStore: store,
+            stateMode: .restore,
+            nowProvider: { now },
+            calendar: calendar
+        )
+        XCTAssertTrue(restoredScheduler.wasSkippedToday(habitID: newHabit.id))
+        XCTAssertFalse(restoredScheduler.wasSkippedToday(habitID: oldID))
+    }
+
+    private func date(
+        year: Int,
+        month: Int,
+        day: Int,
+        hour: Int
+    ) throws -> Date {
+        try XCTUnwrap(calendar.date(from: DateComponents(
+            timeZone: calendar.timeZone,
+            year: year,
+            month: month,
+            day: day,
+            hour: hour
+        )))
+    }
+}
+
+private final class InMemorySchedulerStateStore: SchedulerStateStoring {
+    private var snapshot: SchedulerSnapshot?
+
+    init(snapshot: SchedulerSnapshot? = nil) {
+        self.snapshot = snapshot
+    }
+
+    func load() -> SchedulerSnapshot? {
+        snapshot
+    }
+
+    @discardableResult
+    func update(
+        _ mutation: (inout SchedulerSnapshot) -> Void
+    ) -> SchedulerSnapshot {
+        var updated = snapshot ?? SchedulerSnapshot()
+        mutation(&updated)
+        updated.version = SchedulerSnapshot.currentVersion
+        snapshot = updated
+        return updated
+    }
+}
+
+private final class MutableSchedulerClock {
+    var now: Date
+
+    init(now: Date) {
+        self.now = now
+    }
+}

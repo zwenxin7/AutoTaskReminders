@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDisplayName</key>
+    <string>TaskReminder</string>
+    <key>CFBundleExecutable</key>
+    <string>TaskReminder</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.taskreminder.mac</string>
+    <key>CFBundleName</key>
+    <string>TaskReminder</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.3.0</string>
+	<key>CFBundleVersion</key>
+	<string>8</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>LSMinimumSystemVersion</key>
+    <string>13.0</string>
+    <key>NSRemindersUsageDescription</key>
+    <string>TaskReminder needs access to your reminders to help you stay on track.</string>
+    <key>NSRemindersFullAccessUsageDescription</key>
+    <string>TaskReminder needs full Reminders access to detect new tasks and keep their status in sync.</string>
+    <key>NSCalendarsUsageDescription</key>
+    <string>TaskReminder uses Calendar to sync Small To-Dos, your TaskReminder Schedule and Long-Term Anchors, and to calculate free time from calendars you select.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>TaskReminder needs full Calendar access to sync Small To-Dos, your schedule and Long-Term Anchors. Events from other selected calendars are read only and are not stored in TaskReminder.</string>
+</dict>
+</plist>

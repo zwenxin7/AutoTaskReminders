@@ -1,0 +1,116 @@
+import SwiftUI
+import AppKit
+
+enum CelebrationStyle {
+    case strong
+    case light
+}
+
+struct CelebrationView: View {
+    let title: String
+    let message: String
+    let style: CelebrationStyle
+    let onComplete: () -> Void
+    @State private var opacity: Double = 0.0
+    @State private var scale: CGFloat = 0.5
+    
+    var body: some View {
+        ZStack {
+            if style == .strong {
+                ConfettiEmitterView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            
+            VStack(spacing: 16) {
+                Text(title)
+                    .font(.system(size: 28, weight: .bold))
+                    .foregroundColor(.white)
+                
+                Text(message)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundColor(.white.opacity(0.8))
+            }
+            .padding(32)
+            .background(
+                RoundedRectangle(cornerRadius: 16)
+                    .fill((style == .strong ? Color.primaryGreen : Color.primaryBlue).opacity(0.9))
+            )
+            .scaleEffect(scale)
+            .opacity(opacity)
+            .shadow(color: .black.opacity(0.2), radius: 20)
+        }
+        .onAppear {
+            HapticFeedback.triggerCompletion()
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.6)) {
+                opacity = 1.0
+                scale = 1.0
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + (style == .strong ? 3.0 : 2.0)) {
+                withAnimation(.easeOut(duration: 0.3)) {
+                    opacity = 0.0
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    onComplete()
+                }
+            }
+        }
+    }
+}
+
+struct ConfettiEmitterView: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        view.wantsLayer = true
+        
+        let emitter = CAEmitterLayer()
+        emitter.emitterPosition = CGPoint(x: 250, y: 200)
+        emitter.emitterShape = .circle
+        emitter.emitterSize = CGSize(width: 50, height: 50)
+        
+        let colors: [NSColor] = [
+            .systemRed, .systemBlue, .systemGreen,
+            .systemYellow, .systemPurple, .systemOrange,
+            .systemPink, .systemTeal
+        ]
+        
+        var cells: [CAEmitterCell] = []
+        for color in colors {
+            let cell = CAEmitterCell()
+            cell.birthRate = 15
+            cell.lifetime = 3.0
+            cell.lifetimeRange = 1.0
+            cell.velocity = 150
+            cell.velocityRange = 80
+            cell.emissionRange = .pi * 2
+            cell.spin = 4
+            cell.spinRange = 4
+            cell.scale = 0.4
+            cell.scaleRange = 0.3
+            cell.scaleSpeed = -0.05
+            cell.color = color.cgColor
+            let confettiImage = createConfettiImage(size: CGSize(width: 8, height: 4))
+            cell.contents = confettiImage.cgImage(forProposedRect: nil, context: nil, hints: nil)
+            cells.append(cell)
+        }
+        
+        emitter.emitterCells = cells
+        
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+            emitter.birthRate = 0
+        }
+        
+        view.layer?.addSublayer(emitter)
+        return view
+    }
+    
+    func updateNSView(_ nsView: NSView, context: Context) {}
+    
+    private func createConfettiImage(size: CGSize) -> NSImage {
+        let image = NSImage(size: size)
+        image.lockFocus()
+        NSColor.white.setFill()
+        NSBezierPath(roundedRect: NSRect(origin: .zero, size: size), xRadius: 2, yRadius: 2).fill()
+        image.unlockFocus()
+        return image
+    }
+}

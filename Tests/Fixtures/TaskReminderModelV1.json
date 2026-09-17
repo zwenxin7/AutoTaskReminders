@@ -1,0 +1,81 @@
+{
+  "versionIdentifier": "TaskReminderModelV1",
+  "entities": [
+    {
+      "name": "ReminderMetadata",
+      "managedObjectClassName": "ReminderMetadataEntity",
+      "constraints": [],
+      "attributes": [
+        { "name": "reminderID", "type": "string", "optional": false, "defaultValue": null },
+        { "name": "customPriority", "type": "string", "optional": true, "defaultValue": null },
+        { "name": "category", "type": "string", "optional": true, "defaultValue": null },
+        { "name": "durationMinutes", "type": "integer64", "optional": false, "defaultValue": { "kind": "integer", "integer": 30 } },
+        { "name": "difficulty", "type": "integer64", "optional": false, "defaultValue": { "kind": "integer", "integer": 5 } },
+        { "name": "progress", "type": "double", "optional": false, "defaultValue": { "kind": "double", "double": 0.0 } },
+        { "name": "progressSegmentsData", "type": "binaryData", "optional": true, "defaultValue": null },
+        { "name": "status", "type": "string", "optional": false, "defaultValue": { "kind": "string", "string": "pending" } },
+        { "name": "createdAt", "type": "date", "optional": false, "defaultValue": null },
+        { "name": "lastModifiedAt", "type": "date", "optional": false, "defaultValue": null }
+      ]
+    },
+    {
+      "name": "HabitEntity",
+      "managedObjectClassName": "HabitEntityMO",
+      "constraints": [],
+      "attributes": [
+        { "name": "id", "type": "uuid", "optional": false, "defaultValue": null },
+        { "name": "name", "type": "string", "optional": false, "defaultValue": null },
+        { "name": "categoryRaw", "type": "string", "optional": false, "defaultValue": null },
+        { "name": "frequencyData", "type": "binaryData", "optional": false, "defaultValue": null },
+        { "name": "preferredTimeStartMinutes", "type": "integer64", "optional": false, "defaultValue": { "kind": "integer", "integer": 1200 } },
+        { "name": "preferredTimeEndMinutes", "type": "integer64", "optional": false, "defaultValue": { "kind": "integer", "integer": 1260 } },
+        { "name": "durationMinutes", "type": "integer64", "optional": false, "defaultValue": { "kind": "integer", "integer": 30 } },
+        { "name": "currentStreak", "type": "integer64", "optional": false, "defaultValue": { "kind": "integer", "integer": 0 } },
+        { "name": "longestStreak", "type": "integer64", "optional": false, "defaultValue": { "kind": "integer", "integer": 0 } },
+        { "name": "totalCompletions", "type": "integer64", "optional": false, "defaultValue": { "kind": "integer", "integer": 0 } },
+        { "name": "lastCompletedDate", "type": "date", "optional": true, "defaultValue": null },
+        { "name": "completions", "type": "binaryData", "optional": true, "defaultValue": null },
+        { "name": "isArchived", "type": "boolean", "optional": false, "defaultValue": { "kind": "boolean", "boolean": false } },
+        { "name": "createdAt", "type": "date", "optional": false, "defaultValue": null }
+      ]
+    },
+    {
+      "name": "QuickTodoEntity",
+      "managedObjectClassName": "QuickTodoEntityMO",
+      "constraints": [],
+      "attributes": [
+        { "name": "id", "type": "uuid", "optional": false, "defaultValue": null },
+        { "name": "title", "type": "string", "optional": false, "defaultValue": null },
+        { "name": "createdAt", "type": "date", "optional": false, "defaultValue": null },
+        { "name": "completedAt", "type": "date", "optional": true, "defaultValue": null },
+        { "name": "archivedAt", "type": "date", "optional": true, "defaultValue": null },
+        { "name": "calendarEventID", "type": "string", "optional": true, "defaultValue": null },
+        { "name": "sourceReminderID", "type": "string", "optional": true, "defaultValue": null },
+        { "name": "sourceReminderCleanupPending", "type": "boolean", "optional": true, "defaultValue": null }
+      ]
+    },
+    {
+      "name": "BehaviorEventEntity",
+      "managedObjectClassName": "BehaviorEventEntityMO",
+      "constraints": [],
+      "attributes": [
+        { "name": "id", "type": "uuid", "optional": false, "defaultValue": null },
+        { "name": "typeRaw", "type": "string", "optional": false, "defaultValue": null },
+        { "name": "occurredAt", "type": "date", "optional": false, "defaultValue": null },
+        { "name": "itemID", "type": "string", "optional": false, "defaultValue": null },
+        { "name": "itemKindRaw", "type": "string", "optional": false, "defaultValue": null },
+        { "name": "title", "type": "string", "optional": false, "defaultValue": null },
+        { "name": "difficulty", "type": "integer64", "optional": true, "defaultValue": null },
+        { "name": "priorityRaw", "type": "string", "optional": true, "defaultValue": null },
+        { "name": "categoryRaw", "type": "string", "optional": true, "defaultValue": null },
+        { "name": "estimatedMinutes", "type": "integer64", "optional": true, "defaultValue": null },
+        { "name": "progressBefore", "type": "double", "optional": true, "defaultValue": null },
+        { "name": "progressAfter", "type": "double", "optional": true, "defaultValue": null },
+        { "name": "creditedProgress", "type": "double", "optional": false, "defaultValue": { "kind": "double", "double": 0.0 } },
+        { "name": "activeSeconds", "type": "double", "optional": true, "defaultValue": null },
+        { "name": "sourceRaw", "type": "string", "optional": false, "defaultValue": null },
+        { "name": "dedupeKey", "type": "string", "optional": true, "defaultValue": null }
+      ]
+    }
+  ]
+}
