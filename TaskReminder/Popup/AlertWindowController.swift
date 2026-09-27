@@ -155,7 +155,12 @@ class AlertWindowController: NSObject, NSWindowDelegate {
                 onSkip()
             }
         )
-        showPanel(id: id, view: view, size: NSSize(width: 560, height: 720))
+        showPanel(
+            id: id,
+            view: view,
+            size: NSSize(width: 560, height: 720),
+            hidesOnDeactivate: false
+        )
     }
     
     func showSummary(tasks: [TaskItem], onStart: @escaping (TaskItem) -> Void, onUpdate: @escaping (TaskItem) -> Void, onComplete: @escaping (TaskItem) -> Void) {
@@ -345,11 +350,18 @@ class AlertWindowController: NSObject, NSWindowDelegate {
         id: String,
         view: T,
         size: NSSize,
-        placement: PanelPlacement = .center
+        placement: PanelPlacement = .center,
+        hidesOnDeactivate: Bool? = nil
     ) {
         guard Thread.isMainThread else {
             DispatchQueue.main.async {
-                self.showPanel(id: id, view: view, size: size, placement: placement)
+                self.showPanel(
+                    id: id,
+                    view: view,
+                    size: size,
+                    placement: placement,
+                    hidesOnDeactivate: hidesOnDeactivate
+                )
             }
             return
         }
@@ -369,6 +381,9 @@ class AlertWindowController: NSObject, NSWindowDelegate {
         )
         panel.isFloatingPanel = true
         panel.level = .modalPanel
+        if let hidesOnDeactivate {
+            panel.hidesOnDeactivate = hidesOnDeactivate
+        }
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
         panel.titlebarAppearsTransparent = true
         panel.titleVisibility = .hidden
@@ -403,5 +418,9 @@ class AlertWindowController: NSObject, NSWindowDelegate {
             ctx.duration = 0.15
             panel.animator().alphaValue = 1.0
         }
+    }
+
+    func popupHidesOnDeactivateForTesting(id: String) -> Bool? {
+        activeWindows[id]?.hidesOnDeactivate
     }
 }
