@@ -493,7 +493,7 @@ private struct AchievementsDashboardView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Completion and Achievements")
                         .font(.system(size: 20, weight: .bold))
-                    Text("Major milestones and light celebrations, recorded when they happen.")
+                    Text("Milestones and light celebrations, recorded when they happen.")
                         .captionStyle()
                 }
 
@@ -509,11 +509,22 @@ private struct AchievementsDashboardView: View {
                     .background(Color.cardBackground)
                     .cornerRadius(12)
                 } else {
-                    if !majorRecords.isEmpty {
-                        achievementSection("Major Milestones", records: majorRecords)
-                    }
-                    if !lightRecords.isEmpty {
-                        achievementSection("Light Celebrations", records: lightRecords)
+                    VStack(alignment: .leading, spacing: Spacing.sm) {
+                        Text("Milestones")
+                            .font(.system(size: 16, weight: .bold))
+                        HStack(alignment: .top, spacing: Spacing.lg) {
+                            if !majorRecords.isEmpty {
+                                LazyVGrid(columns: columns, alignment: .leading, spacing: Spacing.md) {
+                                    ForEach(majorRecords) { record in
+                                        AchievementRecordCard(record: record)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            if !lightRecords.isEmpty {
+                                LightCelebrationDeck(records: lightRecords)
+                            }
+                        }
                     }
                 }
             }
@@ -522,34 +533,87 @@ private struct AchievementsDashboardView: View {
         .background(Color.appBackground)
     }
 
-    private func achievementSection(
-        _ title: String,
-        records: [AchievementRecord]
-    ) -> some View {
+}
+
+private struct AchievementRecordCard: View {
+    let record: AchievementRecord
+    var stackCount: Int? = nil
+
+    var body: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
-            Text(title)
-                .font(.system(size: 16, weight: .bold))
-            LazyVGrid(columns: columns, alignment: .leading, spacing: Spacing.md) {
-                ForEach(records) { record in
-                    VStack(alignment: .leading, spacing: Spacing.sm) {
-                        Image(systemName: record.metric == .light ? "sparkles" : "trophy.fill")
-                            .foregroundColor(record.metric == .light ? .primaryBlue : .primaryOrange)
-                        Text(record.title)
-                            .font(.system(size: 15, weight: .bold))
-                        Text(record.detail)
-                            .captionStyle()
-                        Spacer(minLength: 4)
-                        Text(record.earnedAt.formatted(date: .abbreviated, time: .shortened))
-                            .font(.system(size: 11))
-                            .foregroundColor(.textSecondary)
-                    }
-                    .padding(Spacing.md)
-                    .frame(maxWidth: .infinity, minHeight: 140, alignment: .topLeading)
-                    .background(Color.cardBackground)
-                    .cornerRadius(12)
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.borderColor))
+            HStack {
+                Image(systemName: record.metric == .light ? "sparkles" : "trophy.fill")
+                    .foregroundColor(record.metric == .light ? .primaryBlue : .primaryOrange)
+                Spacer()
+                if let stackCount {
+                    Text("Light Celebrations · \(stackCount)")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(.textSecondary)
                 }
             }
+            Text(record.title)
+                .font(.system(size: 15, weight: .bold))
+                .lineLimit(2)
+            Text(record.detail)
+                .captionStyle()
+                .lineLimit(2)
+            Spacer(minLength: 4)
+            Text(record.earnedAt.formatted(date: .abbreviated, time: .shortened))
+                .font(.system(size: 11))
+                .foregroundColor(.textSecondary)
+        }
+        .padding(Spacing.md)
+        .frame(maxWidth: .infinity, minHeight: 140, alignment: .topLeading)
+        .background(Color.cardBackground)
+        .cornerRadius(12)
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.borderColor))
+    }
+}
+
+private struct LightCelebrationDeck: View {
+    let records: [AchievementRecord]
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isExpanded = false
+    @State private var focusedID: UUID?
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: isExpanded) {
+            HStack(spacing: isExpanded ? -175 : -213) {
+                ForEach(Array(records.enumerated()), id: \.element.id) { index, record in
+                    AchievementRecordCard(
+                        record: record,
+                        stackCount: index == 0 ? records.count : nil
+                    )
+                    .frame(width: 220, height: 140)
+                    .rotationEffect(.degrees(isExpanded && !reduceMotion
+                        ? Double(min(index, 4) - 2) * 1.2 : 0))
+                    .offset(y: focusedID == record.id ? -5 : CGFloat(min(index, 3)) * 2)
+                    .zIndex(focusedID == record.id ? 1000 : Double(records.count - index))
+                    .onHover { hovering in
+                        if hovering { focusedID = record.id }
+                    }
+                }
+            }
+            .padding(.vertical, 10)
+        }
+        .frame(width: 400, height: 164)
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.8)) {
+                isExpanded = hovering
+                if !hovering { focusedID = nil }
+            }
+        }
+        .onTapGesture {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.8)) {
+                isExpanded.toggle()
+            }
+        }
+        .accessibilityLabel("Light Celebrations, \(records.count) cards")
+        .accessibilityValue(isExpanded ? "Expanded" : "Stacked")
+        .accessibilityAction {
+            isExpanded.toggle()
         }
     }
 }
