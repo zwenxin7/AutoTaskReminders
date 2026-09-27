@@ -22,22 +22,27 @@ struct DashboardSettingsView: View {
                     Text("Completion and focus history will be permanently removed from this Mac.")
                 }
             }
+            .dashboardEntrance(order: 0)
 
             settingsSection("General", icon: "gearshape") {
                 GeneralSettingsView(embedded: true)
             }
+            .dashboardEntrance(order: 1)
 
             settingsSection("Schedule", icon: "clock") {
                 ScheduleSettingsView(embedded: true)
             }
+            .dashboardEntrance(order: 2)
 
             settingsSection("Habits", icon: "leaf") {
                 HabitSettingsView(embedded: true)
             }
+            .dashboardEntrance(order: 3)
 
             settingsSection("Appearance", icon: "paintpalette") {
                 AppearanceSettingsView(embedded: true)
             }
+            .dashboardEntrance(order: 4)
 
             settingsSection("About", icon: "info.circle") {
                 HStack(spacing: Spacing.md) {
@@ -52,6 +57,7 @@ struct DashboardSettingsView: View {
                     }
                 }
             }
+            .dashboardEntrance(order: 5)
         }
     }
 

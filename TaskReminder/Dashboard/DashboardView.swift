@@ -6,6 +6,108 @@ enum DashboardSection: String, CaseIterable, Identifiable {
     case settings = "Settings"
 
     var id: String { rawValue }
+
+    var navigationTitle: String {
+        switch self {
+        case .main: return "Dashboard"
+        case .achievements: return "Achievements"
+        case .settings: return "Settings"
+        }
+    }
+}
+
+// Shared entrance for sections and individual events. Stable row identities keep
+// ordinary sync updates from replaying the animation; leaving a page cancels it.
+private struct DashboardEntrance: ViewModifier {
+    let order: Int
+    let pop: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var visible = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(visible || reduceMotion ? 1 : 0)
+            .scaleEffect(visible || reduceMotion || !pop ? 1 : 0.975)
+            .offset(y: visible || reduceMotion ? 0 : -9)
+            .allowsHitTesting(visible || reduceMotion)
+            .accessibilityHidden(!visible && !reduceMotion)
+            .task {
+                guard !visible else { return }
+                if reduceMotion { visible = true; return }
+                do {
+                    try await Task.sleep(nanoseconds: UInt64(min(max(order, 0), 7)) * 85_000_000)
+                } catch { return }
+                guard !Task.isCancelled else { return }
+                withAnimation(.spring(response: 0.46, dampingFraction: 0.8)) {
+                    visible = true
+                }
+            }
+            .onDisappear { visible = false }
+    }
+}
+
+extension View {
+    func dashboardEntrance(order: Int, pop: Bool = true) -> some View {
+        modifier(DashboardEntrance(order: order, pop: pop))
+    }
+}
+
+private struct DashboardNavigation: View {
+    @Binding var selection: DashboardSection
+    @State private var hovered: DashboardSection?
+    @FocusState private var focused: DashboardSection?
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(DashboardSection.allCases) { section in
+                Button {
+                    hovered = nil
+                    selection = section
+                } label: {
+                    Text(section.navigationTitle)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(selection == section ? .textPrimary : .textSecondary)
+                        .frame(maxWidth: .infinity, minHeight: 30)
+                        .background(selection == section ? Color.primary.opacity(0.20)
+                            : hovered == section ? Color.primary.opacity(0.07) : .clear)
+                        .cornerRadius(7)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focused($focused, equals: section)
+                .accessibilityAddTraits(selection == section ? .isSelected : [])
+                .onHover { inside in
+                    if inside { hovered = section }
+                    else if hovered == section { hovered = nil }
+                }
+            }
+        }
+        .padding(3)
+        .frame(width: 430)
+        .background(Color.primary.opacity(0.04))
+        .cornerRadius(10)
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.borderColor))
+        .task(id: hovered) {
+            guard let target = hovered, target != selection else { return }
+            do { try await Task.sleep(nanoseconds: 300_000_000) }
+            catch { return }
+            guard !Task.isCancelled, hovered == target else { return }
+            selection = target
+        }
+        .onMoveCommand { direction in
+            guard direction == .left || direction == .right else { return }
+            let sections = DashboardSection.allCases
+            guard let index = sections.firstIndex(of: focused ?? selection) else { return }
+            hovered = nil
+            let next = sections[(index + (direction == .right ? 1 : sections.count - 1)) % sections.count]
+            focused = next
+            selection = next
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            hovered = nil
+        }
+        .onDisappear { hovered = nil }
+    }
 }
 
 struct DashboardView: View {
@@ -36,14 +138,7 @@ struct DashboardView: View {
                     .captionStyle()
             }
             Spacer()
-            Picker("Section", selection: $selectedSection) {
-                ForEach(DashboardSection.allCases) { section in
-                    Text(section.rawValue).tag(section)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .frame(width: 550)
+            DashboardNavigation(selection: $selectedSection)
             syncStatus
             Button(action: { ReminderSyncEngine.shared.syncNow() }) {
                 if syncEngine.isSyncing {
@@ -333,12 +428,14 @@ private struct MainDashboardView: View {
                         primaryText: currentAvailabilityText,
                         secondaryLines: []
                     )
+                    .dashboardEntrance(order: 0, pop: false)
                     DashboardInformationCard(
                         title: "Today's Blocks",
                         icon: "calendar.day.timeline.left",
                         primaryText: todayBlockRows.isEmpty ? "No Availability blocks today." : "",
                         secondaryLines: todayBlockRows.map(\.text)
                     )
+                    .dashboardEntrance(order: 0, pop: false)
                 }
 
                 HStack(alignment: .top, spacing: Spacing.md) {
@@ -347,16 +444,19 @@ private struct MainDashboardView: View {
                         value: "\(achievements.metrics.completedTasks)",
                         nextText: "Next celebration at \(achievements.nextTaskMilestone)"
                     )
+                    .dashboardEntrance(order: 1)
                     AchievementStatCard(
                         title: "Focused work",
                         value: String(format: "%.1f h", achievements.metrics.focusedHours),
                         nextText: "Next celebration at \(achievements.nextFocusedHourMilestone) hours"
                     )
+                    .dashboardEntrance(order: 1)
                     AchievementStatCard(
                         title: "Long-term tasks",
                         value: "\(achievements.metrics.completedLongTermTasks)",
                         nextText: "Next celebration at \(achievements.nextLongTermMilestone)"
                     )
+                    .dashboardEntrance(order: 1)
                 }
 
                 HStack {
@@ -370,11 +470,12 @@ private struct MainDashboardView: View {
                     Text("\(incompleteTasks.count) tasks · \(quickTodos.incompleteItems.count) small to-dos")
                         .captionStyle()
                 }
+                .dashboardEntrance(order: 2, pop: false)
 
                 if taskGroups.isEmpty {
                     DashboardEmptyTaskState()
                 } else {
-                    ForEach(taskGroups) { group in
+                    ForEach(Array(taskGroups.enumerated()), id: \.element.id) { groupIndex, group in
                         VStack(alignment: .leading, spacing: Spacing.sm) {
                             HStack {
                                 Text(group.name)
@@ -385,9 +486,11 @@ private struct MainDashboardView: View {
                                 Text("\(group.tasks.count) tasks · \(eligibleCount) eligible")
                                     .captionStyle()
                             }
-                            ForEach(group.tasks) { task in
+                            .dashboardEntrance(order: 3 + groupIndex, pop: false)
+                            ForEach(Array(group.tasks.enumerated()), id: \.element.id) { index, task in
                                 DashboardTaskRow(task: task)
                                     .id("\(task.id)-\(task.lastModifiedAt.timeIntervalSinceReferenceDate)")
+                                    .dashboardEntrance(order: 4 + taskGroups.prefix(groupIndex).reduce(0) { $0 + $1.tasks.count } + index)
                             }
                         }
                         .padding(Spacing.md)
@@ -420,10 +523,11 @@ private struct DashboardInformationCard: View {
             if !primaryText.isEmpty {
                 Text(primaryText).bodyStyle()
             }
-            ForEach(Array(secondaryLines.enumerated()), id: \.offset) { _, line in
+            ForEach(Array(secondaryLines.enumerated()), id: \.offset) { index, line in
                 Text(line)
                     .font(.system(size: 12))
                     .foregroundColor(.textSecondary)
+                    .dashboardEntrance(order: index + 1)
             }
             Spacer(minLength: 0)
         }
@@ -496,6 +600,7 @@ private struct AchievementsDashboardView: View {
                     Text("Milestones and light celebrations, recorded when they happen.")
                         .captionStyle()
                 }
+                .dashboardEntrance(order: 0, pop: false)
 
                 if store.records.isEmpty {
                     VStack(spacing: Spacing.sm) {
@@ -512,17 +617,20 @@ private struct AchievementsDashboardView: View {
                     VStack(alignment: .leading, spacing: Spacing.sm) {
                         Text("Milestones")
                             .font(.system(size: 16, weight: .bold))
+                            .dashboardEntrance(order: 1, pop: false)
                         HStack(alignment: .top, spacing: Spacing.lg) {
                             if !majorRecords.isEmpty {
                                 LazyVGrid(columns: columns, alignment: .leading, spacing: Spacing.md) {
-                                    ForEach(majorRecords) { record in
+                                    ForEach(Array(majorRecords.enumerated()), id: \.element.id) { index, record in
                                         AchievementRecordCard(record: record)
+                                            .dashboardEntrance(order: 2 + index)
                                     }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             }
                             if !lightRecords.isEmpty {
                                 LightCelebrationDeck(records: lightRecords)
+                                    .dashboardEntrance(order: 2)
                             }
                         }
                     }

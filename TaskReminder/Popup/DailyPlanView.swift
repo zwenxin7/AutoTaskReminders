@@ -94,6 +94,7 @@ struct DailyPlanView: View {
                 LazyVStack(spacing: Spacing.sm) {
                     if isTodayColumn, let protectedAnchor {
                         protectedAnchorRow(protectedAnchor)
+                            .dashboardEntrance(order: 0)
                     }
                     ForEach(Array(tasks.enumerated()), id: \.element.id) { index, task in
                         DailyPlanTaskRow(
@@ -109,6 +110,7 @@ struct DailyPlanView: View {
                             onMoveUp: { moveTodayTask(from: index, to: index - 1) },
                             onMoveDown: { moveTodayTask(from: index, to: index + 1) }
                         )
+                        .dashboardEntrance(order: index + (isTodayColumn && protectedAnchor != nil ? 1 : 0))
                     }
                 }
             }
