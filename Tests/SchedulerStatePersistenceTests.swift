@@ -14,11 +14,13 @@ final class SchedulerStatePersistenceTests: XCTestCase {
         let habitID = UUID()
         let popupTime = dayOne.addingTimeInterval(-600)
         let habitReminderTime = dayOne.addingTimeInterval(-300)
+        let classificationDeadline = dayTwo.addingTimeInterval(3_600)
         var snapshot = SchedulerSnapshot(
             dailyStateDate: dayOne,
             taskSnoozeDeadlines: ["task-a": dayTwo],
             taskLastPopupTimes: ["task-a": popupTime],
             pendingClassificationTaskIDs: ["task-b", "task-a", "task-b", ""],
+            classificationSnoozeDeadlines: ["task-b": classificationDeadline],
             habitLastReminderTimes: [habitID.uuidString.lowercased(): habitReminderTime],
             habitSkippedTodayIDs: [habitID.uuidString, habitID.uuidString.lowercased(), "bad-id"]
         )
@@ -29,6 +31,10 @@ final class SchedulerStatePersistenceTests: XCTestCase {
         XCTAssertTrue(snapshot.habitSkippedTodayIDs.isEmpty)
         XCTAssertEqual(snapshot.taskLastPopupTimes, ["task-a": popupTime])
         XCTAssertEqual(snapshot.pendingClassificationTaskIDs, ["task-b", "task-a"])
+        XCTAssertEqual(
+            snapshot.classificationSnoozeDeadlines,
+            ["task-b": classificationDeadline]
+        )
         XCTAssertEqual(snapshot.habitLastReminderTimes, [habitID.uuidString: habitReminderTime])
         XCTAssertTrue(calendar.isDate(snapshot.dailyStateDate, inSameDayAs: dayTwo))
     }
@@ -68,6 +74,19 @@ final class SchedulerStatePersistenceTests: XCTestCase {
         let futureSnapshot = SchedulerSnapshot(version: 99)
         defaults.set(try JSONEncoder().encode(futureSnapshot), forKey: key)
         XCTAssertNil(store.load())
+    }
+
+    func testLegacySnapshotWithoutClassificationSnoozeFieldStillDecodes() throws {
+        let encoded = try JSONEncoder().encode(SchedulerSnapshot())
+        var object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+        )
+        object.removeValue(forKey: "classificationSnoozeDeadlines")
+        let legacyData = try JSONSerialization.data(withJSONObject: object)
+
+        let decoded = try JSONDecoder().decode(SchedulerSnapshot.self, from: legacyData)
+
+        XCTAssertTrue(decoded.classificationSnoozeDeadlines.isEmpty)
     }
 
     func testStoreUpdatesPreserveFieldsOwnedByOtherSchedulers() throws {
@@ -187,6 +206,59 @@ final class SchedulerStatePersistenceTests: XCTestCase {
         XCTAssertEqual(
             scheduler.configuredSnoozeDeadline(after: now),
             now.addingTimeInterval(60 * 60)
+        )
+    }
+
+    @MainActor
+    func testClassificationSkipPersistsForExactlyOneHourAcrossRestore() throws {
+        let now = try date(year: 2026, month: 8, day: 20, hour: 10)
+        let task = TaskItem(id: "classify-later", title: "Classify later")
+        let store = InMemorySchedulerStateStore(snapshot: SchedulerSnapshot(
+            dailyStateDate: now,
+            pendingClassificationTaskIDs: [task.id]
+        ))
+        let scheduler = TaskScheduler(
+            stateStore: store,
+            stateMode: .restore,
+            nowProvider: { now },
+            calendar: calendar,
+            hasClassificationMetadata: { _ in false }
+        )
+        scheduler.restoreState(availableTasks: [task])
+
+        scheduler.skipNewTaskClassification(taskID: task.id)
+
+        let deadline = now.addingTimeInterval(3_600)
+        XCTAssertEqual(scheduler.classificationSnoozeDeadline(for: task.id), deadline)
+        XCTAssertEqual(scheduler.queuedClassificationTaskIDs, [task.id])
+        XCTAssertEqual(scheduler.eligibleClassificationTaskIDs(at: now), [])
+        XCTAssertEqual(
+            scheduler.eligibleClassificationTaskIDs(at: deadline),
+            [task.id]
+        )
+        XCTAssertEqual(store.load()?.pendingClassificationTaskIDs, [task.id])
+        XCTAssertEqual(
+            store.load()?.classificationSnoozeDeadlines,
+            [task.id: deadline]
+        )
+
+        let restoredHalfway = TaskScheduler(
+            stateStore: store,
+            stateMode: .restore,
+            nowProvider: { now.addingTimeInterval(1_800) },
+            calendar: calendar,
+            hasClassificationMetadata: { _ in false }
+        )
+        restoredHalfway.restoreState(availableTasks: [task])
+        XCTAssertEqual(
+            restoredHalfway.eligibleClassificationTaskIDs(
+                at: now.addingTimeInterval(1_800)
+            ),
+            []
+        )
+        XCTAssertEqual(
+            restoredHalfway.classificationSnoozeDeadline(for: task.id),
+            deadline
         )
     }
 

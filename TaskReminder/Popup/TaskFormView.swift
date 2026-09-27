@@ -186,7 +186,7 @@ struct TaskFormView: View {
             Divider()
             HStack(spacing: Spacing.lg) {
                 Spacer()
-                Button("Skip for Now", action: onSkip)
+                Button("Skip for 1 Hour", action: onSkip)
                     .buttonStyle(SecondaryButtonStyle())
                     .disabled(isMovingToQuickTodos)
                 if classificationProgress.isComplete {

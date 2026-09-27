@@ -90,6 +90,7 @@ struct TaskSchedulerTickPolicy {
 class TaskScheduler: ObservableObject {
     static let shared = TaskScheduler()
     static let dailyPlanRetryInterval: TimeInterval = 60
+    static let classificationSkipInterval: TimeInterval = 60 * 60
 
     typealias NowProvider = () -> Date
     typealias ClassificationMetadataLookup = (String) -> Bool
@@ -102,6 +103,7 @@ class TaskScheduler: ObservableObject {
     private var lastPopupTimes: [String: Date] = [:]
     private var newTaskQueue = NewTaskClassificationQueue()
     private var pendingClassificationTaskIDs: [String] = []
+    private var classificationSnoozeDeadlines: [String: Date] = [:]
     private var dailyStateDate: Date
     private var blockingPopupsClearedObserver: NSObjectProtocol?
     private(set) var isRunning = false
@@ -227,6 +229,9 @@ class TaskScheduler: ObservableObject {
             availableIDs.contains($0.key) && $0.value > now
         }
         lastPopupTimes = lastPopupTimes.filter { availableIDs.contains($0.key) }
+        classificationSnoozeDeadlines = classificationSnoozeDeadlines.filter {
+            availableIDs.contains($0.key) && $0.value > now
+        }
         let unclassifiedTasks = availableTasks.filter {
             !hasClassificationMetadata($0.id)
         }
@@ -240,7 +245,7 @@ class TaskScheduler: ObservableObject {
               hasUsableReminderSnapshot,
               CalendarDetector.shared.isWithinActiveTime(date: now),
               !CalendarDetector.shared.isInDNDPeriod(date: now) else { return }
-        guard let task = newTaskQueue.first else { return }
+        guard let task = nextEligibleClassificationTask(at: now) else { return }
         guard !newTaskQueue.isTransferInFlight(taskID: task.id) else { return }
         guard !AlertWindowController.shared.hasBlockingPopup() else { return }
         AlertWindowController.shared.showTaskForm(
@@ -265,9 +270,19 @@ class TaskScheduler: ObservableObject {
                 self.finishNewTaskClassification(taskID: task.id, deferPresentation: true)
             },
             onSkip: { [weak self] in
-                self?.finishNewTaskClassification(taskID: task.id)
+                self?.skipNewTaskClassification(taskID: task.id)
             }
         )
+    }
+
+    func skipNewTaskClassification(taskID: String) {
+        guard pendingClassificationTaskIDs.contains(taskID),
+              newTaskQueue.contains(taskID: taskID) else { return }
+        classificationSnoozeDeadlines[taskID] = nowProvider()
+            .addingTimeInterval(Self.classificationSkipInterval)
+        persistTaskState()
+        showNextTaskForm()
+        presentDeferredDailyPlanIfPossible()
     }
 
     private func finishNewTaskClassification(
@@ -276,6 +291,7 @@ class TaskScheduler: ObservableObject {
     ) {
         newTaskQueue.remove(taskID: taskID)
         pendingClassificationTaskIDs.removeAll { $0 == taskID }
+        classificationSnoozeDeadlines.removeValue(forKey: taskID)
         persistTaskState()
         if deferPresentation {
             DispatchQueue.main.async { [weak self] in
@@ -297,7 +313,7 @@ class TaskScheduler: ObservableObject {
         guard DailyPlanManager.shared.shouldShowPlanToday(),
               CalendarDetector.shared.isWithinActiveTime(date: now),
               !CalendarDetector.shared.isInDNDPeriod(date: now) else { return }
-        guard newTaskQueue.isEmpty,
+        guard !hasEligibleClassification(at: now),
               !AlertWindowController.shared.hasBlockingPopup() else { return }
         showDailyPlan()
     }
@@ -536,7 +552,7 @@ class TaskScheduler: ObservableObject {
             pruneMissing: false
         )
         let action = TaskSchedulerTickPolicy.action(
-            hasPendingClassification: !newTaskQueue.isEmpty,
+            hasPendingClassification: hasEligibleClassification(at: now),
             hasBlockingPopup: AlertWindowController.shared.hasBlockingPopup(),
             isWithinActiveTime: CalendarDetector.shared.isWithinActiveTime(date: now),
             isInDND: CalendarDetector.shared.isInDNDPeriod(date: now)
@@ -598,7 +614,7 @@ class TaskScheduler: ObservableObject {
               isRunning,
               automaticPresentationAllowed,
               hasUsableReminderSnapshot,
-              newTaskQueue.isEmpty,
+              !hasEligibleClassification(at: nowProvider()),
               !AlertWindowController.shared.hasBlockingPopup() else { return }
         shouldShowDailyPlanAfterClassifications = false
         showDailyPlanIfNeeded()
@@ -660,6 +676,7 @@ class TaskScheduler: ObservableObject {
         snoozedTasks = snapshot.taskSnoozeDeadlines
         lastPopupTimes = snapshot.taskLastPopupTimes
         pendingClassificationTaskIDs = snapshot.pendingClassificationTaskIDs
+        classificationSnoozeDeadlines = snapshot.classificationSnoozeDeadlines
     }
 
     private func refreshDailyStateIfNeeded(at now: Date) {
@@ -677,6 +694,10 @@ class TaskScheduler: ObservableObject {
         if pruneMissing {
             let availableIDs = Set(availableTasks.map(\.id))
             pendingClassificationTaskIDs.removeAll { !availableIDs.contains($0) }
+            let pendingIDs = Set(pendingClassificationTaskIDs)
+            classificationSnoozeDeadlines = classificationSnoozeDeadlines.filter {
+                pendingIDs.contains($0.key)
+            }
         }
         newTaskQueue.restore(
             taskIDs: pendingClassificationTaskIDs,
@@ -698,12 +719,29 @@ class TaskScheduler: ObservableObject {
         let currentSnoozes = snoozedTasks
         let currentPopupTimes = lastPopupTimes
         let currentClassificationIDs = pendingClassificationTaskIDs
+        let currentClassificationSnoozes = classificationSnoozeDeadlines
         _ = stateStore.update { snapshot in
             snapshot.normalize(for: currentDate, calendar: calendar)
             snapshot.taskSnoozeDeadlines = currentSnoozes
             snapshot.taskLastPopupTimes = currentPopupTimes
             snapshot.pendingClassificationTaskIDs = currentClassificationIDs
+            snapshot.classificationSnoozeDeadlines = currentClassificationSnoozes
         }
+    }
+
+    private func nextEligibleClassificationTask(at now: Date) -> TaskItem? {
+        newTaskQueue.tasks.first { task in
+            classificationIsEligible(taskID: task.id, at: now)
+        }
+    }
+
+    private func classificationIsEligible(taskID: String, at now: Date) -> Bool {
+        guard let deadline = classificationSnoozeDeadlines[taskID] else { return true }
+        return now >= deadline
+    }
+
+    private func hasEligibleClassification(at now: Date) -> Bool {
+        nextEligibleClassificationTask(at: now) != nil
     }
 
     // Internal diagnostics keep persistence tests independent from AppKit presentation.
@@ -717,6 +755,16 @@ class TaskScheduler: ObservableObject {
 
     func configuredSnoozeDeadline(after date: Date) -> Date {
         date.addingTimeInterval(TimeInterval(max(snoozeDelayMinutes(), 1) * 60))
+    }
+
+    func classificationSnoozeDeadline(for taskID: String) -> Date? {
+        classificationSnoozeDeadlines[taskID]
+    }
+
+    func eligibleClassificationTaskIDs(at date: Date) -> [String] {
+        newTaskQueue.tasks.compactMap { task in
+            classificationIsEligible(taskID: task.id, at: date) ? task.id : nil
+        }
     }
 
     var queuedClassificationTaskIDs: [String] {

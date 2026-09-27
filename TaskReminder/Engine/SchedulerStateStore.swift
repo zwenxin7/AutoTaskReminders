@@ -13,6 +13,7 @@ struct SchedulerSnapshot: Codable, Equatable {
     var taskSnoozeDeadlines: [String: Date]
     var taskLastPopupTimes: [String: Date]
     var pendingClassificationTaskIDs: [String]
+    var classificationSnoozeDeadlines: [String: Date]
     var habitLastReminderTimes: [String: Date]
     var habitSkippedTodayIDs: [String]
 
@@ -22,6 +23,7 @@ struct SchedulerSnapshot: Codable, Equatable {
         taskSnoozeDeadlines: [String: Date] = [:],
         taskLastPopupTimes: [String: Date] = [:],
         pendingClassificationTaskIDs: [String] = [],
+        classificationSnoozeDeadlines: [String: Date] = [:],
         habitLastReminderTimes: [String: Date] = [:],
         habitSkippedTodayIDs: [String] = []
     ) {
@@ -30,6 +32,7 @@ struct SchedulerSnapshot: Codable, Equatable {
         self.taskSnoozeDeadlines = taskSnoozeDeadlines
         self.taskLastPopupTimes = taskLastPopupTimes
         self.pendingClassificationTaskIDs = pendingClassificationTaskIDs
+        self.classificationSnoozeDeadlines = classificationSnoozeDeadlines
         self.habitLastReminderTimes = habitLastReminderTimes
         self.habitSkippedTodayIDs = habitSkippedTodayIDs
     }
@@ -44,6 +47,9 @@ struct SchedulerSnapshot: Codable, Equatable {
         habitSkippedTodayIDs = Self.uniqueUUIDStrings(habitSkippedTodayIDs)
         taskSnoozeDeadlines = taskSnoozeDeadlines.filter { !$0.key.isEmpty }
         taskLastPopupTimes = taskLastPopupTimes.filter { !$0.key.isEmpty }
+        classificationSnoozeDeadlines = classificationSnoozeDeadlines.filter {
+            !$0.key.isEmpty && $0.value > now
+        }
         habitLastReminderTimes = habitLastReminderTimes.reduce(into: [:]) { result, entry in
             guard let id = UUID(uuidString: entry.key) else { return }
             result[id.uuidString] = entry.value
@@ -53,6 +59,44 @@ struct SchedulerSnapshot: Codable, Equatable {
         dailyStateDate = now
         taskSnoozeDeadlines.removeAll()
         habitSkippedTodayIDs.removeAll()
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case version, dailyStateDate, taskSnoozeDeadlines, taskLastPopupTimes
+        case pendingClassificationTaskIDs, classificationSnoozeDeadlines
+        case habitLastReminderTimes, habitSkippedTodayIDs
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        version = try container.decodeIfPresent(Int.self, forKey: .version)
+            ?? Self.currentVersion
+        dailyStateDate = try container.decodeIfPresent(Date.self, forKey: .dailyStateDate)
+            ?? Date()
+        taskSnoozeDeadlines = try container.decodeIfPresent(
+            [String: Date].self,
+            forKey: .taskSnoozeDeadlines
+        ) ?? [:]
+        taskLastPopupTimes = try container.decodeIfPresent(
+            [String: Date].self,
+            forKey: .taskLastPopupTimes
+        ) ?? [:]
+        pendingClassificationTaskIDs = try container.decodeIfPresent(
+            [String].self,
+            forKey: .pendingClassificationTaskIDs
+        ) ?? []
+        classificationSnoozeDeadlines = try container.decodeIfPresent(
+            [String: Date].self,
+            forKey: .classificationSnoozeDeadlines
+        ) ?? [:]
+        habitLastReminderTimes = try container.decodeIfPresent(
+            [String: Date].self,
+            forKey: .habitLastReminderTimes
+        ) ?? [:]
+        habitSkippedTodayIDs = try container.decodeIfPresent(
+            [String].self,
+            forKey: .habitSkippedTodayIDs
+        ) ?? []
     }
 
     private static func uniqueNonEmptyStrings(_ values: [String]) -> [String] {
