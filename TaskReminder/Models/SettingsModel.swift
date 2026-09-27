@@ -33,9 +33,6 @@ class SettingsModel: ObservableObject, Codable {
     @Published var quickTodoRemindersEnabled: Bool = true
     @Published var quickTodoReminderIntervalMinutes: Int = 30
     @Published var behaviorTrackingEnabled: Bool = true
-    @Published var weeklyReportEnabled: Bool = true
-    @Published var weeklyReportWeekday: Int = 2
-    @Published var weeklyReportTimeMinutes: Int = 540
     
     @Published var popupSize: PopupSize = .large
     @Published var soundEnabled: Bool = true
@@ -57,8 +54,7 @@ class SettingsModel: ObservableObject, Codable {
         case remindHabitsOnWeekends, remindHabitsWhenFree
         case freeDayExtraReminders, habitReminderIntervalMinutes
         case quickTodoRemindersEnabled, quickTodoReminderIntervalMinutes
-        case behaviorTrackingEnabled, weeklyReportEnabled
-        case weeklyReportWeekday, weeklyReportTimeMinutes
+        case behaviorTrackingEnabled
         case popupSize, soundEnabled, soundVolume, selectedSoundName
         case hapticEnabled, celebrationEnabled
         case globalHotkeyKeyCode, globalHotkeyModifiers
@@ -85,9 +81,6 @@ class SettingsModel: ObservableObject, Codable {
         quickTodoRemindersEnabled = try c.decodeIfPresent(Bool.self, forKey: .quickTodoRemindersEnabled) ?? true
         quickTodoReminderIntervalMinutes = try c.decodeIfPresent(Int.self, forKey: .quickTodoReminderIntervalMinutes) ?? 30
         behaviorTrackingEnabled = try c.decodeIfPresent(Bool.self, forKey: .behaviorTrackingEnabled) ?? true
-        weeklyReportEnabled = try c.decodeIfPresent(Bool.self, forKey: .weeklyReportEnabled) ?? true
-        weeklyReportWeekday = try c.decodeIfPresent(Int.self, forKey: .weeklyReportWeekday) ?? 2
-        weeklyReportTimeMinutes = try c.decodeIfPresent(Int.self, forKey: .weeklyReportTimeMinutes) ?? 540
         popupSize = try c.decode(PopupSize.self, forKey: .popupSize)
         soundEnabled = try c.decode(Bool.self, forKey: .soundEnabled)
         soundVolume = try c.decode(Double.self, forKey: .soundVolume)
@@ -119,9 +112,6 @@ class SettingsModel: ObservableObject, Codable {
         try c.encode(quickTodoRemindersEnabled, forKey: .quickTodoRemindersEnabled)
         try c.encode(quickTodoReminderIntervalMinutes, forKey: .quickTodoReminderIntervalMinutes)
         try c.encode(behaviorTrackingEnabled, forKey: .behaviorTrackingEnabled)
-        try c.encode(weeklyReportEnabled, forKey: .weeklyReportEnabled)
-        try c.encode(weeklyReportWeekday, forKey: .weeklyReportWeekday)
-        try c.encode(weeklyReportTimeMinutes, forKey: .weeklyReportTimeMinutes)
         try c.encode(popupSize, forKey: .popupSize)
         try c.encode(soundEnabled, forKey: .soundEnabled)
         try c.encode(soundVolume, forKey: .soundVolume)

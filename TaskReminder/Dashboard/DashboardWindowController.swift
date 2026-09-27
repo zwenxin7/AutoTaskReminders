@@ -1,10 +1,6 @@
 import SwiftUI
 import AppKit
 
-extension Notification.Name {
-    static let dashboardShowReports = Notification.Name("TaskReminder.dashboardShowReports")
-}
-
 private final class DashboardWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
@@ -15,9 +11,9 @@ final class DashboardWindowController: NSObject, NSWindowDelegate {
 
     private var window: NSWindow?
 
-    func showWindow(focusReports: Bool = false) {
+    func showWindow() {
         guard Thread.isMainThread else {
-            DispatchQueue.main.async { self.showWindow(focusReports: focusReports) }
+            DispatchQueue.main.async { self.showWindow() }
             return
         }
         if window == nil {
@@ -42,11 +38,6 @@ final class DashboardWindowController: NSObject, NSWindowDelegate {
         }
         if let window {
             WindowPresenter.bringToFront(window, level: .modalPanel, makeMain: true)
-        }
-        if focusReports {
-            DispatchQueue.main.async {
-                NotificationCenter.default.post(name: .dashboardShowReports, object: nil)
-            }
         }
     }
 

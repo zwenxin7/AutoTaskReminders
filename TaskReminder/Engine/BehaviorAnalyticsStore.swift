@@ -177,48 +177,6 @@ final class BehaviorAnalyticsStore: ObservableObject {
         )
     }
 
-    func report(
-        for period: BehaviorReportPeriod,
-        calendar: Calendar = .current
-    ) -> BehaviorReport {
-        let events = fetchEvents(in: period)
-        return makeReport(for: period, events: events, calendar: calendar)
-    }
-
-    func makeReport(
-        for period: BehaviorReportPeriod,
-        events: [BehaviorEvent],
-        calendar: Calendar = .current
-    ) -> BehaviorReport {
-        let snoozes = (1...10).map { difficulty in
-            SnoozeDifficultyPoint(
-                difficulty: difficulty,
-                count: events.filter { $0.type == .snoozed && $0.difficulty == difficulty }.count
-            )
-        }
-        let efficiency = makeEfficiencyPoints(events: events)
-        let quickFinalEvents = finalQuickTodoEventsByDay(events: events, calendar: calendar)
-        let daily = makeDailyPoints(
-            period: period,
-            events: events,
-            quickFinalEvents: quickFinalEvents,
-            calendar: calendar
-        )
-        let hourly = makeHourlyPoints(
-            events: events,
-            quickFinalEvents: quickFinalEvents,
-            calendar: calendar
-        )
-        return BehaviorReport(
-            period: period,
-            snoozes: snoozes,
-            efficiency: efficiency,
-            dailyCompletion: daily,
-            hourlyCompletion: hourly,
-            eventCount: events.count
-        )
-    }
-
     static func creditedProgress(after: Double, previousHigh: Double) -> Double {
         max(0, min(max(after, 0), 1) - min(max(previousHigh, 0), 1))
     }
@@ -228,13 +186,6 @@ final class BehaviorAnalyticsStore: ObservableObject {
         return "task-completed:\(itemID):\(timestamp)"
     }
 
-    func reportForLastSevenCompleteDays(
-        before now: Date = Date(),
-        calendar: Calendar = .current
-    ) -> BehaviorReport {
-        report(for: .lastSevenCompleteDays(before: now, calendar: calendar), calendar: calendar)
-    }
-
     func backfillExistingQuickTodosIfNeeded(
         now: Date = Date(),
         calendar: Calendar = .current,
@@ -242,12 +193,14 @@ final class BehaviorAnalyticsStore: ObservableObject {
     ) {
         guard SettingsManager.shared.settings.behaviorTrackingEnabled else { return }
         guard !defaults.bool(forKey: backfillKey) else { return }
-        let period = BehaviorReportPeriod.lastSevenCompleteDays(before: now, calendar: calendar)
+        let end = calendar.startOfDay(for: now)
+        let start = calendar.date(byAdding: .day, value: -7, to: end)
+            ?? end.addingTimeInterval(-7 * 86_400)
         let request = NSFetchRequest<NSManagedObject>(entityName: "QuickTodoEntity")
         request.predicate = NSPredicate(
             format: "completedAt >= %@ AND completedAt < %@",
-            period.start as NSDate,
-            period.end as NSDate
+            start as NSDate,
+            end as NSDate
         )
         if let entities = try? CoreDataStack.shared.viewContext.fetch(request) {
             for entity in entities {
@@ -283,18 +236,6 @@ final class BehaviorAnalyticsStore: ObservableObject {
         defaults.removeObject(forKey: checkpointKey)
         defaults.removeObject(forKey: backfillKey)
         revision += 1
-    }
-
-    func fetchEvents(in period: BehaviorReportPeriod) -> [BehaviorEvent] {
-        let request = NSFetchRequest<NSManagedObject>(entityName: "BehaviorEventEntity")
-        request.predicate = NSPredicate(
-            format: "occurredAt >= %@ AND occurredAt < %@",
-            period.start as NSDate,
-            period.end as NSDate
-        )
-        request.sortDescriptors = [NSSortDescriptor(key: "occurredAt", ascending: true)]
-        guard let results = try? CoreDataStack.shared.viewContext.fetch(request) else { return [] }
-        return results.compactMap(mapEvent)
     }
 
     func fetchAllEvents() -> [BehaviorEvent] {
@@ -434,127 +375,9 @@ final class BehaviorAnalyticsStore: ObservableObject {
         )
     }
 
-    private func makeEfficiencyPoints(events: [BehaviorEvent]) -> [EfficiencyPoint] {
-        struct Accumulator {
-            var activeSeconds: Double = 0
-            var progress: Double = 0
-            var expectedProgressMinutes: Double = 0
-            var samples: Int = 0
-        }
-        var groups: [String: Accumulator] = [:]
-        for event in events where event.type == .progress {
-            guard event.creditedProgress > 0,
-                  let active = event.activeSeconds, active > 0,
-                  let difficulty = event.difficulty,
-                  let priority = event.priority else { continue }
-            let key = "\(difficulty)-\(priority.rawValue)"
-            var value = groups[key] ?? Accumulator()
-            value.activeSeconds += active
-            value.progress += event.creditedProgress
-            if let estimated = event.estimatedMinutes {
-                value.expectedProgressMinutes += Double(estimated) * event.creditedProgress
-            }
-            value.samples += 1
-            groups[key] = value
-        }
-        return groups.compactMap { key, value in
-            guard value.progress > 0 else { return nil }
-            let parts = key.split(separator: "-", maxSplits: 1).map(String.init)
-            guard parts.count == 2,
-                  let difficulty = Int(parts[0]),
-                  let priority = TaskPriority(rawValue: parts[1]) else { return nil }
-            let projected = value.activeSeconds / 60 / value.progress
-            return EfficiencyPoint(
-                difficulty: difficulty,
-                priority: priority,
-                projectedCompletionMinutes: projected,
-                minutesPerTenPercent: projected / 10,
-                estimatedCompletionMinutes: value.expectedProgressMinutes / value.progress,
-                sampleCount: value.samples
-            )
-        }
-        .sorted { lhs, rhs in
-            lhs.difficulty == rhs.difficulty
-                ? lhs.priority.sortWeight < rhs.priority.sortWeight
-                : lhs.difficulty < rhs.difficulty
-        }
-    }
-
-    private func finalQuickTodoEventsByDay(
-        events: [BehaviorEvent],
-        calendar: Calendar
-    ) -> [String: BehaviorEvent] {
-        var latest: [String: BehaviorEvent] = [:]
-        for event in events where event.itemKind == .quickTodo {
-            guard event.type == .quickTodoCompleted || event.type == .quickTodoReopened else { continue }
-            let day = calendar.startOfDay(for: event.occurredAt).timeIntervalSinceReferenceDate
-            latest["\(event.itemID)-\(day)"] = event
-        }
-        return latest
-    }
-
-    private func makeDailyPoints(
-        period: BehaviorReportPeriod,
-        events: [BehaviorEvent],
-        quickFinalEvents: [String: BehaviorEvent],
-        calendar: Calendar
-    ) -> [DailyCompletionPoint] {
-        (0..<7).compactMap { offset in
-            guard let date = calendar.date(byAdding: .day, value: offset, to: period.start),
-                  let next = calendar.date(byAdding: .day, value: 1, to: date) else { return nil }
-            let progress = events
-                .filter { $0.type == .progress && $0.occurredAt >= date && $0.occurredAt < next }
-                .reduce(0) { $0 + $1.creditedProgress * 100 }
-            let quickCount = quickFinalEvents.values.filter {
-                $0.type == .quickTodoCompleted && $0.occurredAt >= date && $0.occurredAt < next
-            }.count
-            return DailyCompletionPoint(
-                date: date,
-                weekdayLabel: date.formatted(.dateTime.weekday(.abbreviated)),
-                mainProgressPercent: progress,
-                quickTodoCount: quickCount
-            )
-        }
-    }
-
-    private func makeHourlyPoints(
-        events: [BehaviorEvent],
-        quickFinalEvents: [String: BehaviorEvent],
-        calendar: Calendar
-    ) -> [HourlyCompletionPoint] {
-        let progressEvents = events.filter { $0.type == .progress && $0.creditedProgress > 0 }
-        let quickEvents = quickFinalEvents.values.filter { $0.type == .quickTodoCompleted }
-        let observedHours = progressEvents.map { calendar.component(.hour, from: $0.occurredAt) }
-            + quickEvents.map { calendar.component(.hour, from: $0.occurredAt) }
-        guard let first = observedHours.min(), let last = observedHours.max() else { return [] }
-        return (first...last).map { hour in
-            let progress = progressEvents
-                .filter { calendar.component(.hour, from: $0.occurredAt) == hour }
-                .reduce(0) { $0 + $1.creditedProgress * 100 } / 7
-            let quick = Double(quickEvents.filter {
-                calendar.component(.hour, from: $0.occurredAt) == hour
-            }.count) / 7
-            return HourlyCompletionPoint(
-                hour: hour,
-                averageMainProgressPercent: progress,
-                averageQuickTodoCount: quick
-            )
-        }
-    }
-
     private func saveCheckpoints(defaults: UserDefaults = .standard) {
         if let data = try? JSONEncoder().encode(timedCheckpoints) {
             defaults.set(data, forKey: checkpointKey)
-        }
-    }
-}
-
-private extension TaskPriority {
-    var sortWeight: Int {
-        switch self {
-        case .low: return 0
-        case .medium: return 1
-        case .high: return 2
         }
     }
 }

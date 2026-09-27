@@ -4,44 +4,22 @@ struct DashboardSettingsView: View {
     @ObservedObject private var settings = SettingsManager.shared.settings
     @State private var confirmClearHistory = false
 
-    private let weekdays = [
-        (1, "Sunday"), (2, "Monday"), (3, "Tuesday"), (4, "Wednesday"),
-        (5, "Thursday"), (6, "Friday"), (7, "Saturday")
-    ]
-
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.xl) {
-            settingsSection("Behavior Reports", icon: "chart.xyaxis.line") {
-                Toggle("Track behavior locally", isOn: $settings.behaviorTrackingEnabled)
-                Toggle("Ask before showing a weekly report", isOn: $settings.weeklyReportEnabled)
-                    .disabled(!settings.behaviorTrackingEnabled)
-                HStack {
-                    Picker("Report day", selection: $settings.weeklyReportWeekday) {
-                        ForEach(weekdays, id: \.0) { value in
-                            Text(value.1).tag(value.0)
-                        }
-                    }
-                    HStack {
-                        Text("Time")
-                        CompactHoverTimeWheel(
-                            minutesSinceMidnight: $settings.weeklyReportTimeMinutes,
-                            accessibilityLabel: "Weekly report time"
-                        )
-                    }
-                }
-                .disabled(!settings.weeklyReportEnabled || !settings.behaviorTrackingEnabled)
+            settingsSection("Completion and Achievements", icon: "trophy") {
+                Toggle("Track completion history locally", isOn: $settings.behaviorTrackingEnabled)
                 Button(action: { confirmClearHistory = true }) {
-                    Label("Clear Behavior History", systemImage: "trash")
+                    Label("Clear Completion History", systemImage: "trash")
                 }
                 .buttonStyle(DangerButtonStyle())
-                .alert("Clear behavior history?", isPresented: $confirmClearHistory) {
+                .alert("Clear completion history?", isPresented: $confirmClearHistory) {
                     Button("Cancel", role: .cancel) {}
                     Button("Clear", role: .destructive) {
                         BehaviorAnalyticsStore.shared.clearHistory()
                         AchievementStore.shared.refreshMetrics()
                     }
                 } message: {
-                    Text("Snooze, progress, completion, and focus history will be permanently removed from this Mac.")
+                    Text("Completion and focus history will be permanently removed from this Mac.")
                 }
             }
 
@@ -69,16 +47,12 @@ struct DashboardSettingsView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("TaskReminder 1.0.0")
                             .font(.system(size: 14, weight: .semibold))
-                        Text("SwiftUI · EventKit · Core Data · Swift Charts")
+                        Text("SwiftUI · EventKit · Core Data")
                             .captionStyle()
                     }
                 }
             }
         }
-        .onChange(of: settings.behaviorTrackingEnabled) { _ in WeeklyReportScheduler.shared.settingsDidChange() }
-        .onChange(of: settings.weeklyReportEnabled) { _ in WeeklyReportScheduler.shared.settingsDidChange() }
-        .onChange(of: settings.weeklyReportWeekday) { _ in WeeklyReportScheduler.shared.settingsDidChange() }
-        .onChange(of: settings.weeklyReportTimeMinutes) { _ in WeeklyReportScheduler.shared.settingsDidChange() }
     }
 
     private func settingsSection<Content: View>(

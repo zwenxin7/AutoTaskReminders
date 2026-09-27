@@ -138,9 +138,6 @@ struct AppLifecycleDependencies {
                 AchievementStore.shared.prepare()
             },
             installCallbacks: {
-                WeeklyReportScheduler.shared.onViewReport = {
-                    DashboardWindowController.shared.showWindow(focusReports: true)
-                }
                 ReminderSyncEngine.shared.onNewReminderDetected = { task in
                     TaskScheduler.shared.enqueueNewTask(task)
                 }
@@ -167,12 +164,10 @@ struct AppLifecycleDependencies {
             },
             startLocalSchedulers: {
                 QuickTodoScheduler.shared.start()
-                WeeklyReportScheduler.shared.start()
                 LongTermCoordinator.shared.start()
             },
             stopLocalSchedulers: {
                 QuickTodoScheduler.shared.stop()
-                WeeklyReportScheduler.shared.stop()
                 LongTermCoordinator.shared.stop()
             },
             startTaskScheduler: {
@@ -232,7 +227,6 @@ struct AppLifecycleDependencies {
             resumeAutomaticPresentation: {
                 TaskScheduler.shared.resumeAutomaticPresentation()
                 QuickTodoScheduler.shared.resumeAutomaticPresentation()
-                WeeklyReportScheduler.shared.resumeAutomaticPresentation()
                 LongTermCoordinator.shared.evaluateNow()
             },
             evaluateTaskReminders: {

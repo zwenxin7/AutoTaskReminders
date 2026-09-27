@@ -24,7 +24,6 @@ let package = Package(
                 .linkedFramework("AppKit"),
                 .linkedFramework("EventKit"),
                 .linkedFramework("CoreData"),
-                .linkedFramework("Charts"),
                 .unsafeFlags([
                     "-Xlinker", "-sectcreate",
                     "-Xlinker", "__TEXT",

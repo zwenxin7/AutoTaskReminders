@@ -2,10 +2,10 @@ import XCTest
 @testable import TaskReminder
 
 final class DashboardLayoutTests: XCTestCase {
-    func testDashboardSectionsRemainMainAchievementsReportsAndSettings() {
+    func testDashboardSectionsExcludeReportsAndUseCompletionTitle() {
         XCTAssertEqual(
             DashboardSection.allCases.map(\.rawValue),
-            ["Main", "Achievements", "Reports", "Settings"]
+            ["Main", "Completion and Achievements", "Settings"]
         )
     }
 

@@ -2,8 +2,7 @@ import SwiftUI
 
 enum DashboardSection: String, CaseIterable, Identifiable {
     case main = "Main"
-    case achievements = "Achievements"
-    case reports = "Reports"
+    case achievements = "Completion and Achievements"
     case settings = "Settings"
 
     var id: String { rawValue }
@@ -23,9 +22,6 @@ struct DashboardView: View {
         }
         .frame(minWidth: 980, minHeight: 640)
         .background(Color.appBackground)
-        .onReceive(NotificationCenter.default.publisher(for: .dashboardShowReports)) { _ in
-            selectedSection = .reports
-        }
     }
 
     private var toolbar: some View {
@@ -47,7 +43,7 @@ struct DashboardView: View {
             }
             .labelsHidden()
             .pickerStyle(.segmented)
-            .frame(width: 390)
+            .frame(width: 550)
             syncStatus
             Button(action: { ReminderSyncEngine.shared.syncNow() }) {
                 if syncEngine.isSyncing {
@@ -182,8 +178,6 @@ struct DashboardView: View {
             reminderAwareDashboardContent
         case .achievements:
             AchievementsDashboardView()
-        case .reports:
-            ScrollView { BehaviorReportView().padding(Spacing.lg) }
         case .settings:
             ScrollView { DashboardSettingsView().padding(Spacing.lg) }
         }
@@ -201,14 +195,14 @@ struct DashboardView: View {
         case .blocked(let message):
             healthPlaceholder(
                 title: "Apple Reminders Is Blocked",
-                message: "\(message) Small To-Dos, habits, and reports remain available.",
+                message: "\(message) Small To-Dos, habits, and achievements remain available.",
                 icon: "lock.trianglebadge.exclamationmark"
             )
         case .degraded(let message, let lastSuccess):
             if lastSuccess == nil {
                 healthPlaceholder(
                     title: "Apple Reminders Is Unavailable",
-                    message: "\(message) Small To-Dos, habits, and reports remain available.",
+                    message: "\(message) Small To-Dos, habits, and achievements remain available.",
                     icon: "exclamationmark.triangle.fill"
                 )
             } else {
@@ -497,7 +491,7 @@ private struct AchievementsDashboardView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.lg) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Achievements")
+                    Text("Completion and Achievements")
                         .font(.system(size: 20, weight: .bold))
                     Text("Major milestones and light celebrations, recorded when they happen.")
                         .captionStyle()

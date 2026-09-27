@@ -19,7 +19,6 @@ class AlertWindowController: NSObject, NSWindowDelegate {
     private let maxWindows = 3
     private let quickTodoWindowID = "quick_todos"
     private let dailyPlanWindowID = "daily_plan"
-    private let weeklyReportWindowID = "weekly_report"
     private let longTermDailyCheckWindowID = "long_term_daily_check"
     private let longTermWeeklyReviewWindowID = "long_term_weekly_review"
     private var popupStateGeneration: UInt = 0
@@ -269,28 +268,6 @@ class AlertWindowController: NSObject, NSWindowDelegate {
         return true
     }
 
-    @discardableResult
-    func showWeeklyReportPrompt(
-        period: BehaviorReportPeriod,
-        canLater: Bool,
-        onView: @escaping () -> Void,
-        onLater: @escaping () -> Void,
-        onSkip: @escaping () -> Void
-    ) -> Bool {
-        guard activeWindows[weeklyReportWindowID] == nil,
-              !hasBlockingPopup(excluding: weeklyReportWindowID) else { return false }
-        let id = weeklyReportWindowID
-        let view = WeeklyReportPromptView(
-            period: period,
-            canLater: canLater,
-            onView: { [weak self] in self?.closePopup(for: id); onView() },
-            onLater: { [weak self] in self?.closePopup(for: id); onLater() },
-            onSkip: { [weak self] in self?.closePopup(for: id); onSkip() }
-        )
-        showPanel(id: id, view: view, size: NSSize(width: 560, height: 340))
-        return true
-    }
-    
     func closePopup(for id: String) {
         if let panel = activeWindows[id] {
             let wasBlocking = panel.isVisible
