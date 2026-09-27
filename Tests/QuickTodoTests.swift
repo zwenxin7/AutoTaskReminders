@@ -22,16 +22,24 @@ struct QuickTodoTests {
         assert(policy.intervalMinutes == 30, "Quick to-do interval should default to 30 minutes")
         assert(next.timeIntervalSince(now) == 1_800, "Next reminder should be exactly 30 minutes later")
         assert(
-            QuickTodoReminderPolicy.supportedIntervalMinutes == [30, 60, 90, 120, 180, 240],
-            "Quick to-do settings should expose the supported interval choices"
+            QuickTodoReminderPolicy.intervalRangeMinutes == 1...1_440,
+            "Quick to-do settings should support any interval from one minute to one day"
         )
-        for minutes in QuickTodoReminderPolicy.supportedIntervalMinutes {
+        for minutes in [1, 17, 75, 240, 1_439, 1_440] {
             let configuredPolicy = QuickTodoReminderPolicy(intervalMinutes: minutes)
             assert(
                 configuredPolicy.nextReminder(after: now).timeIntervalSince(now) == TimeInterval(minutes * 60),
                 "Configured interval should schedule exactly \(minutes) minutes later"
             )
         }
+        assert(
+            QuickTodoReminderPolicy(intervalMinutes: 0).intervalMinutes == 1,
+            "Quick to-do intervals should clamp to at least one minute"
+        )
+        assert(
+            QuickTodoReminderPolicy(intervalMinutes: 2_000).intervalMinutes == 1_440,
+            "Quick to-do intervals should clamp to at most one day"
+        )
 
         let suiteName = "QuickTodoDeadlineStoreTests-\(UUID().uuidString)"
         let deadlineDefaults = UserDefaults(suiteName: suiteName)!

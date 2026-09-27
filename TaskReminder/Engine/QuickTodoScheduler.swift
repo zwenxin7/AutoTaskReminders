@@ -2,12 +2,15 @@ import Foundation
 import Combine
 
 struct QuickTodoReminderPolicy {
-    static let supportedIntervalMinutes = [30, 60, 90, 120, 180, 240]
+    static let intervalRangeMinutes = 1...1_440
 
     let intervalMinutes: Int
 
     init(intervalMinutes: Int = 30) {
-        self.intervalMinutes = max(intervalMinutes, 1)
+        self.intervalMinutes = min(
+            max(intervalMinutes, Self.intervalRangeMinutes.lowerBound),
+            Self.intervalRangeMinutes.upperBound
+        )
     }
 
     var interval: TimeInterval {

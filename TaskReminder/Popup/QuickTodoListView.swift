@@ -153,12 +153,15 @@ struct QuickTodoListView: View {
 
             Spacer()
 
-            Picker("Every", selection: $settings.quickTodoReminderIntervalMinutes) {
-                ForEach(QuickTodoReminderPolicy.supportedIntervalMinutes, id: \.self) { minutes in
-                    Text(intervalLabel(minutes)).tag(minutes)
-                }
-            }
-            .pickerStyle(.menu)
+            Text("Every")
+            CompactHoverDurationWheel(
+                totalMinutes: $settings.quickTodoReminderIntervalMinutes,
+                minimumMinutes: 1,
+                maximumMinutes: 1_440,
+                compactWidth: 116,
+                labelStyle: .duration,
+                accessibilityLabel: "Small To-Dos reminder interval"
+            )
             .disabled(!settings.quickTodoRemindersEnabled)
             .onChange(of: settings.quickTodoReminderIntervalMinutes) { _ in
                 QuickTodoScheduler.shared.intervalDidChange()
@@ -208,16 +211,6 @@ struct QuickTodoListView: View {
         addFieldFocused = true
     }
 
-    private func intervalLabel(_ minutes: Int) -> String {
-        switch minutes {
-        case 60: return "1 hour"
-        case 90: return "90 minutes"
-        case 120: return "2 hours"
-        case 180: return "3 hours"
-        case 240: return "4 hours"
-        default: return "\(minutes) minutes"
-        }
-    }
 }
 
 private struct QuickTodoRow: View {

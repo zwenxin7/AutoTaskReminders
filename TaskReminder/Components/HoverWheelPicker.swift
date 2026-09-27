@@ -518,9 +518,16 @@ struct CompactHoverTimeWheel: View {
 struct CompactHoverDurationWheel: View {
     @Binding private var totalMinutes: Int
 
+    enum LabelStyle {
+        case leadTime
+        case duration
+    }
+
+    private let minimumMinutes: Int
     private let maximumMinutes: Int
     private let compactWidth: CGFloat
     private let accessibilityLabel: String
+    private let labelStyle: LabelStyle
 
     @State private var isExpanded = false
     @State private var expansionWorkItem: DispatchWorkItem?
@@ -528,13 +535,18 @@ struct CompactHoverDurationWheel: View {
 
     init(
         totalMinutes: Binding<Int>,
+        minimumMinutes: Int = 0,
         maximumMinutes: Int = 10_080,
         compactWidth: CGFloat = 164,
+        labelStyle: LabelStyle = .leadTime,
         accessibilityLabel: String
     ) {
         self._totalMinutes = totalMinutes
-        self.maximumMinutes = max(maximumMinutes, 0)
+        let normalizedMinimum = max(minimumMinutes, 0)
+        self.minimumMinutes = normalizedMinimum
+        self.maximumMinutes = max(maximumMinutes, normalizedMinimum)
         self.compactWidth = compactWidth
+        self.labelStyle = labelStyle
         self.accessibilityLabel = accessibilityLabel
     }
 
@@ -543,7 +555,7 @@ struct CompactHoverDurationWheel: View {
             setExpanded(!isExpanded)
         } label: {
             HStack(spacing: 6) {
-                Text(HoverWheelRules.leadTimeTitle(minutes: boundedMinutes))
+                Text(compactTitle)
                     .lineLimit(1)
                     .monospacedDigit()
                 Image(systemName: "chevron.up.chevron.down")
@@ -578,7 +590,7 @@ struct CompactHoverDurationWheel: View {
         .onDisappear(perform: cancelScheduledChanges)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
-        .accessibilityValue(HoverWheelRules.leadTimeTitle(minutes: boundedMinutes))
+        .accessibilityValue(compactTitle)
     }
 
     private var durationPanel: some View {
@@ -591,7 +603,7 @@ struct CompactHoverDurationWheel: View {
             HStack(spacing: 4) {
                 ContinuousIntegerWheelColumn(
                     value: hoursBinding,
-                    range: 0...(maximumMinutes / 60),
+                    range: (minimumMinutes / 60)...(maximumMinutes / 60),
                     wraps: false,
                     width: 58,
                     title: { "\($0)" }
@@ -633,20 +645,33 @@ struct CompactHoverDurationWheel: View {
     }
 
     private var boundedMinutes: Int {
-        min(max(totalMinutes, 0), maximumMinutes)
+        min(max(totalMinutes, minimumMinutes), maximumMinutes)
     }
 
     private var hours: Int { boundedMinutes / 60 }
     private var minutes: Int { boundedMinutes % 60 }
+    private var compactTitle: String {
+        switch labelStyle {
+        case .leadTime:
+            return HoverWheelRules.leadTimeTitle(minutes: boundedMinutes)
+        case .duration:
+            return HoverWheelRules.durationTitle(minutes: boundedMinutes)
+        }
+    }
     private var minuteRange: ClosedRange<Int> {
-        hours == maximumMinutes / 60 ? 0...maximumMinutes % 60 : 0...59
+        let lowerBound = hours == minimumMinutes / 60 ? minimumMinutes % 60 : 0
+        let upperBound = hours == maximumMinutes / 60 ? maximumMinutes % 60 : 59
+        return lowerBound...max(lowerBound, upperBound)
     }
 
     private var hoursBinding: Binding<Int> {
         Binding(
             get: { hours },
             set: { newHours in
-                totalMinutes = min(newHours * 60 + minutes, maximumMinutes)
+                totalMinutes = min(
+                    max(newHours * 60 + minutes, minimumMinutes),
+                    maximumMinutes
+                )
             }
         )
     }
@@ -655,7 +680,10 @@ struct CompactHoverDurationWheel: View {
         Binding(
             get: { minutes },
             set: { newMinutes in
-                totalMinutes = min(hours * 60 + newMinutes, maximumMinutes)
+                totalMinutes = min(
+                    max(hours * 60 + newMinutes, minimumMinutes),
+                    maximumMinutes
+                )
             }
         )
     }
