@@ -35,6 +35,7 @@ private struct DashboardEntrance: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dashboardPresentationID) private var presentationID
     @State private var visible = false
+    @State private var lastPresentationID: UUID?
 
     func body(content: Content) -> some View {
         content
@@ -44,20 +45,30 @@ private struct DashboardEntrance: ViewModifier {
             .allowsHitTesting(visible || reduceMotion)
             .accessibilityHidden(!visible && !reduceMotion)
             .task(id: presentationID) {
-                if reduceMotion { visible = true; return }
+                // Lazy rows can leave and re-enter the viewport. Replay on an
+                // explicit window presentation, not on every scroll appearance.
+                guard lastPresentationID != presentationID else { return }
+                if reduceMotion {
+                    visible = true
+                    lastPresentationID = presentationID
+                    return
+                }
                 var reset = Transaction(animation: nil)
                 reset.disablesAnimations = true
                 withTransaction(reset) { visible = false }
                 do {
                     // Allow the reset to render before starting even the first row.
-                    try await Task.sleep(nanoseconds: 20_000_000 + UInt64(min(max(order, 0), 7)) * 85_000_000)
+                    // Keep initial staggering; late rows use a short local delay
+                    // instead of sharing one large synchronized animation burst.
+                    let delay = min(max(order, 0), 7) * 85 + (max(order - 7, 0) % 7) * 35
+                    try await Task.sleep(nanoseconds: 20_000_000 + UInt64(delay) * 1_000_000)
                 } catch { return }
                 guard !Task.isCancelled else { return }
+                lastPresentationID = presentationID
                 withAnimation(.spring(response: 0.46, dampingFraction: 0.8)) {
                     visible = true
                 }
             }
-            .onDisappear { visible = false }
     }
 }
 
@@ -436,8 +447,14 @@ private struct MainDashboardView: View {
     }
 
     var body: some View {
+        // Snapshot once: accessing taskGroups inside each row used to sort and
+        // regroup the entire task collection for every task being rendered.
+        let groups = taskGroups
+        let eligibleIDs = eligibleTypeIDs
+        let taskCount = groups.reduce(0) { $0 + $1.tasks.count }
+        let blocks = todayBlockRows
         ScrollView {
-            VStack(alignment: .leading, spacing: Spacing.lg) {
+            LazyVStack(alignment: .leading, spacing: Spacing.lg) {
                 HStack(alignment: .top, spacing: Spacing.md) {
                     DashboardInformationCard(
                         title: "Current Availability",
@@ -449,8 +466,8 @@ private struct MainDashboardView: View {
                     DashboardInformationCard(
                         title: "Today's Blocks",
                         icon: "calendar.day.timeline.left",
-                        primaryText: todayBlockRows.isEmpty ? "No Availability blocks today." : "",
-                        secondaryLines: todayBlockRows.map(\.text)
+                        primaryText: blocks.isEmpty ? "No Availability blocks today." : "",
+                        secondaryLines: blocks.map(\.text)
                     )
                     .dashboardEntrance(order: 0, pop: false)
                 }
@@ -484,21 +501,21 @@ private struct MainDashboardView: View {
                             .captionStyle()
                     }
                     Spacer()
-                    Text("\(incompleteTasks.count) tasks · \(quickTodos.incompleteItems.count) small to-dos")
+                    Text("\(taskCount) tasks · \(quickTodos.incompleteItems.count) small to-dos")
                         .captionStyle()
                 }
                 .dashboardEntrance(order: 2, pop: false)
 
-                if taskGroups.isEmpty {
+                if groups.isEmpty {
                     DashboardEmptyTaskState()
                 } else {
-                    ForEach(Array(taskGroups.enumerated()), id: \.element.id) { groupIndex, group in
-                        VStack(alignment: .leading, spacing: Spacing.sm) {
+                    ForEach(Array(groups.enumerated()), id: \.element.id) { groupIndex, group in
+                        LazyVStack(alignment: .leading, spacing: Spacing.sm) {
                             HStack {
                                 Text(group.name)
                                     .font(.system(size: 15, weight: .bold))
                                 Spacer()
-                                let eligibleCount = eligibleTypeIDs.contains(group.id)
+                                let eligibleCount = eligibleIDs.contains(group.id)
                                     ? group.tasks.count : 0
                                 Text("\(group.tasks.count) tasks · \(eligibleCount) eligible")
                                     .captionStyle()
@@ -507,7 +524,7 @@ private struct MainDashboardView: View {
                             ForEach(Array(group.tasks.enumerated()), id: \.element.id) { index, task in
                                 DashboardTaskRow(task: task)
                                     .id("\(task.id)-\(task.lastModifiedAt.timeIntervalSinceReferenceDate)")
-                                    .dashboardEntrance(order: 4 + taskGroups.prefix(groupIndex).reduce(0) { $0 + $1.tasks.count } + index)
+                                    .dashboardEntrance(order: 4 + index)
                             }
                         }
                         .padding(Spacing.md)

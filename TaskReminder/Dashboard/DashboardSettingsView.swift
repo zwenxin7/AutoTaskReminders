@@ -5,7 +5,7 @@ struct DashboardSettingsView: View {
     @State private var confirmClearHistory = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.xl) {
+        LazyVStack(alignment: .leading, spacing: Spacing.xl) {
             settingsSection("Completion and Achievements", icon: "trophy") {
                 Toggle("Track completion history locally", isOn: $settings.behaviorTrackingEnabled)
                 Button(action: { confirmClearHistory = true }) {
@@ -22,27 +22,27 @@ struct DashboardSettingsView: View {
                     Text("Completion and focus history will be permanently removed from this Mac.")
                 }
             }
-            .dashboardEntrance(order: 0)
+            .dashboardEntrance(order: 0, pop: false)
 
             settingsSection("General", icon: "gearshape") {
                 GeneralSettingsView(embedded: true)
             }
-            .dashboardEntrance(order: 1)
+            .dashboardEntrance(order: 1, pop: false)
 
             settingsSection("Schedule", icon: "clock") {
                 ScheduleSettingsView(embedded: true)
             }
-            .dashboardEntrance(order: 2)
+            .dashboardEntrance(order: 2, pop: false)
 
             settingsSection("Habits", icon: "leaf") {
                 HabitSettingsView(embedded: true)
             }
-            .dashboardEntrance(order: 3)
+            .dashboardEntrance(order: 3, pop: false)
 
             settingsSection("Appearance", icon: "paintpalette") {
                 AppearanceSettingsView(embedded: true)
             }
-            .dashboardEntrance(order: 4)
+            .dashboardEntrance(order: 4, pop: false)
 
             settingsSection("About", icon: "info.circle") {
                 HStack(spacing: Spacing.md) {
@@ -57,7 +57,7 @@ struct DashboardSettingsView: View {
                     }
                 }
             }
-            .dashboardEntrance(order: 5)
+            .dashboardEntrance(order: 5, pop: false)
         }
     }
 
