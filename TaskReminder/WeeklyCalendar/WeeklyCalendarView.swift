@@ -945,6 +945,111 @@ struct WeeklyCalendarView: View {
     }
 }
 
+enum AvailabilityEditorRules {
+    static let contentWidth: CGFloat = 520
+    // Includes a stable seven-row Task Types viewport. Conditional recurrence
+    // controls add space instead of borrowing it from that list.
+    static let baseContentHeight: CGFloat = 480
+
+    static func contentHeight(
+        recurrence: AvailabilityRecurrence,
+        hasRecurrenceEnd: Bool
+    ) -> CGFloat {
+        var height = baseContentHeight
+        if recurrence != .oneDate {
+            height += 40
+        }
+        if recurrence == .weekly {
+            height += 62
+        }
+        if recurrence != .oneDate && hasRecurrenceEnd {
+            height += 44
+        }
+        return height
+    }
+
+    static func taskTypeListHeight(count: Int) -> CGFloat {
+        min(max(CGFloat(max(count, 1)) * 25, 34), 180)
+    }
+
+    static func updatingRecurrence(
+        _ recurrence: AvailabilityRecurrence,
+        in block: AvailabilityBlock,
+        calendar: Calendar = .autoupdatingCurrent
+    ) -> AvailabilityBlock {
+        var updated = block
+        updated.recurrence = recurrence
+        if recurrence == .weekly,
+           updated.weekdays.isEmpty,
+           let weekday = Weekday(rawValue: calendar.component(.weekday, from: updated.startDate)) {
+            updated.weekdays = [weekday]
+        }
+        return updated
+    }
+
+    static func minutesSinceMidnight(
+        in date: Date,
+        calendar: Calendar = .autoupdatingCurrent
+    ) -> Int {
+        calendar.component(.hour, from: date) * 60 + calendar.component(.minute, from: date)
+    }
+
+    static func replacingTime(
+        in date: Date,
+        minutesSinceMidnight: Int,
+        calendar: Calendar = .autoupdatingCurrent
+    ) -> Date {
+        let normalized = HoverWheelRules.normalizedMinutesSinceMidnight(minutesSinceMidnight)
+        return calendar.date(
+            bySettingHour: normalized / 60,
+            minute: normalized % 60,
+            second: 0,
+            of: date
+        ) ?? date
+    }
+}
+
+private struct AvailabilitySheetSizeSynchronizer: NSViewRepresentable {
+    let contentSize: CGSize
+
+    func makeNSView(context: Context) -> AvailabilitySheetSizeView {
+        let view = AvailabilitySheetSizeView()
+        view.contentSize = contentSize
+        return view
+    }
+
+    func updateNSView(_ nsView: AvailabilitySheetSizeView, context: Context) {
+        nsView.contentSize = contentSize
+        nsView.synchronizeWindowSize()
+    }
+}
+
+private final class AvailabilitySheetSizeView: NSView {
+    var contentSize: CGSize = .zero
+    private var lastAppliedSize: CGSize = .zero
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        synchronizeWindowSize()
+    }
+
+    func synchronizeWindowSize() {
+        guard contentSize.width > 0,
+              contentSize.height > 0,
+              contentSize != lastAppliedSize else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let window = self.window else { return }
+            guard self.contentSize != self.lastAppliedSize else { return }
+            self.lastAppliedSize = self.contentSize
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.24
+                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                window.animator().setContentSize(self.contentSize)
+            }
+        }
+    }
+}
+
 private struct AvailabilityBlockEditor: View {
     @State private var block: AvailabilityBlock
     @State private var hasRecurrenceEnd: Bool
@@ -955,6 +1060,8 @@ private struct AvailabilityBlockEditor: View {
     let onSave: (AvailabilityBlock) -> Void
     let onDelete: (AvailabilityBlock) -> Void
     let onCancel: () -> Void
+
+    private let calendar = Calendar.autoupdatingCurrent
 
     init(
         block: AvailabilityBlock,
@@ -979,9 +1086,31 @@ private struct AvailabilityBlockEditor: View {
                 .font(.system(size: 22, weight: .bold))
             Text("Automatic task reminders are limited to the selected Task Types during this time.")
                 .captionStyle()
-            DatePicker("Starts", selection: $block.startDate)
-            DatePicker("Ends", selection: $block.endDate)
-            Picker("Repeat", selection: $block.recurrence) {
+            dateTimeRow(
+                title: "Starts",
+                date: $block.startDate,
+                accessibilityPrefix: "Availability start"
+            )
+            dateTimeRow(
+                title: "Ends",
+                date: $block.endDate,
+                accessibilityPrefix: "Availability end"
+            )
+            Picker(
+                "Repeat",
+                selection: Binding(
+                    get: { block.recurrence },
+                    set: { recurrence in
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+                            block = AvailabilityEditorRules.updatingRecurrence(
+                                recurrence,
+                                in: block,
+                                calendar: calendar
+                            )
+                        }
+                    }
+                )
+            ) {
                 Text("One date").tag(AvailabilityRecurrence.oneDate)
                 Text("Every day").tag(AvailabilityRecurrence.daily)
                 Text("Weekly").tag(AvailabilityRecurrence.weekly)
@@ -992,29 +1121,72 @@ private struct AvailabilityBlockEditor: View {
                 Text("Repeat on").font(.system(size: 12, weight: .semibold))
                 HStack(spacing: 5) {
                     ForEach(Weekday.mondayFirst, id: \.self) { day in
-                        Button(shortName(day)) {
-                            if block.weekdays.contains(day) {
-                                block.weekdays.remove(day)
-                            } else {
-                                block.weekdays.insert(day)
+                        let isSelected = block.weekdays.contains(day)
+                        Button {
+                            withAnimation(.spring(response: 0.22, dampingFraction: 0.76)) {
+                                if isSelected {
+                                    block.weekdays.remove(day)
+                                } else {
+                                    block.weekdays.insert(day)
+                                }
                             }
+                        } label: {
+                            Text(shortName(day))
+                                .font(.system(size: 12, weight: .bold, design: .rounded))
+                                .foregroundColor(isSelected ? .white : .textPrimary)
+                                .frame(minWidth: 28, minHeight: 26)
+                                .padding(.horizontal, day == .thursday ? 2 : 0)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(
+                                            isSelected
+                                                ? Color.primaryRed.opacity(0.88)
+                                                : Color.textSecondary.opacity(0.12)
+                                        )
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .stroke(
+                                            isSelected
+                                                ? Color.primaryRed
+                                                : Color.borderColor,
+                                            lineWidth: isSelected ? 1.5 : 1
+                                        )
+                                )
+                                .scaleEffect(isSelected ? 1.04 : 1)
                         }
-                        .buttonStyle(.bordered)
-                        .tint(block.weekdays.contains(day) ? .primaryBlue : .secondary)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(shortName(day))
+                        .accessibilityValue(isSelected ? "Selected" : "Not selected")
                     }
                 }
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
             if block.recurrence != .oneDate {
-                Toggle("End recurrence", isOn: $hasRecurrenceEnd)
+                Toggle(
+                    "End recurrence",
+                    isOn: Binding(
+                        get: { hasRecurrenceEnd },
+                        set: { enabled in
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+                                hasRecurrenceEnd = enabled
+                            }
+                        }
+                    )
+                )
+                .transition(.opacity.combined(with: .move(edge: .top)))
                 if hasRecurrenceEnd {
-                    DatePicker(
-                        "Repeat until",
-                        selection: Binding(
-                            get: { block.recurrenceEndDate ?? block.startDate },
-                            set: { block.recurrenceEndDate = $0 }
-                        ),
-                        displayedComponents: .date
+                    HStack {
+                        Text("Repeat until")
+                        Spacer()
+                        CompactHoverDateWheel(
+                            date: recurrenceEndDateBinding,
+                            accessibilityLabel: "Availability recurrence end date"
+                        )
+                    }
+                    .transition(
+                        .opacity.combined(with: .move(edge: .top))
                     )
                 }
             }
@@ -1045,7 +1217,7 @@ private struct AvailabilityBlockEditor: View {
                         }
                     }
                 }
-                .frame(maxHeight: 180)
+                .frame(height: AvailabilityEditorRules.taskTypeListHeight(count: taskTypes.count))
             }
 
             HStack {
@@ -1070,7 +1242,20 @@ private struct AvailabilityBlockEditor: View {
             }
         }
         .padding(Spacing.xl)
-        .frame(width: 520)
+        .frame(
+            width: AvailabilityEditorRules.contentWidth,
+            height: editorHeight,
+            alignment: .topLeading
+        )
+        .background(
+            AvailabilitySheetSizeSynchronizer(
+                contentSize: CGSize(
+                    width: AvailabilityEditorRules.contentWidth,
+                    height: editorHeight
+                )
+            )
+        )
+        .animation(.spring(response: 0.3, dampingFraction: 0.86), value: editorHeight)
         .confirmationDialog(
             "Delete this Availability block?",
             isPresented: $isConfirmingDelete,
@@ -1083,6 +1268,57 @@ private struct AvailabilityBlockEditor: View {
         } message: {
             Text("Tasks will stop using this time block immediately. Future Anchors that no longer fit will need replanning.")
         }
+    }
+
+    private var editorHeight: CGFloat {
+        AvailabilityEditorRules.contentHeight(
+            recurrence: block.recurrence,
+            hasRecurrenceEnd: hasRecurrenceEnd
+        )
+    }
+
+    private var recurrenceEndDateBinding: Binding<Date> {
+        Binding(
+            get: { block.recurrenceEndDate ?? block.startDate },
+            set: { block.recurrenceEndDate = $0 }
+        )
+    }
+
+    private func dateTimeRow(
+        title: String,
+        date: Binding<Date>,
+        accessibilityPrefix: String
+    ) -> some View {
+        HStack(spacing: Spacing.sm) {
+            Text(title)
+            Spacer()
+            CompactHoverDateWheel(
+                date: date,
+                accessibilityLabel: "\(accessibilityPrefix) date"
+            )
+            CompactHoverTimeWheel(
+                minutesSinceMidnight: timeBinding(for: date),
+                accessibilityLabel: "\(accessibilityPrefix) time"
+            )
+        }
+    }
+
+    private func timeBinding(for date: Binding<Date>) -> Binding<Int> {
+        Binding(
+            get: {
+                AvailabilityEditorRules.minutesSinceMidnight(
+                    in: date.wrappedValue,
+                    calendar: calendar
+                )
+            },
+            set: { minutes in
+                date.wrappedValue = AvailabilityEditorRules.replacingTime(
+                    in: date.wrappedValue,
+                    minutesSinceMidnight: minutes,
+                    calendar: calendar
+                )
+            }
+        )
     }
 
     private func shortName(_ day: Weekday) -> String {

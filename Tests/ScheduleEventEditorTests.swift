@@ -100,4 +100,65 @@ final class ScheduleEventEditorTests: XCTestCase {
             "Select at least one repeat day."
         )
     }
+
+    func testAvailabilityEditorExpandsForWeeklyAndRecurrenceEnd() {
+        let baseHeight = AvailabilityEditorRules.contentHeight(
+            recurrence: .oneDate,
+            hasRecurrenceEnd: false
+        )
+        let weeklyHeight = AvailabilityEditorRules.contentHeight(
+            recurrence: .weekly,
+            hasRecurrenceEnd: false
+        )
+        let weeklyWithEndHeight = AvailabilityEditorRules.contentHeight(
+            recurrence: .weekly,
+            hasRecurrenceEnd: true
+        )
+
+        XCTAssertGreaterThan(weeklyHeight, baseHeight)
+        XCTAssertGreaterThan(weeklyWithEndHeight, weeklyHeight)
+        XCTAssertEqual(weeklyHeight - baseHeight, 102)
+        XCTAssertEqual(weeklyWithEndHeight - weeklyHeight, 44)
+    }
+
+    func testAvailabilityWeeklyDefaultsToStartWeekday() {
+        let block = AvailabilityBlock(
+            startDate: date(hour: 11),
+            endDate: date(hour: 12),
+            taskTypeListIDs: []
+        )
+
+        let updated = AvailabilityEditorRules.updatingRecurrence(
+            .weekly,
+            in: block,
+            calendar: calendar
+        )
+
+        XCTAssertEqual(updated.recurrence, .weekly)
+        XCTAssertEqual(updated.weekdays, [.tuesday])
+    }
+
+    func testAvailabilityTimeWheelPreservesDateAndUses24HourValues() {
+        let original = date(year: 2026, month: 9, day: 15, hour: 7, minute: 5)
+        let updated = AvailabilityEditorRules.replacingTime(
+            in: original,
+            minutesSinceMidnight: 23 * 60 + 47,
+            calendar: calendar
+        )
+
+        XCTAssertEqual(
+            calendar.dateComponents([.year, .month, .day, .hour, .minute], from: updated),
+            DateComponents(year: 2026, month: 9, day: 15, hour: 23, minute: 47)
+        )
+        XCTAssertEqual(
+            AvailabilityEditorRules.minutesSinceMidnight(in: updated, calendar: calendar),
+            23 * 60 + 47
+        )
+    }
+
+    func testTaskTypeListGetsAStableVisibleHeight() {
+        XCTAssertEqual(AvailabilityEditorRules.taskTypeListHeight(count: 0), 34)
+        XCTAssertEqual(AvailabilityEditorRules.taskTypeListHeight(count: 3), 75)
+        XCTAssertEqual(AvailabilityEditorRules.taskTypeListHeight(count: 30), 180)
+    }
 }
