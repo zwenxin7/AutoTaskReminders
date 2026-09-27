@@ -100,7 +100,10 @@ struct HabitFormView: View {
                 CompactHoverWheelPicker(
                     selection: $durationMinutes,
                     options: stride(from: 5, through: 480, by: 5).map {
-                        HoverWheelOption(value: $0, title: "\($0) min")
+                        HoverWheelOption(
+                            value: $0,
+                            title: HoverWheelRules.durationTitle(minutes: $0)
+                        )
                     },
                     compactWidth: 108,
                     accessibilityLabel: "Habit duration"

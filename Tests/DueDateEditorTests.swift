@@ -55,6 +55,52 @@ final class DueDateEditorTests: XCTestCase {
         XCTAssertEqual(HoverWheelRules.normalizedMinutesSinceMidnight(18 * 60 + 25), 1_105)
     }
 
+    func testWheelMovementPreservesPartialTrackpadDistanceUntilSnap() {
+        let partial = HoverWheelRules.continuousPosition(
+            currentIndex: 10,
+            currentOffset: 0,
+            delta: 9,
+            count: 24
+        )
+        XCTAssertEqual(partial, HoverWheelPosition(index: 10, offset: 9))
+
+        let crossedRow = HoverWheelRules.continuousPosition(
+            currentIndex: partial.index,
+            currentOffset: partial.offset,
+            delta: 25,
+            count: 24
+        )
+        XCTAssertEqual(crossedRow, HoverWheelPosition(index: 9, offset: 6))
+
+        let snapped = HoverWheelRules.snappedPosition(
+            currentIndex: 10,
+            currentOffset: 18,
+            count: 24
+        )
+        XCTAssertEqual(snapped, HoverWheelPosition(index: 9, offset: -10))
+
+        let boundedAtFirstOption = HoverWheelRules.continuousPosition(
+            currentIndex: 0,
+            currentOffset: 0,
+            delta: 40,
+            count: 7,
+            wraps: false
+        )
+        XCTAssertEqual(boundedAtFirstOption.index, 0)
+        XCTAssertEqual(
+            boundedAtFirstOption.offset,
+            HoverWheelRules.rowHeight * 0.35,
+            accuracy: 0.0001
+        )
+    }
+
+    func testLongDurationsUseHumanReadableLabels() {
+        XCTAssertEqual(HoverWheelRules.durationTitle(minutes: 45), "45 min")
+        XCTAssertEqual(HoverWheelRules.durationTitle(minutes: 60), "1 hour")
+        XCTAssertEqual(HoverWheelRules.durationTitle(minutes: 135), "2h 15m")
+        XCTAssertEqual(HoverWheelRules.durationTitle(minutes: 480), "8 hours")
+    }
+
     func testMissingDueDateDefaultsToThreeCalendarDaysLater() {
         XCTAssertEqual(
             DueDateEditorRules.defaultDueDate(
@@ -116,20 +162,23 @@ final class DueDateEditorTests: XCTestCase {
         XCTAssertFalse(TaskFormMode.reminder.showsExtendedTaskFields)
     }
 
-    func testReminderLeadTimeUsesFamiliarPresetsAndLabelsCustomValues() {
+    func testReminderLeadTimeUsesHoursAndMinutesInsteadOfLargeMinuteCounts() {
         XCTAssertEqual(
-            DueDateEditorRules.reminderLeadTimePresets.map(\.minutes),
-            [0, 5, 10, 15, 30, 60, 1_440]
+            HoverWheelRules.leadTimeTitle(minutes: 60),
+            "1 hr before"
         )
         XCTAssertEqual(
-            DueDateEditorRules.reminderLeadTimeLabel(minutes: 60),
-            "1 hour before"
+            HoverWheelRules.leadTimeTitle(minutes: 17),
+            "17 min before"
         )
         XCTAssertEqual(
-            DueDateEditorRules.reminderLeadTimeLabel(minutes: 17),
-            "17 minutes before"
+            HoverWheelRules.leadTimeTitle(minutes: 1_435),
+            "23 hr 55 min before"
         )
-        XCTAssertFalse(DueDateEditorRules.isPresetReminderLeadTime(17))
+        XCTAssertEqual(
+            HoverWheelRules.leadTimeTitle(minutes: 10_080),
+            "168 hr before"
+        )
     }
 
     func testReminderMustBeScheduledInTheFuture() {

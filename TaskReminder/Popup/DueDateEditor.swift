@@ -1,38 +1,10 @@
 import SwiftUI
 
-struct ReminderLeadTimePreset: Identifiable, Equatable {
-    let minutes: Int
-    let title: String
-
-    var id: Int { minutes }
-}
-
 enum DueDateEditorRules {
     static let defaultDueDateOffsetDays = 3
     static let quickPickerDayCount = 56
     static let defaultReminderHour = 18
     static let defaultMinutesPrior = 10
-    static let reminderLeadTimePresets = [
-        ReminderLeadTimePreset(minutes: 0, title: "At time"),
-        ReminderLeadTimePreset(minutes: 5, title: "5 minutes before"),
-        ReminderLeadTimePreset(minutes: 10, title: "10 minutes before"),
-        ReminderLeadTimePreset(minutes: 15, title: "15 minutes before"),
-        ReminderLeadTimePreset(minutes: 30, title: "30 minutes before"),
-        ReminderLeadTimePreset(minutes: 60, title: "1 hour before"),
-        ReminderLeadTimePreset(minutes: 1_440, title: "1 day before")
-    ]
-
-    static func reminderLeadTimeLabel(minutes: Int) -> String {
-        if let preset = reminderLeadTimePresets.first(where: { $0.minutes == minutes }) {
-            return preset.title
-        }
-        return "\(minutes) minutes before"
-    }
-
-    static func isPresetReminderLeadTime(_ minutes: Int) -> Bool {
-        reminderLeadTimePresets.contains { $0.minutes == minutes }
-    }
-
     static func isFutureReminder(_ dueDate: Date, now: Date) -> Bool {
         dueDate > now
     }
@@ -231,22 +203,6 @@ struct DueDateEditor: View {
         )
     }
 
-    private var leadTimeWheelOptions: [HoverWheelOption<Int>] {
-        let current = minutesPriorBinding.wrappedValue
-        var values = Set(DueDateEditorRules.reminderLeadTimePresets.map(\.minutes))
-        for nearbyValue in (current - 2)...(current + 2) {
-            if (0...10_080).contains(nearbyValue) {
-                values.insert(nearbyValue)
-            }
-        }
-        return values.sorted().map {
-            HoverWheelOption(
-                value: $0,
-                title: DueDateEditorRules.reminderLeadTimeLabel(minutes: $0)
-            )
-        }
-    }
-
     private var quickPickerDates: [Date] {
         DueDateEditorRules.quickPickerDates(
             referenceDate: referenceDate,
@@ -354,11 +310,10 @@ struct DueDateEditor: View {
                 Label("Alert", systemImage: "bell")
                     .font(.system(size: 13, weight: .medium))
                 Spacer()
-                CompactHoverWheelPicker(
-                    selection: minutesPriorBinding,
-                    options: leadTimeWheelOptions,
-                    compactWidth: 146,
-                    panelWidth: 178,
+                CompactHoverDurationWheel(
+                    totalMinutes: minutesPriorBinding,
+                    maximumMinutes: 10_080,
+                    compactWidth: 164,
                     accessibilityLabel: "Alert timing"
                 )
             }
@@ -577,7 +532,10 @@ struct DueDateEditor: View {
             )
         }
         dueDateHasTime = true
-        let minutes = reminderMinutesPrior ?? DueDateEditorRules.defaultMinutesPrior
+        let minutes = min(max(
+            reminderMinutesPrior ?? DueDateEditorRules.defaultMinutesPrior,
+            0
+        ), 10_080)
         reminderMinutesPrior = minutes
     }
 

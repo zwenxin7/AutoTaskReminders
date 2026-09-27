@@ -341,7 +341,10 @@ struct TaskFormView: View {
                         CompactHoverWheelPicker(
                             selection: $duration,
                             options: stride(from: 5, through: 480, by: 5).map {
-                                HoverWheelOption(value: $0, title: "\($0) minutes")
+                                HoverWheelOption(
+                                    value: $0,
+                                    title: HoverWheelRules.durationTitle(minutes: $0)
+                                )
                             },
                             compactWidth: 126,
                             accessibilityLabel: "Time duration"
