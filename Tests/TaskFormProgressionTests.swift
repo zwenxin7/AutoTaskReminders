@@ -13,8 +13,16 @@ final class TaskFormProgressionTests: XCTestCase {
         XCTAssertFalse(progress.isComplete)
     }
 
-    func testStepsRevealOnlyAfterPriorChoice() {
-        var progress = TaskClassificationProgress(mode: .reminder)
+    func testReminderSkipsPlanningClassificationAndCanContinueImmediately() {
+        let progress = TaskClassificationProgress(mode: .reminder)
+
+        XCTAssertFalse(progress.showsPriorityStep)
+        XCTAssertFalse(progress.showsCategoryStep)
+        XCTAssertTrue(progress.isComplete)
+    }
+
+    func testTaskStepsRevealOnlyAfterPriorChoice() {
+        var progress = TaskClassificationProgress(mode: .task)
         XCTAssertTrue(progress.showsPriorityStep)
         XCTAssertFalse(progress.showsCategoryStep)
         XCTAssertFalse(progress.isComplete)

@@ -97,6 +97,61 @@ final class DueDateEditorTests: XCTestCase {
         XCTAssertFalse(TaskFormMode.reminder.showsExtendedTaskFields)
     }
 
+    func testReminderLeadTimeUsesFamiliarPresetsAndLabelsCustomValues() {
+        XCTAssertEqual(
+            DueDateEditorRules.reminderLeadTimePresets.map(\.minutes),
+            [0, 5, 10, 15, 30, 60, 1_440]
+        )
+        XCTAssertEqual(
+            DueDateEditorRules.reminderLeadTimeLabel(minutes: 60),
+            "1 hour before"
+        )
+        XCTAssertEqual(
+            DueDateEditorRules.reminderLeadTimeLabel(minutes: 17),
+            "17 minutes before"
+        )
+        XCTAssertFalse(DueDateEditorRules.isPresetReminderLeadTime(17))
+    }
+
+    func testReminderMustBeScheduledInTheFuture() {
+        let now = date(day: 26, hour: 12)
+
+        XCTAssertFalse(DueDateEditorRules.isFutureReminder(now, now: now))
+        XCTAssertFalse(
+            DueDateEditorRules.isFutureReminder(
+                date(day: 26, hour: 11, minute: 59),
+                now: now
+            )
+        )
+        XCTAssertTrue(
+            DueDateEditorRules.isFutureReminder(
+                date(day: 26, hour: 12, minute: 1),
+                now: now
+            )
+        )
+    }
+
+    func testReminderAlertDateSubtractsAndBoundsLeadTime() {
+        let dueDate = date(day: 27, hour: 12)
+
+        XCTAssertEqual(
+            DueDateEditorRules.reminderAlertDate(
+                dueDate: dueDate,
+                minutesPrior: 30,
+                calendar: calendar
+            ),
+            date(day: 27, hour: 11, minute: 30)
+        )
+        XCTAssertEqual(
+            DueDateEditorRules.reminderAlertDate(
+                dueDate: dueDate,
+                minutesPrior: 20_000,
+                calendar: calendar
+            ),
+            date(day: 20, hour: 12)
+        )
+    }
+
     func testMinutesPriorRequiresTimedDueDateAndIsBoundedToOneWeek() {
         XCTAssertNil(TaskItem.normalizedMinutesPrior(10, hasDueDateAndTime: false))
         XCTAssertEqual(

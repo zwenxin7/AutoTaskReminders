@@ -1,10 +1,53 @@
 import SwiftUI
 
+struct ReminderLeadTimePreset: Identifiable, Equatable {
+    let minutes: Int
+    let title: String
+
+    var id: Int { minutes }
+}
+
 enum DueDateEditorRules {
     static let defaultDueDateOffsetDays = 3
     static let quickPickerDayCount = 56
     static let defaultReminderHour = 18
     static let defaultMinutesPrior = 10
+    static let reminderLeadTimePresets = [
+        ReminderLeadTimePreset(minutes: 0, title: "At time"),
+        ReminderLeadTimePreset(minutes: 5, title: "5 minutes before"),
+        ReminderLeadTimePreset(minutes: 10, title: "10 minutes before"),
+        ReminderLeadTimePreset(minutes: 15, title: "15 minutes before"),
+        ReminderLeadTimePreset(minutes: 30, title: "30 minutes before"),
+        ReminderLeadTimePreset(minutes: 60, title: "1 hour before"),
+        ReminderLeadTimePreset(minutes: 1_440, title: "1 day before")
+    ]
+
+    static func reminderLeadTimeLabel(minutes: Int) -> String {
+        if let preset = reminderLeadTimePresets.first(where: { $0.minutes == minutes }) {
+            return preset.title
+        }
+        return "\(minutes) minutes before"
+    }
+
+    static func isPresetReminderLeadTime(_ minutes: Int) -> Bool {
+        reminderLeadTimePresets.contains { $0.minutes == minutes }
+    }
+
+    static func isFutureReminder(_ dueDate: Date, now: Date) -> Bool {
+        dueDate > now
+    }
+
+    static func reminderAlertDate(
+        dueDate: Date,
+        minutesPrior: Int,
+        calendar: Calendar
+    ) -> Date {
+        calendar.date(
+            byAdding: .minute,
+            value: -min(max(minutesPrior, 0), 10_080),
+            to: dueDate
+        ) ?? dueDate
+    }
 
     static func defaultDueDate(
         referenceDate: Date,
@@ -103,6 +146,7 @@ struct DueDateEditor: View {
     private let calendar: Calendar
 
     @State private var showsCalendar = false
+    @State private var showsCustomLeadTime = false
     @State private var referenceDate: Date
     @State private var displayedMonth: Date
 
@@ -130,38 +174,6 @@ struct DueDateEditor: View {
                 containing: initialDueDate,
                 calendar: calendar
             )
-        )
-    }
-
-    private var specificTimeBinding: Binding<Bool> {
-        Binding(
-            get: { dueDate != nil && dueDateHasTime },
-            set: { isEnabled in
-                guard isEnabled else {
-                    if let dueDate {
-                        self.dueDate = calendar.startOfDay(for: dueDate)
-                    }
-                    dueDateHasTime = false
-                    reminderMinutesPrior = nil
-                    return
-                }
-                let defaultTime = calendar.date(
-                    bySettingHour: DueDateEditorRules.defaultReminderHour,
-                    minute: 0,
-                    second: 0,
-                    of: dueDate ?? referenceDate
-                ) ?? referenceDate
-                dueDate = DueDateEditorRules.settingTime(
-                    defaultTime,
-                    on: dueDate,
-                    referenceDate: referenceDate,
-                    calendar: calendar
-                )
-                dueDateHasTime = true
-                if reminderMinutesPrior == nil {
-                    reminderMinutesPrior = DueDateEditorRules.defaultMinutesPrior
-                }
-            }
         )
     }
 
@@ -207,7 +219,7 @@ struct DueDateEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
             HStack(spacing: Spacing.sm) {
-                Text("Due Date")
+                Text(showsReminderOptions ? "Reminder Date" : "Due Date")
                     .font(.system(size: 13, weight: .semibold))
                 Spacer()
                 Text(dueDateLabel)
@@ -258,6 +270,9 @@ struct DueDateEditor: View {
                 reminderControls
             }
         }
+        .onAppear {
+            ensureReminderDefaults()
+        }
     }
 
     private func dateButton(_ date: Date) -> some View {
@@ -286,42 +301,93 @@ struct DueDateEditor: View {
     }
 
     private var reminderControls: some View {
-        VStack(alignment: .leading, spacing: Spacing.sm) {
-            HStack {
-                Toggle("At a specific time", isOn: specificTimeBinding)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: Spacing.md) {
+                Label("Time", systemImage: "clock")
                     .font(.system(size: 13, weight: .medium))
                 Spacer()
-                if dueDateHasTime {
-                    DatePicker(
-                        "Reminder time",
-                        selection: timeBinding,
-                        displayedComponents: .hourAndMinute
-                    )
-                    .labelsHidden()
-                    .datePickerStyle(.field)
+                DatePicker(
+                    "Reminder time",
+                    selection: timeBinding,
+                    displayedComponents: .hourAndMinute
+                )
+                .labelsHidden()
+                .datePickerStyle(.field)
+                .fixedSize()
+            }
+
+            HStack(spacing: Spacing.md) {
+                Label("Alert", systemImage: "bell")
+                    .font(.system(size: 13, weight: .medium))
+                Spacer()
+                leadTimeMenu
+            }
+
+            if showsCustomLeadTime {
+                HStack(spacing: Spacing.sm) {
+                    Spacer()
+                    TextField("Minutes", value: minutesPriorBinding, format: .number)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 80)
+                        .multilineTextAlignment(.trailing)
+                    Text("minutes before")
+                        .font(.system(size: 12))
+                        .foregroundColor(.textSecondary)
                 }
             }
 
-            if dueDateHasTime {
-                HStack(spacing: Spacing.sm) {
-                    Text("Alert")
-                        .captionStyle()
-                        .frame(width: 44, alignment: .leading)
-                    TextField("Minutes", value: minutesPriorBinding, format: .number)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 72)
-                        .multilineTextAlignment(.trailing)
-                    Text("minutes prior")
-                        .font(.system(size: 12))
-                        .foregroundColor(.textSecondary)
-                    Stepper("", value: minutesPriorBinding, in: 0...10_080, step: 5)
-                        .labelsHidden()
-                    Spacer()
-                }
-                Text(reminderSummary)
-                    .captionStyle()
-            }
+            Label(reminderSummary, systemImage: "bell.fill")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundColor(.textSecondary)
+                .padding(.top, 2)
         }
+    }
+
+    private var leadTimeMenu: some View {
+        Menu {
+            ForEach(DueDateEditorRules.reminderLeadTimePresets) { preset in
+                Button {
+                    reminderMinutesPrior = preset.minutes
+                    showsCustomLeadTime = false
+                } label: {
+                    if reminderMinutesPrior == preset.minutes {
+                        Label(preset.title, systemImage: "checkmark")
+                    } else {
+                        Text(preset.title)
+                    }
+                }
+            }
+            Divider()
+            Button("Custom…") {
+                showsCustomLeadTime = true
+                if reminderMinutesPrior == nil {
+                    reminderMinutesPrior = DueDateEditorRules.defaultMinutesPrior
+                }
+            }
+        } label: {
+            HStack(spacing: 7) {
+                Text(DueDateEditorRules.reminderLeadTimeLabel(
+                    minutes: reminderMinutesPrior ?? DueDateEditorRules.defaultMinutesPrior
+                ))
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundColor(.textSecondary)
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundColor(.textPrimary)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 28)
+            .background(Color.textSecondary.opacity(0.10))
+            .cornerRadius(7)
+            .overlay(
+                RoundedRectangle(cornerRadius: 7)
+                    .stroke(Color.borderColor, lineWidth: 1)
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .accessibilityLabel("Alert timing")
     }
 
     private var fullCalendar: some View {
@@ -509,6 +575,33 @@ struct DueDateEditor: View {
         )
     }
 
+    private func ensureReminderDefaults() {
+        guard showsReminderOptions else { return }
+
+        let selectedDate = dueDate ?? DueDateEditorRules.defaultDueDate(
+            referenceDate: referenceDate,
+            calendar: calendar
+        )
+        if !dueDateHasTime {
+            let defaultTime = calendar.date(
+                bySettingHour: DueDateEditorRules.defaultReminderHour,
+                minute: 0,
+                second: 0,
+                of: selectedDate
+            ) ?? selectedDate
+            dueDate = DueDateEditorRules.settingTime(
+                defaultTime,
+                on: selectedDate,
+                referenceDate: referenceDate,
+                calendar: calendar
+            )
+        }
+        dueDateHasTime = true
+        let minutes = reminderMinutesPrior ?? DueDateEditorRules.defaultMinutesPrior
+        reminderMinutesPrior = minutes
+        showsCustomLeadTime = !DueDateEditorRules.isPresetReminderLeadTime(minutes)
+    }
+
     private func syncDisplayedMonthToSelection() {
         let selectedDate = dueDate ?? DueDateEditorRules.defaultDueDate(
             referenceDate: referenceDate,
@@ -552,7 +645,19 @@ struct DueDateEditor: View {
     private var reminderSummary: String {
         guard let dueDate, dueDateHasTime else { return "" }
         let minutes = reminderMinutesPrior ?? DueDateEditorRules.defaultMinutesPrior
-        let alertDate = calendar.date(byAdding: .minute, value: -minutes, to: dueDate) ?? dueDate
-        return "\(dueDate.formatted(date: .abbreviated, time: .shortened)) · alert \(alertDate.formatted(date: .omitted, time: .shortened))"
+        let alertDate = DueDateEditorRules.reminderAlertDate(
+            dueDate: dueDate,
+            minutesPrior: minutes,
+            calendar: calendar
+        )
+        let dayDescription: String
+        if calendar.isDateInToday(alertDate) {
+            dayDescription = "today"
+        } else if calendar.isDateInTomorrow(alertDate) {
+            dayDescription = "tomorrow"
+        } else {
+            dayDescription = alertDate.formatted(date: .abbreviated, time: .omitted)
+        }
+        return "You’ll be reminded \(dayDescription) at \(alertDate.formatted(date: .omitted, time: .shortened))."
     }
 }

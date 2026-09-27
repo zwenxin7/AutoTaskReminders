@@ -19,11 +19,18 @@ struct TaskClassificationProgress: Equatable {
     var priority: TaskPriority? = nil
     var category: TaskCategory? = nil
 
-    var showsPriorityStep: Bool { mode != nil }
-    var showsCategoryStep: Bool { mode != nil && priority != nil }
+    var showsPriorityStep: Bool { mode == .task }
+    var showsCategoryStep: Bool { mode == .task && priority != nil }
     var isComplete: Bool {
-        guard mode != nil, let priority, let category else { return false }
-        return category.allowedPriorities.contains(priority)
+        switch mode {
+        case .reminder:
+            return true
+        case .task:
+            guard let priority, let category else { return false }
+            return category.allowedPriorities.contains(priority)
+        case nil:
+            return false
+        }
     }
 
     func categoryIsAvailable(_ candidate: TaskCategory) -> Bool {
@@ -98,7 +105,7 @@ struct TaskFormView: View {
                                     title: value.title,
                                     systemImage: value == .task ? "checklist" : "bell"
                                 ) {
-                                    mode = value
+                                    selectMode(value)
                                 } isSelected: {
                                     mode == value
                                 }
@@ -165,7 +172,7 @@ struct TaskFormView: View {
                             .transition(stepTransition)
                     }
 
-                    if let formError = moveError ?? saveError {
+                    if let formError = moveError ?? saveError ?? reminderTimingError {
                         Label(formError, systemImage: "exclamationmark.triangle.fill")
                             .font(.system(size: 11))
                             .foregroundColor(.primaryRed)
@@ -185,7 +192,7 @@ struct TaskFormView: View {
                 if classificationProgress.isComplete {
                     Button("Save", action: saveTask)
                         .buttonStyle(PrimaryButtonStyle())
-                        .disabled(isMovingToQuickTodos)
+                        .disabled(isMovingToQuickTodos || reminderTimingError != nil)
                         .transition(.opacity.combined(with: .scale(scale: 0.92)))
                 }
                 Spacer()
@@ -315,7 +322,7 @@ struct TaskFormView: View {
     private var remainingPlanningControls: some View {
         VStack(spacing: Spacing.lg) {
             VStack(alignment: .leading, spacing: Spacing.md) {
-                Text("Planning details")
+                Text(mode == .reminder ? "Reminder details" : "Planning details")
                     .font(.system(size: 16, weight: .semibold))
 
                 DueDateEditor(
@@ -354,6 +361,62 @@ struct TaskFormView: View {
         }
     }
 
+    private var reminderTimingError: String? {
+        guard mode == .reminder else { return nil }
+        guard let dueDate, dueDateHasTime else {
+            return "Choose a reminder date and time."
+        }
+        guard DueDateEditorRules.isFutureReminder(dueDate, now: Date()) else {
+            return "Choose a future reminder time."
+        }
+        let alertDate = DueDateEditorRules.reminderAlertDate(
+            dueDate: dueDate,
+            minutesPrior: reminderMinutesPrior ?? DueDateEditorRules.defaultMinutesPrior,
+            calendar: .autoupdatingCurrent
+        )
+        guard alertDate > Date() else {
+            return "The alert time has passed. Choose a later time or a shorter alert."
+        }
+        return nil
+    }
+
+    private func selectMode(_ selectedMode: TaskFormMode) {
+        mode = selectedMode
+        saveError = nil
+
+        switch selectedMode {
+        case .task:
+            if let dueDate {
+                self.dueDate = Calendar.autoupdatingCurrent.startOfDay(for: dueDate)
+            }
+            dueDateHasTime = false
+            reminderMinutesPrior = nil
+        case .reminder:
+            priority = nil
+            category = nil
+            let calendar = Calendar.autoupdatingCurrent
+            let selectedDate = dueDate ?? DueDateEditorRules.defaultDueDate(
+                referenceDate: Date(),
+                calendar: calendar
+            )
+            let defaultTime = calendar.date(
+                bySettingHour: DueDateEditorRules.defaultReminderHour,
+                minute: 0,
+                second: 0,
+                of: selectedDate
+            ) ?? selectedDate
+            dueDate = DueDateEditorRules.settingTime(
+                dueDateHasTime ? selectedDate : defaultTime,
+                on: selectedDate,
+                referenceDate: Date(),
+                calendar: calendar
+            )
+            dueDateHasTime = true
+            reminderMinutesPrior = reminderMinutesPrior
+                ?? DueDateEditorRules.defaultMinutesPrior
+        }
+    }
+
     private func startTitleAnimation() {
         guard !didAnimateTitle else { return }
         didAnimateTitle = true
@@ -376,15 +439,19 @@ struct TaskFormView: View {
     }
 
     private func saveTask() {
-        guard let mode, let priority, let category,
-              category.allowedPriorities.contains(priority) else { return }
+        guard let mode, classificationProgress.isComplete,
+              reminderTimingError == nil else { return }
         var updatedTask = task
         let resolvedDueDate = dueDate ?? DueDateEditorRules.defaultDueDate(
             referenceDate: Date(),
             calendar: .autoupdatingCurrent
         )
-        updatedTask.priority = priority
-        updatedTask.category = category
+        if mode == .task {
+            guard let priority, let category,
+                  category.allowedPriorities.contains(priority) else { return }
+            updatedTask.priority = priority
+            updatedTask.category = category
+        }
         updatedTask.durationMinutes = duration
         updatedTask.difficulty = difficulty
         updatedTask.dueDate = resolvedDueDate
