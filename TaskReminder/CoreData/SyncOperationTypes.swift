@@ -66,6 +66,42 @@ enum ReminderCompletionIntent: Equatable, Sendable {
     case set(isCompleted: Bool, completionDate: Date?)
 }
 
+enum ReminderAlarmIntent: Equatable, Codable, Sendable {
+    case clear
+    case set(minutesPrior: Int)
+
+    private enum CodingKeys: String, CodingKey {
+        case action
+        case minutesPrior
+    }
+
+    private enum Action: String, Codable {
+        case clear
+        case set
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        switch try container.decode(Action.self, forKey: .action) {
+        case .clear:
+            self = .clear
+        case .set:
+            self = .set(minutesPrior: try container.decode(Int.self, forKey: .minutesPrior))
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .clear:
+            try container.encode(Action.clear, forKey: .action)
+        case .set(let minutesPrior):
+            try container.encode(Action.set, forKey: .action)
+            try container.encode(minutesPrior, forKey: .minutesPrior)
+        }
+    }
+}
+
 extension ReminderCompletionIntent: Codable {
     private enum CodingKeys: String, CodingKey {
         case action
@@ -107,17 +143,25 @@ extension ReminderCompletionIntent: Codable {
 struct ReminderStateSyncPayload: Codable, Equatable, Sendable {
     var reminderID: String
     var dueDate: ReminderDueDateIntent
+    /// `nil` is the backward-compatible meaning for payloads written before timed due dates.
+    var dueDateHasTime: Bool?
+    /// `nil` means "leave existing alarms unchanged" so legacy operations are non-destructive.
+    var alarm: ReminderAlarmIntent?
     var completion: ReminderCompletionIntent
     var completionCorrelationID: UUID?
 
     init(
         reminderID: String,
         dueDate: ReminderDueDateIntent = .unchanged,
+        dueDateHasTime: Bool? = nil,
+        alarm: ReminderAlarmIntent? = nil,
         completion: ReminderCompletionIntent = .unchanged,
         completionCorrelationID: UUID? = nil
     ) {
         self.reminderID = reminderID
         self.dueDate = dueDate
+        self.dueDateHasTime = dueDateHasTime
+        self.alarm = alarm
         self.completion = completion
         self.completionCorrelationID = completionCorrelationID
     }

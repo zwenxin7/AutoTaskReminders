@@ -471,6 +471,8 @@ class ReminderSyncEngine: ObservableObject {
             title: reminder.title,
             reminderID: reminder.id,
             dueDate: reminder.dueDate,
+            dueDateHasTime: reminder.dueDateHasTime,
+            reminderMinutesPrior: reminder.reminderMinutesPrior,
             isCompleted: reminder.isCompleted,
             priority: priority,
             category: category,
@@ -681,6 +683,11 @@ class ReminderSyncEngine: ObservableObject {
             ? .set(isCompleted: true, completionDate: nil)
             : .unchanged
         var correlationID = completionCorrelationID
+        let existingTask = allTasks.first { $0.reminderID == task.reminderID }
+        var alarm: ReminderAlarmIntent? = existingTask?.reminderMinutesPrior == task.reminderMinutesPrior &&
+            existingTask?.dueDateHasTime == task.dueDateHasTime
+            ? nil
+            : task.reminderMinutesPrior.map(ReminderAlarmIntent.set(minutesPrior:)) ?? .clear
 
         // A later metadata/progress edit must not erase a completion that is still pending.
         if !isCompleted,
@@ -690,6 +697,11 @@ class ReminderSyncEngine: ObservableObject {
             completion = existingPayload.completion
             correlationID = existingPayload.completionCorrelationID
         }
+        if alarm == nil,
+           let existing = try syncOperationStore.fetch(coalescingKey: key),
+           case .reminderState(let existingPayload) = existing.payload {
+            alarm = existingPayload.alarm
+        }
 
         let dueDateIntent: ReminderDueDateIntent = task.dueDate.map {
             .set($0)
@@ -697,6 +709,8 @@ class ReminderSyncEngine: ObservableObject {
         let payload = ReminderStateSyncPayload(
             reminderID: task.reminderID,
             dueDate: dueDateIntent,
+            dueDateHasTime: task.dueDate != nil && task.dueDateHasTime,
+            alarm: alarm,
             completion: completion,
             completionCorrelationID: correlationID
         )
@@ -747,9 +761,11 @@ class ReminderSyncEngine: ObservableObject {
     }
 
     func persistDueDate(for task: TaskItem) async throws {
-        try await dueDateWriter.updateReminderDueDate(
+        try await dueDateWriter.updateReminderSchedule(
             withID: task.reminderID,
-            dueDate: task.dueDate
+            dueDate: task.dueDate,
+            hasTime: task.dueDateHasTime,
+            minutesPrior: task.reminderMinutesPrior
         )
     }
 
@@ -808,11 +824,42 @@ class ReminderSyncEngine: ObservableObject {
             id: snapshot.id,
             title: snapshot.title,
             dueDate: dueDate,
+            dueDateHasTime: payload.dueDate == .unchanged
+                ? snapshot.dueDateHasTime
+                : dueDate != nil && payload.dueDateHasTime == true,
+            reminderMinutesPrior: overlayMinutesPrior(
+                payload.alarm,
+                snapshot: snapshot,
+                dueDate: dueDate,
+                hasTime: payload.dueDate == .unchanged
+                    ? snapshot.dueDateHasTime
+                    : dueDate != nil && payload.dueDateHasTime == true
+            ),
             isCompleted: completed,
             completionDate: snapshot.completionDate,
             listIdentifier: snapshot.listIdentifier,
             listName: snapshot.listName
         )
+    }
+
+    private func overlayMinutesPrior(
+        _ intent: ReminderAlarmIntent?,
+        snapshot: ReminderSnapshot,
+        dueDate: Date?,
+        hasTime: Bool
+    ) -> Int? {
+        guard dueDate != nil, hasTime else { return nil }
+        switch intent {
+        case nil:
+            return snapshot.reminderMinutesPrior
+        case .clear:
+            return nil
+        case .set(let minutesPrior):
+            return TaskItem.normalizedMinutesPrior(
+                minutesPrior,
+                hasDueDateAndTime: true
+            )
+        }
     }
 
     private func savePersistenceContext() throws {

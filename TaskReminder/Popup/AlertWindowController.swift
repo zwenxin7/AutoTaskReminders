@@ -155,7 +155,7 @@ class AlertWindowController: NSObject, NSWindowDelegate {
                 onSkip()
             }
         )
-        showPanel(id: id, view: view, size: NSSize(width: 480, height: 790))
+        showPanel(id: id, view: view, size: NSSize(width: 560, height: 720))
     }
     
     func showSummary(tasks: [TaskItem], onStart: @escaping (TaskItem) -> Void, onUpdate: @escaping (TaskItem) -> Void, onComplete: @escaping (TaskItem) -> Void) {

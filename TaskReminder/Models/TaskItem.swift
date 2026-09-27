@@ -12,6 +12,8 @@ struct TaskItem: Identifiable, Codable, Equatable {
     var title: String
     var reminderID: String
     var dueDate: Date?
+    var dueDateHasTime: Bool
+    var reminderMinutesPrior: Int?
     var isCompleted: Bool
     var priority: TaskPriority
     var category: TaskCategory
@@ -30,6 +32,8 @@ struct TaskItem: Identifiable, Codable, Equatable {
         title: String = "",
         reminderID: String = "",
         dueDate: Date? = nil,
+        dueDateHasTime: Bool = false,
+        reminderMinutesPrior: Int? = nil,
         isCompleted: Bool = false,
         priority: TaskPriority = .medium,
         category: TaskCategory = .mustDo,
@@ -47,6 +51,11 @@ struct TaskItem: Identifiable, Codable, Equatable {
         self.title = title
         self.reminderID = reminderID
         self.dueDate = dueDate
+        self.dueDateHasTime = dueDate != nil && dueDateHasTime
+        self.reminderMinutesPrior = Self.normalizedMinutesPrior(
+            reminderMinutesPrior,
+            hasDueDateAndTime: dueDate != nil && dueDateHasTime
+        )
         self.isCompleted = isCompleted
         self.priority = priority
         self.category = category
@@ -59,6 +68,66 @@ struct TaskItem: Identifiable, Codable, Equatable {
         self.reminderListIdentifier = reminderListIdentifier
         self.reminderListName = reminderListName
         self.timeSegments = timeSegments
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, reminderID, dueDate, dueDateHasTime, reminderMinutesPrior
+        case isCompleted, priority, category, durationMinutes, difficulty, progress, status
+        case createdAt, lastModifiedAt, reminderListIdentifier, reminderListName, timeSegments
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try container.decode(String.self, forKey: .id),
+            title: try container.decodeIfPresent(String.self, forKey: .title) ?? "",
+            reminderID: try container.decodeIfPresent(String.self, forKey: .reminderID) ?? "",
+            dueDate: try container.decodeIfPresent(Date.self, forKey: .dueDate),
+            dueDateHasTime: try container.decodeIfPresent(Bool.self, forKey: .dueDateHasTime) ?? false,
+            reminderMinutesPrior: try container.decodeIfPresent(Int.self, forKey: .reminderMinutesPrior),
+            isCompleted: try container.decodeIfPresent(Bool.self, forKey: .isCompleted) ?? false,
+            priority: try container.decodeIfPresent(TaskPriority.self, forKey: .priority) ?? .medium,
+            category: try container.decodeIfPresent(TaskCategory.self, forKey: .category) ?? .mustDo,
+            durationMinutes: try container.decodeIfPresent(Int.self, forKey: .durationMinutes) ?? 30,
+            difficulty: try container.decodeIfPresent(Int.self, forKey: .difficulty) ?? 5,
+            progress: try container.decodeIfPresent(Double.self, forKey: .progress) ?? 0,
+            status: try container.decodeIfPresent(TaskStatus.self, forKey: .status) ?? .pending,
+            createdAt: try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date(),
+            lastModifiedAt: try container.decodeIfPresent(Date.self, forKey: .lastModifiedAt) ?? Date(),
+            reminderListIdentifier: try container.decodeIfPresent(String.self, forKey: .reminderListIdentifier),
+            reminderListName: try container.decodeIfPresent(String.self, forKey: .reminderListName),
+            timeSegments: try container.decodeIfPresent([ProgressSegment].self, forKey: .timeSegments) ?? []
+        )
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(title, forKey: .title)
+        try container.encode(reminderID, forKey: .reminderID)
+        try container.encodeIfPresent(dueDate, forKey: .dueDate)
+        try container.encode(dueDateHasTime, forKey: .dueDateHasTime)
+        try container.encodeIfPresent(reminderMinutesPrior, forKey: .reminderMinutesPrior)
+        try container.encode(isCompleted, forKey: .isCompleted)
+        try container.encode(priority, forKey: .priority)
+        try container.encode(category, forKey: .category)
+        try container.encode(durationMinutes, forKey: .durationMinutes)
+        try container.encode(difficulty, forKey: .difficulty)
+        try container.encode(progress, forKey: .progress)
+        try container.encode(status, forKey: .status)
+        try container.encode(createdAt, forKey: .createdAt)
+        try container.encode(lastModifiedAt, forKey: .lastModifiedAt)
+        try container.encodeIfPresent(reminderListIdentifier, forKey: .reminderListIdentifier)
+        try container.encodeIfPresent(reminderListName, forKey: .reminderListName)
+        try container.encode(timeSegments, forKey: .timeSegments)
+    }
+
+    static func normalizedMinutesPrior(
+        _ value: Int?,
+        hasDueDateAndTime: Bool
+    ) -> Int? {
+        guard hasDueDateAndTime, let value else { return nil }
+        return min(max(value, 0), 10_080)
     }
 
     var progressNotes: [ProgressSegment] {

@@ -349,11 +349,57 @@ final class ExternalSyncReconciler: ObservableObject {
             id: snapshot.id,
             title: snapshot.title,
             dueDate: dueDate,
+            dueDateHasTime: pendingDueDateHasTime(
+                payload: payload,
+                snapshot: snapshot,
+                dueDate: dueDate
+            ),
+            reminderMinutesPrior: pendingMinutesPrior(
+                payload: payload,
+                snapshot: snapshot,
+                dueDate: dueDate
+            ),
             isCompleted: isCompleted,
             completionDate: snapshot.completionDate,
             listIdentifier: snapshot.listIdentifier,
             listName: snapshot.listName
         )
+    }
+
+    private func pendingDueDateHasTime(
+        payload: ReminderStateSyncPayload,
+        snapshot: ReminderSnapshot,
+        dueDate: Date?
+    ) -> Bool {
+        guard dueDate != nil else { return false }
+        if case .unchanged = payload.dueDate {
+            return snapshot.dueDateHasTime
+        }
+        return payload.dueDateHasTime == true
+    }
+
+    private func pendingMinutesPrior(
+        payload: ReminderStateSyncPayload,
+        snapshot: ReminderSnapshot,
+        dueDate: Date?
+    ) -> Int? {
+        let hasTime = pendingDueDateHasTime(
+            payload: payload,
+            snapshot: snapshot,
+            dueDate: dueDate
+        )
+        guard dueDate != nil, hasTime else { return nil }
+        switch payload.alarm {
+        case nil:
+            return snapshot.reminderMinutesPrior
+        case .clear:
+            return nil
+        case .set(let minutesPrior):
+            return TaskItem.normalizedMinutesPrior(
+                minutesPrior,
+                hasDueDateAndTime: true
+            )
+        }
     }
 
     private func runReconcileLoop() async {
@@ -806,6 +852,12 @@ final class ExternalSyncReconciler: ObservableObject {
     private func applyLegacyReminderState(
         _ payload: ReminderStateSyncPayload
     ) async throws {
+        if payload.dueDateHasTime != nil || payload.alarm != nil {
+            _ = try await reminderService.applyReminderState(payload)
+            try Task.checkCancellation()
+            return
+        }
+
         switch payload.dueDate {
         case .unchanged:
             break
@@ -1175,8 +1227,36 @@ final class ExternalSyncReconciler: ObservableObject {
         case .clear:
             guard observed.dueDate == nil else { return false }
         case .set(let date):
-            guard let observedDate = observed.dueDate,
-                  Calendar.current.isDate(date, inSameDayAs: observedDate) else {
+            guard let observedDate = observed.dueDate else {
+                return false
+            }
+            if desired.dueDateHasTime == true {
+                let desiredParts = Calendar.current.dateComponents(
+                    [.year, .month, .day, .hour, .minute],
+                    from: date
+                )
+                let observedParts = Calendar.current.dateComponents(
+                    [.year, .month, .day, .hour, .minute],
+                    from: observedDate
+                )
+                guard observed.dueDateHasTime, desiredParts == observedParts else {
+                    return false
+                }
+            } else {
+                guard !observed.dueDateHasTime,
+                      Calendar.current.isDate(date, inSameDayAs: observedDate) else {
+                    return false
+                }
+            }
+        }
+
+        switch desired.alarm {
+        case nil:
+            break
+        case .clear:
+            guard observed.reminderMinutesPrior == nil else { return false }
+        case .set(let minutesPrior):
+            guard observed.reminderMinutesPrior == min(max(minutesPrior, 0), 10_080) else {
                 return false
             }
         }

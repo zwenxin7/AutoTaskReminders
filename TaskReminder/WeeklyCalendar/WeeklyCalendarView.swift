@@ -1098,6 +1098,50 @@ private struct AvailabilityBlockEditor: View {
     }
 }
 
+enum ScheduleEventEditorRules {
+    static func updatingRecurrence(
+        _ recurrence: ScheduleRecurrence,
+        in event: ScheduleEvent,
+        calendar: Calendar = .autoupdatingCurrent
+    ) -> ScheduleEvent {
+        var updated = event
+        updated.recurrence = recurrence
+        if recurrence == .weekly,
+           updated.weekdays.isEmpty,
+           let weekday = Weekday(rawValue: calendar.component(.weekday, from: updated.startDate)) {
+            updated.weekdays = [weekday]
+        }
+        return updated
+    }
+
+    static func updatingWeekday(
+        _ weekday: Weekday,
+        isSelected: Bool,
+        in event: ScheduleEvent
+    ) -> ScheduleEvent {
+        var updated = event
+        if isSelected {
+            updated.weekdays.insert(weekday)
+        } else {
+            updated.weekdays.remove(weekday)
+        }
+        return updated
+    }
+
+    static func validationMessage(for event: ScheduleEvent) -> String? {
+        if event.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "Enter an event title."
+        }
+        if event.endDate <= event.startDate {
+            return "End must be after Start."
+        }
+        if event.recurrence == .weekly && event.weekdays.isEmpty {
+            return "Select at least one repeat day."
+        }
+        return nil
+    }
+}
+
 private struct ScheduleEventEditor: View {
     @State var event: ScheduleEvent
     let isExisting: Bool
@@ -1120,7 +1164,15 @@ private struct ScheduleEventEditor: View {
             Toggle("All day", isOn: $event.isAllDay)
             DatePicker("Starts", selection: $event.startDate)
             DatePicker("Ends", selection: $event.endDate)
-            Picker("Repeat", selection: $event.recurrence) {
+            Picker(
+                "Repeat",
+                selection: Binding(
+                    get: { event.recurrence },
+                    set: {
+                        event = ScheduleEventEditorRules.updatingRecurrence($0, in: event)
+                    }
+                )
+            ) {
                 Text("One time").tag(ScheduleRecurrence.none)
                 Text("Every week").tag(ScheduleRecurrence.weekly)
             }
@@ -1129,14 +1181,29 @@ private struct ScheduleEventEditor: View {
                 Text("Repeat on").font(.system(size: 12, weight: .semibold))
                 HStack(spacing: 5) {
                     ForEach(Weekday.mondayFirst, id: \.self) { day in
-                        Button(shortName(day)) {
-                            if event.weekdays.contains(day) { event.weekdays.remove(day) }
-                            else { event.weekdays.insert(day) }
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(event.weekdays.contains(day) ? .primaryBlue : .secondary)
+                        Toggle(
+                            shortName(day),
+                            isOn: Binding(
+                                get: { event.weekdays.contains(day) },
+                                set: {
+                                    event = ScheduleEventEditorRules.updatingWeekday(
+                                        day,
+                                        isSelected: $0,
+                                        in: event
+                                    )
+                                }
+                            )
+                        )
+                        .toggleStyle(.button)
+                        .tint(.primaryBlue)
+                        .accessibilityValue(event.weekdays.contains(day) ? "Selected" : "Not selected")
                     }
                 }
+            }
+            if let validationMessage = ScheduleEventEditorRules.validationMessage(for: event) {
+                Label(validationMessage, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.primaryRed)
             }
             Picker("Apple Calendar alert", selection: $event.alertOffsetMinutes) {
                 Text("None").tag(Int?.none)
@@ -1171,7 +1238,8 @@ private struct ScheduleEventEditor: View {
                 Button("Cancel", action: onCancel)
                 Button("Save") { onSave(event, scope) }
                     .buttonStyle(PrimaryButtonStyle(color: .primaryBlue))
-                    .disabled(event.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || event.endDate <= event.startDate)
+                    .disabled(ScheduleEventEditorRules.validationMessage(for: event) != nil)
+                    .opacity(ScheduleEventEditorRules.validationMessage(for: event) == nil ? 1 : 0.45)
             }
         }
         .padding(Spacing.xl)

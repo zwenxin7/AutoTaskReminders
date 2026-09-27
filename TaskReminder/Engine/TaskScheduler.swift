@@ -89,7 +89,7 @@ struct TaskSchedulerTickPolicy {
 @MainActor
 class TaskScheduler: ObservableObject {
     static let shared = TaskScheduler()
-    static let dailyPlanRetryInterval: TimeInterval = 20 * 60
+    static let dailyPlanRetryInterval: TimeInterval = 60
 
     typealias NowProvider = () -> Date
     typealias ClassificationMetadataLookup = (String) -> Bool
@@ -178,7 +178,7 @@ class TaskScheduler: ObservableObject {
                 self?.scheduleDailyPlanAfterClassifications()
             }
         }
-        dailyPlanRetryTimer?.tolerance = 30
+        dailyPlanRetryTimer?.tolerance = 5
         RunLoop.main.add(dailyPlanRetryTimer!, forMode: .common)
         showNextTaskForm()
     }

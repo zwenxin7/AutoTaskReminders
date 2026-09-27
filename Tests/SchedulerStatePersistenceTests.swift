@@ -113,8 +113,8 @@ final class SchedulerStatePersistenceTests: XCTestCase {
     }
 
     @MainActor
-    func testDailyPlanRetryIntervalIsTwentyMinutes() {
-        XCTAssertEqual(TaskScheduler.dailyPlanRetryInterval, 20 * 60)
+    func testDailyPlanRetryIntervalIsOneMinute() {
+        XCTAssertEqual(TaskScheduler.dailyPlanRetryInterval, 60)
     }
 
     func testClassificationQueueRestoresOrderAndDeduplicatesIDs() {

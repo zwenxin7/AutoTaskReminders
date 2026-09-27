@@ -67,6 +67,8 @@ private struct TaskSummaryRow: View {
     @State private var difficulty: Int
     @State private var progress: Double
     @State private var dueDate: Date?
+    @State private var dueDateHasTime: Bool
+    @State private var reminderMinutesPrior: Int?
     
     init(task: TaskItem, onStart: @escaping (TaskItem) -> Void, onUpdate: @escaping (TaskItem) -> Void, onComplete: @escaping (TaskItem) -> Void) {
         self.task = task
@@ -80,6 +82,8 @@ private struct TaskSummaryRow: View {
         _difficulty = State(initialValue: task.difficulty)
         _progress = State(initialValue: task.progress)
         _dueDate = State(initialValue: task.dueDate)
+        _dueDateHasTime = State(initialValue: task.dueDateHasTime)
+        _reminderMinutesPrior = State(initialValue: task.reminderMinutesPrior)
     }
     
     var body: some View {
@@ -160,7 +164,11 @@ private struct TaskSummaryRow: View {
                         }
                     }
                     
-                    DueDateEditor(dueDate: $dueDate)
+                    DueDateEditor(
+                        dueDate: $dueDate,
+                        dueDateHasTime: $dueDateHasTime,
+                        reminderMinutesPrior: $reminderMinutesPrior
+                    )
                     
                     Stepper("Time Duration: \(durationMinutes) min", value: $durationMinutes, in: 5...480, step: 5)
                     Stepper("Difficulty: \(difficulty)/10", value: $difficulty, in: 1...10)
@@ -215,6 +223,11 @@ private struct TaskSummaryRow: View {
         updated.durationMinutes = durationMinutes
         updated.difficulty = difficulty
         updated.dueDate = dueDate
+        updated.dueDateHasTime = dueDate != nil && dueDateHasTime
+        updated.reminderMinutesPrior = TaskItem.normalizedMinutesPrior(
+            reminderMinutesPrior,
+            hasDueDateAndTime: dueDate != nil && dueDateHasTime
+        )
         updated.progress = forcedProgress ?? progress
         return updated
     }

@@ -105,10 +105,37 @@ struct ReminderSnapshot: Equatable, Sendable {
     let id: String
     let title: String
     let dueDate: Date?
+    let dueDateHasTime: Bool
+    let reminderMinutesPrior: Int?
     let isCompleted: Bool
     let completionDate: Date?
     let listIdentifier: String?
     let listName: String?
+
+    init(
+        id: String,
+        title: String,
+        dueDate: Date?,
+        dueDateHasTime: Bool = false,
+        reminderMinutesPrior: Int? = nil,
+        isCompleted: Bool,
+        completionDate: Date?,
+        listIdentifier: String?,
+        listName: String?
+    ) {
+        self.id = id
+        self.title = title
+        self.dueDate = dueDate
+        self.dueDateHasTime = dueDate != nil && dueDateHasTime
+        self.reminderMinutesPrior = TaskItem.normalizedMinutesPrior(
+            reminderMinutesPrior,
+            hasDueDateAndTime: dueDate != nil && dueDateHasTime
+        )
+        self.isCompleted = isCompleted
+        self.completionDate = completionDate
+        self.listIdentifier = listIdentifier
+        self.listName = listName
+    }
 }
 
 /// The small value projection needed by the Reminders list picker.
@@ -119,6 +146,23 @@ struct ReminderListSnapshot: Equatable, Sendable {
 
 protocol ReminderDueDateWriting: Sendable {
     func updateReminderDueDate(withID reminderID: String, dueDate: Date?) async throws
+    func updateReminderSchedule(
+        withID reminderID: String,
+        dueDate: Date?,
+        hasTime: Bool,
+        minutesPrior: Int?
+    ) async throws
+}
+
+extension ReminderDueDateWriting {
+    func updateReminderSchedule(
+        withID reminderID: String,
+        dueDate: Date?,
+        hasTime: Bool,
+        minutesPrior: Int?
+    ) async throws {
+        try await updateReminderDueDate(withID: reminderID, dueDate: dueDate)
+    }
 }
 
 protocol ReminderDeleting: Sendable {
@@ -269,9 +313,9 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying {
             let reminder = EKReminder(eventStore: eventStore)
             reminder.title = title
             if let dueDate {
-                reminder.dueDateComponents = Calendar.current.dateComponents(
-                    [.year, .month, .day],
-                    from: dueDate
+                reminder.dueDateComponents = Self.dueDateComponents(
+                    for: dueDate,
+                    hasTime: false
                 )
             }
             reminder.notes = notes
@@ -318,10 +362,14 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying {
             case .clear:
                 reminder.dueDateComponents = nil
             case .set(let date):
-                reminder.dueDateComponents = Calendar.current.dateComponents(
-                    [.year, .month, .day],
-                    from: date
+                reminder.dueDateComponents = Self.dueDateComponents(
+                    for: date,
+                    hasTime: payload.dueDateHasTime == true
                 )
+            }
+
+            if let alarm = payload.alarm {
+                Self.applyAlarmIntent(alarm, to: reminder)
             }
 
             switch payload.completion {
@@ -342,12 +390,37 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying {
                 throw Self.notFoundError(reminderID: reminderID)
             }
             if let dueDate {
-                reminder.dueDateComponents = Calendar.current.dateComponents(
-                    [.year, .month, .day],
-                    from: dueDate
+                reminder.dueDateComponents = Self.dueDateComponents(
+                    for: dueDate,
+                    hasTime: false
                 )
             } else {
                 reminder.dueDateComponents = nil
+            }
+            try eventStore.save(reminder, commit: true)
+        }
+    }
+
+    func updateReminderSchedule(
+        withID reminderID: String,
+        dueDate: Date?,
+        hasTime: Bool,
+        minutesPrior: Int?
+    ) async throws {
+        try await eventKitGate.run { [self] in
+            guard let reminder = eventStore.calendarItem(withIdentifier: reminderID) as? EKReminder else {
+                throw Self.notFoundError(reminderID: reminderID)
+            }
+            reminder.dueDateComponents = dueDate.map {
+                Self.dueDateComponents(for: $0, hasTime: hasTime)
+            }
+            if let minutesPrior = TaskItem.normalizedMinutesPrior(
+                minutesPrior,
+                hasDueDateAndTime: dueDate != nil && hasTime
+            ) {
+                Self.applyAlarmIntent(.set(minutesPrior: minutesPrior), to: reminder)
+            } else {
+                Self.applyAlarmIntent(.clear, to: reminder)
             }
             try eventStore.save(reminder, commit: true)
         }
@@ -441,18 +514,71 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying {
     }
 
     private nonisolated static func makeSnapshot(from reminder: EKReminder) -> ReminderSnapshot {
-        let dueDate = reminder.dueDateComponents.flatMap {
+        let dueDateComponents = reminder.dueDateComponents
+        let dueDate = dueDateComponents.flatMap {
             Calendar.current.date(from: $0)
         }
+        let hasTime = dueDateComponents?.hour != nil || dueDateComponents?.minute != nil
         return ReminderSnapshot(
             id: reminder.calendarItemIdentifier,
             title: reminder.title,
             dueDate: dueDate,
+            dueDateHasTime: hasTime,
+            reminderMinutesPrior: reminderMinutesPrior(
+                from: reminder,
+                dueDate: dueDate,
+                hasTime: hasTime
+            ),
             isCompleted: reminder.isCompleted,
             completionDate: reminder.completionDate,
             listIdentifier: reminder.calendar?.calendarIdentifier,
             listName: reminder.calendar?.title
         )
+    }
+
+    private nonisolated static func dueDateComponents(
+        for date: Date,
+        hasTime: Bool
+    ) -> DateComponents {
+        Calendar.current.dateComponents(
+            hasTime ? [.year, .month, .day, .hour, .minute] : [.year, .month, .day],
+            from: date
+        )
+    }
+
+    private nonisolated static func applyAlarmIntent(
+        _ intent: ReminderAlarmIntent,
+        to reminder: EKReminder
+    ) {
+        switch intent {
+        case .clear:
+            reminder.alarms = nil
+        case .set(let minutesPrior):
+            let normalized = min(max(minutesPrior, 0), 10_080)
+            reminder.alarms = [
+                EKAlarm(relativeOffset: -TimeInterval(normalized * 60))
+            ]
+        }
+    }
+
+    private nonisolated static func reminderMinutesPrior(
+        from reminder: EKReminder,
+        dueDate: Date?,
+        hasTime: Bool
+    ) -> Int? {
+        guard hasTime, let dueDate else { return nil }
+        for alarm in reminder.alarms ?? [] {
+            let minutes: Int
+            if let absoluteDate = alarm.absoluteDate {
+                minutes = Int((dueDate.timeIntervalSince(absoluteDate) / 60).rounded())
+            } else {
+                minutes = Int((-alarm.relativeOffset / 60).rounded())
+            }
+            if (0...10_080).contains(minutes) {
+                return minutes
+            }
+        }
+        return nil
     }
 
     private nonisolated static func notFoundError(reminderID: String) -> NSError {
