@@ -6,10 +6,26 @@ private final class DashboardWindow: NSWindow {
     override var canBecomeMain: Bool { true }
 }
 
-final class DashboardWindowController: NSObject, NSWindowDelegate {
+final class DashboardWindowController: NSObject, ObservableObject, NSWindowDelegate {
     static let shared = DashboardWindowController()
 
+    @Published private(set) var presentationID = UUID()
     private var window: NSWindow?
+
+    override init() {
+        super.init()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(applicationDidUnhide),
+            name: NSApplication.didUnhideNotification, object: nil
+        )
+    }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    @objc private func applicationDidUnhide(_ notification: Notification) {
+        guard window?.isVisible == true, window?.isMiniaturized == false else { return }
+        presentationID = UUID()
+    }
 
     func showWindow() {
         guard Thread.isMainThread else {
@@ -38,7 +54,14 @@ final class DashboardWindowController: NSObject, NSWindowDelegate {
         }
         if let window {
             WindowPresenter.bringToFront(window, level: .modalPanel, makeMain: true)
+            presentationID = UUID()
         }
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        guard let restoredWindow = notification.object as? NSWindow,
+              restoredWindow === window else { return }
+        presentationID = UUID()
     }
 
     func windowDidResignKey(_ notification: Notification) {

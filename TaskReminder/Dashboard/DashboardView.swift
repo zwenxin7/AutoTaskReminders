@@ -16,12 +16,24 @@ enum DashboardSection: String, CaseIterable, Identifiable {
     }
 }
 
-// Shared entrance for sections and individual events. Stable row identities keep
-// ordinary sync updates from replaying the animation; leaving a page cancels it.
+private struct DashboardPresentationKey: EnvironmentKey {
+    static let defaultValue = UUID()
+}
+
+private extension EnvironmentValues {
+    var dashboardPresentationID: UUID {
+        get { self[DashboardPresentationKey.self] }
+        set { self[DashboardPresentationKey.self] = newValue }
+    }
+}
+
+// Reopening a retained window replays entrances without rebuilding editable rows.
+// Ordinary sync updates leave the presentation ID unchanged.
 private struct DashboardEntrance: ViewModifier {
     let order: Int
     let pop: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dashboardPresentationID) private var presentationID
     @State private var visible = false
 
     func body(content: Content) -> some View {
@@ -31,11 +43,14 @@ private struct DashboardEntrance: ViewModifier {
             .offset(y: visible || reduceMotion ? 0 : -9)
             .allowsHitTesting(visible || reduceMotion)
             .accessibilityHidden(!visible && !reduceMotion)
-            .task {
-                guard !visible else { return }
+            .task(id: presentationID) {
                 if reduceMotion { visible = true; return }
+                var reset = Transaction(animation: nil)
+                reset.disablesAnimations = true
+                withTransaction(reset) { visible = false }
                 do {
-                    try await Task.sleep(nanoseconds: UInt64(min(max(order, 0), 7)) * 85_000_000)
+                    // Allow the reset to render before starting even the first row.
+                    try await Task.sleep(nanoseconds: 20_000_000 + UInt64(min(max(order, 0), 7)) * 85_000_000)
                 } catch { return }
                 guard !Task.isCancelled else { return }
                 withAnimation(.spring(response: 0.46, dampingFraction: 0.8)) {
@@ -111,6 +126,7 @@ private struct DashboardNavigation: View {
 }
 
 struct DashboardView: View {
+    @ObservedObject private var presentation = DashboardWindowController.shared
     @ObservedObject private var syncEngine = ReminderSyncEngine.shared
     @ObservedObject private var appHealth = AppHealthState.shared
     @ObservedObject private var externalSync = ExternalSyncReconciler.shared
@@ -124,6 +140,7 @@ struct DashboardView: View {
         }
         .frame(minWidth: 980, minHeight: 640)
         .background(Color.appBackground)
+        .environment(\.dashboardPresentationID, presentation.presentationID)
     }
 
     private var toolbar: some View {
