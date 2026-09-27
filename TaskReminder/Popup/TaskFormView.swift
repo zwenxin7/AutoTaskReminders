@@ -497,18 +497,41 @@ struct TaskFormView: View {
                 Text("Review Date").tag(LongTermHorizonKind.reviewDate)
             }
             .pickerStyle(.segmented)
-            DatePicker(
-                horizonKind == .targetDate ? "Target Date" : "Review Date",
-                selection: $horizonDate,
-                displayedComponents: .date
-            )
-            Stepper("Anchors each week: \(desiredAnchors)", value: $desiredAnchors, in: 1...7)
-            Stepper(
-                "Valid focus: \(minimumFocusMinutes) minutes",
-                value: $minimumFocusMinutes,
-                in: 5...120,
-                step: 5
-            )
+            HStack {
+                Text(horizonKind == .targetDate ? "Target Date" : "Review Date")
+                Spacer()
+                CompactHoverDateWheel(
+                    date: $horizonDate,
+                    accessibilityLabel: horizonKind == .targetDate
+                        ? "Target date"
+                        : "Review date"
+                )
+            }
+            HStack {
+                Text("Anchors each week")
+                Spacer()
+                CompactHoverWheelPicker(
+                    selection: $desiredAnchors,
+                    options: (1...7).map {
+                        HoverWheelOption(value: $0, title: "\($0)")
+                    },
+                    compactWidth: 64,
+                    panelWidth: 92,
+                    accessibilityLabel: "Anchors each week"
+                )
+            }
+            HStack {
+                Text("Valid focus")
+                Spacer()
+                CompactHoverDurationWheel(
+                    totalMinutes: $minimumFocusMinutes,
+                    minimumMinutes: 5,
+                    maximumMinutes: 120,
+                    compactWidth: 116,
+                    labelStyle: .duration,
+                    accessibilityLabel: "Valid focus duration"
+                )
+            }
             Picker("Progress evidence", selection: $outcomeMode) {
                 Text("Percentage growth").tag(LongTermOutcomeMode.percentage)
                 Text("Written milestone").tag(LongTermOutcomeMode.milestone)
@@ -518,8 +541,10 @@ struct TaskFormView: View {
                 .captionStyle()
         }
         .padding(Spacing.sm)
-        .background(Color.cardBackground)
-        .cornerRadius(10)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.cardBackground)
+        )
     }
 
     private var moveToSmallTodosControl: some View {

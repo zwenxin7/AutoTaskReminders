@@ -101,6 +101,28 @@ final class DueDateEditorTests: XCTestCase {
         XCTAssertEqual(HoverWheelRules.durationTitle(minutes: 480), "8 hours")
     }
 
+    func testDateWheelClampsDayWhenMonthOrYearHasFewerDays() {
+        let january31 = date(year: 2027, month: 1, day: 31, hour: 14, minute: 20)
+        XCTAssertEqual(
+            HoverWheelRules.replacingDateComponents(
+                in: january31,
+                month: 2,
+                calendar: calendar
+            ),
+            date(year: 2027, month: 2, day: 28, hour: 14, minute: 20)
+        )
+
+        let leapDay = date(year: 2028, month: 2, day: 29, hour: 9, minute: 15)
+        XCTAssertEqual(
+            HoverWheelRules.replacingDateComponents(
+                in: leapDay,
+                year: 2027,
+                calendar: calendar
+            ),
+            date(year: 2027, month: 2, day: 28, hour: 9, minute: 15)
+        )
+    }
+
     func testMissingDueDateDefaultsToThreeCalendarDaysLater() {
         XCTAssertEqual(
             DueDateEditorRules.defaultDueDate(

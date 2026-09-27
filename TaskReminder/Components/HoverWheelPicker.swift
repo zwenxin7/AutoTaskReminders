@@ -52,6 +52,40 @@ enum HoverWheelRules {
         return "\(hours) hr \(minutes) min before"
     }
 
+    static func replacingDateComponents(
+        in date: Date,
+        year: Int? = nil,
+        month: Int? = nil,
+        day: Int? = nil,
+        calendar: Calendar
+    ) -> Date {
+        let existing = calendar.dateComponents(
+            [.year, .month, .day, .hour, .minute, .second],
+            from: date
+        )
+        let resolvedYear = year ?? existing.year ?? 2001
+        let resolvedMonth = min(max(month ?? existing.month ?? 1, 1), 12)
+        let firstOfMonth = calendar.date(from: DateComponents(
+            calendar: calendar,
+            timeZone: calendar.timeZone,
+            year: resolvedYear,
+            month: resolvedMonth,
+            day: 1
+        )) ?? date
+        let maximumDay = calendar.range(of: .day, in: .month, for: firstOfMonth)?.count ?? 28
+        let resolvedDay = min(max(day ?? existing.day ?? 1, 1), maximumDay)
+        return calendar.date(from: DateComponents(
+            calendar: calendar,
+            timeZone: calendar.timeZone,
+            year: resolvedYear,
+            month: resolvedMonth,
+            day: resolvedDay,
+            hour: existing.hour,
+            minute: existing.minute,
+            second: existing.second
+        )) ?? date
+    }
+
     static func continuousPosition(
         currentIndex: Int,
         currentOffset: CGFloat,
@@ -476,6 +510,214 @@ struct CompactHoverTimeWheel: View {
         Binding(
             get: { minute },
             set: { minutesSinceMidnight = hour * 60 + $0 }
+        )
+    }
+
+    private func handleHover(_ hovering: Bool) {
+        if hovering {
+            collapseWorkItem?.cancel()
+            guard !isExpanded else { return }
+            expansionWorkItem?.cancel()
+            let workItem = DispatchWorkItem { setExpanded(true) }
+            expansionWorkItem = workItem
+            DispatchQueue.main.asyncAfter(
+                deadline: .now() + HoverWheelRules.expansionDelay,
+                execute: workItem
+            )
+        } else {
+            expansionWorkItem?.cancel()
+            guard isExpanded else { return }
+            collapseWorkItem?.cancel()
+            let workItem = DispatchWorkItem { setExpanded(false) }
+            collapseWorkItem = workItem
+            DispatchQueue.main.asyncAfter(
+                deadline: .now() + HoverWheelRules.collapseDelay,
+                execute: workItem
+            )
+        }
+    }
+
+    private func setExpanded(_ expanded: Bool) {
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+            isExpanded = expanded
+        }
+    }
+
+    private func cancelScheduledChanges() {
+        expansionWorkItem?.cancel()
+        collapseWorkItem?.cancel()
+    }
+}
+
+struct CompactHoverDateWheel: View {
+    @Binding private var date: Date
+
+    private let calendar: Calendar
+    private let yearRange: ClosedRange<Int>
+    private let compactWidth: CGFloat
+    private let accessibilityLabel: String
+
+    @State private var isExpanded = false
+    @State private var expansionWorkItem: DispatchWorkItem?
+    @State private var collapseWorkItem: DispatchWorkItem?
+
+    init(
+        date: Binding<Date>,
+        calendar: Calendar = .autoupdatingCurrent,
+        compactWidth: CGFloat = 132,
+        accessibilityLabel: String
+    ) {
+        self._date = date
+        self.calendar = calendar
+        let currentYear = calendar.component(.year, from: Date())
+        let selectedYear = calendar.component(.year, from: date.wrappedValue)
+        self.yearRange = min(currentYear, selectedYear)...max(currentYear + 20, selectedYear)
+        self.compactWidth = compactWidth
+        self.accessibilityLabel = accessibilityLabel
+    }
+
+    var body: some View {
+        Button {
+            setExpanded(!isExpanded)
+        } label: {
+            HStack(spacing: 6) {
+                Text(date.formatted(date: .numeric, time: .omitted))
+                    .lineLimit(1)
+                    .monospacedDigit()
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundColor(.textSecondary)
+            }
+            .font(.system(size: 13, weight: .medium, design: .rounded))
+            .foregroundColor(.textPrimary)
+            .frame(width: compactWidth, height: 30)
+            .background(Color.textSecondary.opacity(0.10))
+            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .stroke(Color.borderColor, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .overlay {
+            if isExpanded {
+                datePanel
+                    .transition(
+                        .opacity.combined(
+                            with: .scale(scale: 0.88, anchor: .center)
+                        )
+                    )
+                    .zIndex(200)
+            }
+        }
+        .frame(width: compactWidth, height: 30)
+        .zIndex(isExpanded ? 200 : 0)
+        .onHover(perform: handleHover)
+        .onDisappear(perform: cancelScheduledChanges)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue(date.formatted(date: .long, time: .omitted))
+    }
+
+    private var datePanel: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.textSecondary.opacity(0.13))
+                .frame(height: 30)
+                .padding(.horizontal, 8)
+
+            HStack(spacing: 2) {
+                ContinuousIntegerWheelColumn(
+                    value: monthBinding,
+                    range: 1...12,
+                    wraps: false,
+                    width: 54,
+                    title: { String(format: "%02d", $0) }
+                )
+                Text("/")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.textSecondary)
+                ContinuousIntegerWheelColumn(
+                    value: dayBinding,
+                    range: dayRange,
+                    wraps: false,
+                    width: 54,
+                    title: { String(format: "%02d", $0) }
+                )
+                Text("/")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.textSecondary)
+                ContinuousIntegerWheelColumn(
+                    value: yearBinding,
+                    range: yearRange,
+                    wraps: false,
+                    width: 76,
+                    title: { "\($0)" }
+                )
+            }
+        }
+        .frame(width: 250, height: 148)
+        .background(Color.cardBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.borderColor, lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.28), radius: 14, x: 0, y: 8)
+        .mask(
+            LinearGradient(
+                colors: [.clear, .black, .black, .black, .clear],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
+        .onHover(perform: handleHover)
+    }
+
+    private var components: DateComponents {
+        calendar.dateComponents([.year, .month, .day], from: date)
+    }
+
+    private var dayRange: ClosedRange<Int> {
+        1...(calendar.range(of: .day, in: .month, for: date)?.count ?? 28)
+    }
+
+    private var monthBinding: Binding<Int> {
+        Binding(
+            get: { components.month ?? 1 },
+            set: {
+                date = HoverWheelRules.replacingDateComponents(
+                    in: date,
+                    month: $0,
+                    calendar: calendar
+                )
+            }
+        )
+    }
+
+    private var dayBinding: Binding<Int> {
+        Binding(
+            get: { components.day ?? 1 },
+            set: {
+                date = HoverWheelRules.replacingDateComponents(
+                    in: date,
+                    day: $0,
+                    calendar: calendar
+                )
+            }
+        )
+    }
+
+    private var yearBinding: Binding<Int> {
+        Binding(
+            get: { components.year ?? yearRange.lowerBound },
+            set: {
+                date = HoverWheelRules.replacingDateComponents(
+                    in: date,
+                    year: $0,
+                    calendar: calendar
+                )
+            }
         )
     }
 
