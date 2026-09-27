@@ -63,12 +63,49 @@ struct HabitFormView: View {
             }
             
             if frequencyType == "weeklyCount" {
-                Stepper("\(weeklyCount) times per week", value: $weeklyCount, in: 1...7)
+                HStack {
+                    Text("Times per week")
+                    Spacer()
+                    CompactHoverWheelPicker(
+                        selection: $weeklyCount,
+                        options: (1...7).map {
+                            HoverWheelOption(value: $0, title: "\($0)")
+                        },
+                        compactWidth: 64,
+                        panelWidth: 92,
+                        accessibilityLabel: "Times per week"
+                    )
+                }
             }
-            
-            DatePicker("Start time:", selection: $startTime, displayedComponents: .hourAndMinute)
-            DatePicker("End time:", selection: $endTime, displayedComponents: .hourAndMinute)
-            Stepper("Duration: \(durationMinutes) min", value: $durationMinutes, in: 5...480, step: 5)
+
+            HStack {
+                Text("Start time:")
+                Spacer()
+                CompactHoverTimeWheel(
+                    minutesSinceMidnight: dateMinutesBinding($startTime),
+                    accessibilityLabel: "Habit start time"
+                )
+            }
+            HStack {
+                Text("End time:")
+                Spacer()
+                CompactHoverTimeWheel(
+                    minutesSinceMidnight: dateMinutesBinding($endTime),
+                    accessibilityLabel: "Habit end time"
+                )
+            }
+            HStack {
+                Text("Duration:")
+                Spacer()
+                CompactHoverWheelPicker(
+                    selection: $durationMinutes,
+                    options: stride(from: 5, through: 480, by: 5).map {
+                        HoverWheelOption(value: $0, title: "\($0) min")
+                    },
+                    compactWidth: 108,
+                    accessibilityLabel: "Habit duration"
+                )
+            }
             
             HStack(spacing: Spacing.lg) {
                 Button("Cancel", action: onCancel)
@@ -107,6 +144,13 @@ struct HabitFormView: View {
                 }
             }
         }
+    }
+
+    private func dateMinutesBinding(_ date: Binding<Date>) -> Binding<Int> {
+        Binding(
+            get: { dateToMinutes(date.wrappedValue) },
+            set: { date.wrappedValue = minutesToDate($0) }
+        )
     }
 
     private func saveHabit() {

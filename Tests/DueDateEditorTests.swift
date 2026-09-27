@@ -36,6 +36,25 @@ final class DueDateEditorTests: XCTestCase {
         XCTAssertEqual(dates.last, date(month: 11, day: 20))
     }
 
+    func testHoverWheelWaitsThreeTenthsOfASecondBeforeExpanding() {
+        XCTAssertEqual(HoverWheelRules.expansionDelay, 0.3, accuracy: 0.0001)
+    }
+
+    func testHoverWheelWrapsAtBothEnds() {
+        XCTAssertEqual(HoverWheelRules.wrappedIndex(-1, count: 24), 23)
+        XCTAssertEqual(HoverWheelRules.wrappedIndex(24, count: 24), 0)
+        XCTAssertEqual(
+            HoverWheelRules.steppedIndex(currentIndex: 0, delta: -1, count: 60),
+            59
+        )
+    }
+
+    func testTimeWheelNormalizesToTwentyFourHourDay() {
+        XCTAssertEqual(HoverWheelRules.normalizedMinutesSinceMidnight(-1), 1_439)
+        XCTAssertEqual(HoverWheelRules.normalizedMinutesSinceMidnight(1_440), 0)
+        XCTAssertEqual(HoverWheelRules.normalizedMinutesSinceMidnight(18 * 60 + 25), 1_105)
+    }
+
     func testMissingDueDateDefaultsToThreeCalendarDaysLater() {
         XCTAssertEqual(
             DueDateEditorRules.defaultDueDate(

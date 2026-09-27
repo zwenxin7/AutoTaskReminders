@@ -20,28 +20,53 @@ struct GeneralSettingsView: View {
                 
                 HStack {
                     Text("Remind me")
-                    TextField("", value: $settings.daysBeforeDeadline, format: .number)
+                    CompactHoverWheelPicker(
+                        selection: $settings.daysBeforeDeadline,
+                        options: (0...30).map {
+                            HoverWheelOption(value: $0, title: "\($0)")
+                        },
+                        compactWidth: 64,
+                        panelWidth: 92,
+                        accessibilityLabel: "Days before deadline"
+                    )
                         .accessibilityIdentifier(TextInputIdentifier.reminderDaysBeforeDeadline.rawValue)
-                        .frame(width: 50)
                     Text("days before deadline")
                 }
                 
-                Picker("Reminder interval:", selection: $settings.reminderIntervalMinutes) {
-                    Text("Every 15 min").tag(15)
-                    Text("Every 30 min").tag(30)
-                    Text("Every 1 hour").tag(60)
-                    Text("Every 2 hours").tag(120)
-                    Text("Every 4 hours").tag(240)
+                HStack {
+                    Text("Reminder interval:")
+                    Spacer()
+                    CompactHoverWheelPicker(
+                        selection: $settings.reminderIntervalMinutes,
+                        options: [
+                            HoverWheelOption(value: 15, title: "Every 15 min"),
+                            HoverWheelOption(value: 30, title: "Every 30 min"),
+                            HoverWheelOption(value: 60, title: "Every 1 hour"),
+                            HoverWheelOption(value: 120, title: "Every 2 hours"),
+                            HoverWheelOption(value: 240, title: "Every 4 hours")
+                        ],
+                        compactWidth: 132,
+                        panelWidth: 156,
+                        accessibilityLabel: "Reminder interval"
+                    )
                 }
-                .pickerStyle(.menu)
                 
-                Picker("Snooze delay:", selection: $settings.snoozeDelayMinutes) {
-                    Text("15 minutes").tag(15)
-                    Text("30 minutes").tag(30)
-                    Text("1 hour").tag(60)
-                    Text("2 hours").tag(120)
+                HStack {
+                    Text("Snooze delay:")
+                    Spacer()
+                    CompactHoverWheelPicker(
+                        selection: $settings.snoozeDelayMinutes,
+                        options: [
+                            HoverWheelOption(value: 15, title: "15 minutes"),
+                            HoverWheelOption(value: 30, title: "30 minutes"),
+                            HoverWheelOption(value: 60, title: "1 hour"),
+                            HoverWheelOption(value: 120, title: "2 hours")
+                        ],
+                        compactWidth: 118,
+                        panelWidth: 142,
+                        accessibilityLabel: "Snooze delay"
+                    )
                 }
-                .pickerStyle(.menu)
                 
                 Picker("Minimum priority:", selection: $settings.minPriority) {
                     ForEach(TaskPriority.allCases, id: \.self) { p in

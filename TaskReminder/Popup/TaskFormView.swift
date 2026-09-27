@@ -335,17 +335,31 @@ struct TaskFormView: View {
 
             if mode?.showsExtendedTaskFields == true {
                 VStack(alignment: .leading, spacing: Spacing.md) {
-                    Stepper(
-                        "Time Duration: \(duration) minutes",
-                        value: $duration,
-                        in: 5...480,
-                        step: 5
-                    )
-                    Stepper(
-                        "Difficulty: \(difficulty)/10",
-                        value: $difficulty,
-                        in: 1...10
-                    )
+                    HStack {
+                        Text("Time Duration")
+                        Spacer()
+                        CompactHoverWheelPicker(
+                            selection: $duration,
+                            options: stride(from: 5, through: 480, by: 5).map {
+                                HoverWheelOption(value: $0, title: "\($0) minutes")
+                            },
+                            compactWidth: 126,
+                            accessibilityLabel: "Time duration"
+                        )
+                    }
+
+                    HStack {
+                        Text("Difficulty")
+                        Spacer()
+                        CompactHoverWheelPicker(
+                            selection: $difficulty,
+                            options: (1...10).map {
+                                HoverWheelOption(value: $0, title: "\($0) / 10")
+                            },
+                            compactWidth: 100,
+                            accessibilityLabel: "Difficulty"
+                        )
+                    }
 
                     Toggle("Long-Term Task", isOn: $isLongTerm)
                         .font(.system(size: 14, weight: .semibold))

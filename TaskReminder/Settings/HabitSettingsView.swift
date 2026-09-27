@@ -90,12 +90,34 @@ struct HabitSettingsView: View {
                 Text("Habit Settings").subtitleStyle()
                 Toggle("Remind habits on weekends", isOn: $settings.remindHabitsOnWeekends)
                 Toggle("Suggest habits when no urgent tasks", isOn: $settings.remindHabitsWhenFree)
-                Stepper("Extra reminders on free days: \(settings.freeDayExtraReminders)", value: $settings.freeDayExtraReminders, in: 1...5)
-                
-                Picker("Habit reminder interval:", selection: $settings.habitReminderIntervalMinutes) {
-                    Text("Every 2 hours").tag(120)
-                    Text("Every 4 hours").tag(240)
-                    Text("Every 6 hours").tag(360)
+                HStack {
+                    Text("Extra reminders on free days:")
+                    Spacer()
+                    CompactHoverWheelPicker(
+                        selection: $settings.freeDayExtraReminders,
+                        options: (1...5).map {
+                            HoverWheelOption(value: $0, title: "\($0)")
+                        },
+                        compactWidth: 64,
+                        panelWidth: 92,
+                        accessibilityLabel: "Extra reminders on free days"
+                    )
+                }
+
+                HStack {
+                    Text("Habit reminder interval:")
+                    Spacer()
+                    CompactHoverWheelPicker(
+                        selection: $settings.habitReminderIntervalMinutes,
+                        options: [
+                            HoverWheelOption(value: 120, title: "Every 2 hours"),
+                            HoverWheelOption(value: 240, title: "Every 4 hours"),
+                            HoverWheelOption(value: 360, title: "Every 6 hours")
+                        ],
+                        compactWidth: 132,
+                        panelWidth: 156,
+                        accessibilityLabel: "Habit reminder interval"
+                    )
                 }
         }
     }

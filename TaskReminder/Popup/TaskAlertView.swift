@@ -136,8 +136,28 @@ struct TaskAlertView: View {
                     }
 
                     HStack(spacing: Spacing.xl) {
-                        Stepper("Time Duration: \(durationMinutes) min", value: $durationMinutes, in: 5...480, step: 5)
-                        Stepper("Difficulty: \(difficulty)/10", value: $difficulty, in: 1...10)
+                        HStack {
+                            Text("Time Duration")
+                            CompactHoverWheelPicker(
+                                selection: $durationMinutes,
+                                options: stride(from: 5, through: 480, by: 5).map {
+                                    HoverWheelOption(value: $0, title: "\($0) min")
+                                },
+                                compactWidth: 108,
+                                accessibilityLabel: "Time duration"
+                            )
+                        }
+                        HStack {
+                            Text("Difficulty")
+                            CompactHoverWheelPicker(
+                                selection: $difficulty,
+                                options: (1...10).map {
+                                    HoverWheelOption(value: $0, title: "\($0) / 10")
+                                },
+                                compactWidth: 90,
+                                accessibilityLabel: "Difficulty"
+                            )
+                        }
                     }
                     .font(.system(size: 15, weight: .medium))
                     .foregroundColor(.textPrimary)

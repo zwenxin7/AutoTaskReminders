@@ -24,16 +24,15 @@ struct ScheduleSettingsView: View {
         VStack(alignment: .leading, spacing: Spacing.lg) {
                 Text("Active Hours").subtitleStyle()
                 
-                HStack {
-                    DatePicker("From", selection: Binding(
-                        get: { minutesToDate(settings.activeTimeStartMinutes ?? 540) },
-                        set: { settings.activeTimeStartMinutes = dateToMinutes($0) }
-                    ), displayedComponents: .hourAndMinute)
-                    
-                    DatePicker("To", selection: Binding(
-                        get: { minutesToDate(settings.activeTimeEndMinutes ?? 1320) },
-                        set: { settings.activeTimeEndMinutes = dateToMinutes($0) }
-                    ), displayedComponents: .hourAndMinute)
+                HStack(spacing: Spacing.lg) {
+                    timeRow("From", minutes: Binding(
+                        get: { settings.activeTimeStartMinutes ?? 540 },
+                        set: { settings.activeTimeStartMinutes = $0 }
+                    ))
+                    timeRow("To", minutes: Binding(
+                        get: { settings.activeTimeEndMinutes ?? 1320 },
+                        set: { settings.activeTimeEndMinutes = $0 }
+                    ))
                 }
                 
                 Divider()
@@ -72,8 +71,8 @@ struct ScheduleSettingsView: View {
                             }
                         }
                         
-                        DatePicker("Start:", selection: $newDNDStart, displayedComponents: .hourAndMinute)
-                        DatePicker("End:", selection: $newDNDEnd, displayedComponents: .hourAndMinute)
+                        timeRow("Start:", minutes: dateMinutesBinding($newDNDStart))
+                        timeRow("End:", minutes: dateMinutesBinding($newDNDEnd))
                         
                         HStack {
                             Button("Cancel") { showAddDND = false }
@@ -107,6 +106,23 @@ struct ScheduleSettingsView: View {
         let min = minutes % 60
         let components = DateComponents(hour: hour, minute: min)
         return Calendar.current.date(from: components) ?? Date()
+    }
+
+    private func dateMinutesBinding(_ date: Binding<Date>) -> Binding<Int> {
+        Binding(
+            get: { dateToMinutes(date.wrappedValue) },
+            set: { date.wrappedValue = minutesToDate($0) }
+        )
+    }
+
+    private func timeRow(_ title: String, minutes: Binding<Int>) -> some View {
+        HStack {
+            Text(title)
+            CompactHoverTimeWheel(
+                minutesSinceMidnight: minutes,
+                accessibilityLabel: title.replacingOccurrences(of: ":", with: "")
+            )
+        }
     }
     
     func dateToMinutes(_ date: Date) -> Int {

@@ -170,8 +170,30 @@ private struct TaskSummaryRow: View {
                         reminderMinutesPrior: $reminderMinutesPrior
                     )
                     
-                    Stepper("Time Duration: \(durationMinutes) min", value: $durationMinutes, in: 5...480, step: 5)
-                    Stepper("Difficulty: \(difficulty)/10", value: $difficulty, in: 1...10)
+                    HStack {
+                        Text("Time Duration")
+                        Spacer()
+                        CompactHoverWheelPicker(
+                            selection: $durationMinutes,
+                            options: stride(from: 5, through: 480, by: 5).map {
+                                HoverWheelOption(value: $0, title: "\($0) min")
+                            },
+                            compactWidth: 108,
+                            accessibilityLabel: "Time duration"
+                        )
+                    }
+                    HStack {
+                        Text("Difficulty")
+                        Spacer()
+                        CompactHoverWheelPicker(
+                            selection: $difficulty,
+                            options: (1...10).map {
+                                HoverWheelOption(value: $0, title: "\($0) / 10")
+                            },
+                            compactWidth: 90,
+                            accessibilityLabel: "Difficulty"
+                        )
+                    }
                     
                     VStack(alignment: .leading, spacing: Spacing.xs) {
                         Text("Progress: \(Int(progress * 100))%")

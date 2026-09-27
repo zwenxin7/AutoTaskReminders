@@ -146,7 +146,6 @@ struct DueDateEditor: View {
     private let calendar: Calendar
 
     @State private var showsCalendar = false
-    @State private var showsCustomLeadTime = false
     @State private var referenceDate: Date
     @State private var displayedMonth: Date
 
@@ -207,6 +206,45 @@ struct DueDateEditor: View {
             get: { reminderMinutesPrior ?? DueDateEditorRules.defaultMinutesPrior },
             set: { reminderMinutesPrior = min(max($0, 0), 10_080) }
         )
+    }
+
+    private var reminderTimeMinutesBinding: Binding<Int> {
+        Binding(
+            get: {
+                let components = calendar.dateComponents(
+                    [.hour, .minute],
+                    from: timeBinding.wrappedValue
+                )
+                return (components.hour ?? DueDateEditorRules.defaultReminderHour) * 60
+                    + (components.minute ?? 0)
+            },
+            set: { minutes in
+                let normalized = HoverWheelRules.normalizedMinutesSinceMidnight(minutes)
+                let time = calendar.date(
+                    from: DateComponents(
+                        hour: normalized / 60,
+                        minute: normalized % 60
+                    )
+                ) ?? referenceDate
+                timeBinding.wrappedValue = time
+            }
+        )
+    }
+
+    private var leadTimeWheelOptions: [HoverWheelOption<Int>] {
+        let current = minutesPriorBinding.wrappedValue
+        var values = Set(DueDateEditorRules.reminderLeadTimePresets.map(\.minutes))
+        for nearbyValue in (current - 2)...(current + 2) {
+            if (0...10_080).contains(nearbyValue) {
+                values.insert(nearbyValue)
+            }
+        }
+        return values.sorted().map {
+            HoverWheelOption(
+                value: $0,
+                title: DueDateEditorRules.reminderLeadTimeLabel(minutes: $0)
+            )
+        }
     }
 
     private var quickPickerDates: [Date] {
@@ -306,34 +344,23 @@ struct DueDateEditor: View {
                 Label("Time", systemImage: "clock")
                     .font(.system(size: 13, weight: .medium))
                 Spacer()
-                DatePicker(
-                    "Reminder time",
-                    selection: timeBinding,
-                    displayedComponents: .hourAndMinute
+                CompactHoverTimeWheel(
+                    minutesSinceMidnight: reminderTimeMinutesBinding,
+                    accessibilityLabel: "Reminder time"
                 )
-                .labelsHidden()
-                .datePickerStyle(.field)
-                .fixedSize()
             }
 
             HStack(spacing: Spacing.md) {
                 Label("Alert", systemImage: "bell")
                     .font(.system(size: 13, weight: .medium))
                 Spacer()
-                leadTimeMenu
-            }
-
-            if showsCustomLeadTime {
-                HStack(spacing: Spacing.sm) {
-                    Spacer()
-                    TextField("Minutes", value: minutesPriorBinding, format: .number)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 80)
-                        .multilineTextAlignment(.trailing)
-                    Text("minutes before")
-                        .font(.system(size: 12))
-                        .foregroundColor(.textSecondary)
-                }
+                CompactHoverWheelPicker(
+                    selection: minutesPriorBinding,
+                    options: leadTimeWheelOptions,
+                    compactWidth: 146,
+                    panelWidth: 178,
+                    accessibilityLabel: "Alert timing"
+                )
             }
 
             Label(reminderSummary, systemImage: "bell.fill")
@@ -341,53 +368,6 @@ struct DueDateEditor: View {
                 .foregroundColor(.textSecondary)
                 .padding(.top, 2)
         }
-    }
-
-    private var leadTimeMenu: some View {
-        Menu {
-            ForEach(DueDateEditorRules.reminderLeadTimePresets) { preset in
-                Button {
-                    reminderMinutesPrior = preset.minutes
-                    showsCustomLeadTime = false
-                } label: {
-                    if reminderMinutesPrior == preset.minutes {
-                        Label(preset.title, systemImage: "checkmark")
-                    } else {
-                        Text(preset.title)
-                    }
-                }
-            }
-            Divider()
-            Button("Custom…") {
-                showsCustomLeadTime = true
-                if reminderMinutesPrior == nil {
-                    reminderMinutesPrior = DueDateEditorRules.defaultMinutesPrior
-                }
-            }
-        } label: {
-            HStack(spacing: 7) {
-                Text(DueDateEditorRules.reminderLeadTimeLabel(
-                    minutes: reminderMinutesPrior ?? DueDateEditorRules.defaultMinutesPrior
-                ))
-                    .lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundColor(.textSecondary)
-            }
-            .font(.system(size: 12, weight: .medium))
-            .foregroundColor(.textPrimary)
-            .padding(.horizontal, 10)
-            .frame(minHeight: 28)
-            .background(Color.textSecondary.opacity(0.10))
-            .cornerRadius(7)
-            .overlay(
-                RoundedRectangle(cornerRadius: 7)
-                    .stroke(Color.borderColor, lineWidth: 1)
-            )
-        }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .accessibilityLabel("Alert timing")
     }
 
     private var fullCalendar: some View {
@@ -599,7 +579,6 @@ struct DueDateEditor: View {
         dueDateHasTime = true
         let minutes = reminderMinutesPrior ?? DueDateEditorRules.defaultMinutesPrior
         reminderMinutesPrior = minutes
-        showsCustomLeadTime = !DueDateEditorRules.isPresetReminderLeadTime(minutes)
     }
 
     private func syncDisplayedMonthToSelection() {

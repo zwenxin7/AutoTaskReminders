@@ -21,11 +21,13 @@ struct DashboardSettingsView: View {
                             Text(value.1).tag(value.0)
                         }
                     }
-                    DatePicker(
-                        "Time",
-                        selection: weeklyTimeBinding,
-                        displayedComponents: .hourAndMinute
-                    )
+                    HStack {
+                        Text("Time")
+                        CompactHoverTimeWheel(
+                            minutesSinceMidnight: $settings.weeklyReportTimeMinutes,
+                            accessibilityLabel: "Weekly report time"
+                        )
+                    }
                 }
                 .disabled(!settings.weeklyReportEnabled || !settings.behaviorTrackingEnabled)
                 Button(action: { confirmClearHistory = true }) {
@@ -92,20 +94,4 @@ struct DashboardSettingsView: View {
         }
     }
 
-    private var weeklyTimeBinding: Binding<Date> {
-        Binding(
-            get: {
-                Calendar.current.date(
-                    from: DateComponents(
-                        hour: settings.weeklyReportTimeMinutes / 60,
-                        minute: settings.weeklyReportTimeMinutes % 60
-                    )
-                ) ?? Date()
-            },
-            set: { date in
-                let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
-                settings.weeklyReportTimeMinutes = (parts.hour ?? 9) * 60 + (parts.minute ?? 0)
-            }
-        )
-    }
 }
