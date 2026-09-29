@@ -1193,107 +1193,130 @@ private struct DashboardTaskRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.md) {
-            HStack(spacing: Spacing.sm) {
-                Image(systemName: priority.sfSymbolName)
-                    .foregroundColor(priorityColor)
-                    .frame(width: 20)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(task.title)
-                        .font(.system(size: 14, weight: .semibold))
-                        .lineLimit(isExpanded ? 3 : 1)
-                    HStack(spacing: 5) {
-                        Text(category.displayName)
-                        Text("·")
-                        Text("\(Int(progress * 100))%")
-                            .foregroundColor(.primaryGreen)
-                        Text("·")
-                        Text("D\(difficulty)")
-                            .foregroundColor(.primaryOrange)
-                        if let dueDate {
-                            Text("·")
-                            Text(dueDate.formatted(date: .abbreviated, time: .omitted))
-                                .foregroundColor(dueDate < Date() ? .primaryRed : .textSecondary)
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: {
+                withAnimation(.easeInOut(duration: 0.18)) { isExpanded.toggle() }
+            }) {
+                VStack(alignment: .leading, spacing: Spacing.md) {
+                    HStack(spacing: Spacing.sm) {
+                        Image(systemName: priority.sfSymbolName)
+                            .foregroundColor(priorityColor)
+                            .frame(width: 20)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(task.title)
+                                .font(.system(size: 14, weight: .semibold))
+                                .lineLimit(isExpanded ? 3 : 1)
+                            HStack(spacing: 5) {
+                                Text(category.displayName)
+                                Text("·")
+                                Text("\(Int(progress * 100))%")
+                                    .foregroundColor(.primaryGreen)
+                                Text("·")
+                                Text("D\(difficulty)")
+                                    .foregroundColor(.primaryOrange)
+                                if let dueDate {
+                                    Text("·")
+                                    Text(dueDate.formatted(date: .abbreviated, time: .omitted))
+                                        .foregroundColor(
+                                            dueDate < Date() ? .primaryRed : .textSecondary)
+                                }
+                            }
+                            .font(.system(size: 11))
+                            .foregroundColor(.textSecondary)
                         }
-                    }
-                    .font(.system(size: 11))
-                    .foregroundColor(.textSecondary)
-                }
-                Spacer()
-                Button(action: { withAnimation(.easeInOut(duration: 0.18)) { isExpanded.toggle() } }) {
-                    Image(systemName: isExpanded ? "chevron.up.circle.fill" : "chevron.down.circle")
+                        Spacer()
+                        Image(
+                            systemName: isExpanded
+                                ? "chevron.up.circle.fill" : "chevron.down.circle"
+                        )
                         .font(.system(size: 19))
-                }
-                .buttonStyle(.plain)
-                .help(isExpanded ? "Hide task details" : "Edit task details")
-            }
+                        .foregroundColor(.accentColor)
+                    }
 
-            ProgressNotesHistoryView(
-                notes: task.progressNotes,
-                maximumCount: isExpanded ? 6 : 1,
-                showEmptyState: isExpanded,
-                compact: !isExpanded
-            )
+                    ProgressNotesHistoryView(
+                        notes: task.progressNotes,
+                        maximumCount: isExpanded ? 6 : 1,
+                        showEmptyState: isExpanded,
+                        compact: !isExpanded
+                    )
+                }
+                .padding(Spacing.md)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundColor(.textPrimary)
+            .help(isExpanded ? "Hide task details" : "Edit task details")
+            .accessibilityLabel(task.title)
+            .accessibilityValue(isExpanded ? "Details expanded" : "Details collapsed")
+            .accessibilityIdentifier("dashboard-task-details-\(task.id)")
 
             if isExpanded {
-                Divider()
-                HStack(alignment: .top, spacing: Spacing.md) {
-                    VStack(alignment: .leading, spacing: Spacing.xs) {
-                        Text("Priority").captionStyle()
-                        Picker("Priority", selection: $priority) {
-                            ForEach(category.allowedPriorities, id: \.self) { value in
-                                Text(value.displayName).tag(value)
+                VStack(alignment: .leading, spacing: Spacing.md) {
+                    Divider()
+                    HStack(alignment: .top, spacing: Spacing.md) {
+                        VStack(alignment: .leading, spacing: Spacing.xs) {
+                            Text("Priority").captionStyle()
+                            Picker("Priority", selection: $priority) {
+                                ForEach(category.allowedPriorities, id: \.self) { value in
+                                    Text(value.displayName).tag(value)
+                                }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.segmented)
+                        }
+                        VStack(alignment: .leading, spacing: Spacing.xs) {
+                            Text("Type").captionStyle()
+                            Picker("Type", selection: $category) {
+                                ForEach(TaskCategory.allCases, id: \.self) { value in
+                                    Text(value.displayName).tag(value)
+                                }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.segmented)
+                            .onChange(of: category) { _ in
+                                if !category.allowedPriorities.contains(priority) {
+                                    priority = .medium
+                                }
                             }
                         }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
                     }
+
+                    DueDateEditor(dueDate: $dueDate)
+
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: Spacing.lg) {
+                            durationEditor; difficultyEditor
+                        }
+                        VStack(alignment: .leading, spacing: Spacing.md) {
+                            durationEditor
+                            difficultyEditor
+                        }
+                    }
+                    .font(.system(size: 12))
+
                     VStack(alignment: .leading, spacing: Spacing.xs) {
-                        Text("Type").captionStyle()
-                        Picker("Type", selection: $category) {
-                            ForEach(TaskCategory.allCases, id: \.self) { value in
-                                Text(value.displayName).tag(value)
-                            }
+                        Text("Progress: \(Int(progress * 100))%").captionStyle()
+                        Slider(value: $progress, in: 0...1)
+                            .tint(.primaryGreen)
+                    }
+
+                    ViewThatFits(in: .horizontal) {
+                        HStack {
+                            reminderTierLabel
+                            Spacer()
+                            taskActionButtons
                         }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .onChange(of: category) { _ in
-                            if !category.allowedPriorities.contains(priority) { priority = .medium }
+                        VStack(alignment: .leading, spacing: Spacing.sm) {
+                            reminderTierLabel
+                            HStack { taskActionButtons }
                         }
                     }
                 }
-
-                DueDateEditor(dueDate: $dueDate)
-
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: Spacing.lg) { durationEditor; difficultyEditor }
-                    VStack(alignment: .leading, spacing: Spacing.md) {
-                        durationEditor
-                        difficultyEditor
-                    }
-                }
-                .font(.system(size: 12))
-
-                VStack(alignment: .leading, spacing: Spacing.xs) {
-                    Text("Progress: \(Int(progress * 100))%").captionStyle()
-                    Slider(value: $progress, in: 0...1)
-                        .tint(.primaryGreen)
-                }
-
-                ViewThatFits(in: .horizontal) {
-                    HStack {
-                        reminderTierLabel
-                        Spacer()
-                        taskActionButtons
-                    }
-                    VStack(alignment: .leading, spacing: Spacing.sm) {
-                        reminderTierLabel
-                        HStack { taskActionButtons }
-                    }
-                }
+                .padding(.horizontal, Spacing.md)
+                .padding(.bottom, Spacing.md)
             }
         }
-        .padding(Spacing.md)
         .background(Color.cardBackground)
         .cornerRadius(8)
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.borderColor, lineWidth: 1))
