@@ -1,4 +1,6 @@
 import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
 
 enum DashboardSection: String, CaseIterable, Identifiable {
     case main = "Main"
@@ -384,6 +386,296 @@ enum DashboardGrouping {
     }
 }
 
+struct DashboardListLayout: Codable, Equatable {
+    var columns: [[String]] = [[], []]
+
+    func reconciled(with visibleIDs: [String]) -> Self {
+        var result = Self()
+        var seen = Set<String>()
+        for column in 0..<2 {
+            let saved = columns.indices.contains(column) ? columns[column] : []
+            result.columns[column] = saved.filter { !$0.isEmpty && seen.insert($0).inserted }
+        }
+        let visible = Set(visibleIDs)
+        for id in visibleIDs where seen.insert(id).inserted {
+            let counts = result.columns.map { $0.filter(visible.contains).count }
+            result.columns[counts[0] <= counts[1] ? 0 : 1].append(id)
+        }
+        return result
+    }
+
+    mutating func move(_ id: String, to column: Int, relativeTo anchor: String?, after: Bool) {
+        guard (0..<2).contains(column), columns.count == 2,
+              columns.contains(where: { $0.contains(id) }), anchor != id else { return }
+        if let anchor, !columns[column].contains(anchor) { return }
+        for index in 0..<2 { columns[index].removeAll { $0 == id } }
+        let index = anchor.flatMap { columns[column].firstIndex(of: $0) }
+            .map { $0 + (after ? 1 : 0) } ?? columns[column].count
+        columns[column].insert(id, at: index)
+    }
+}
+
+private struct DashboardListColumnKey: LayoutValueKey {
+    static let defaultValue = 0
+}
+
+// One stable view hierarchy keeps expanded task editors alive when their list
+// moves between columns. Each column lays out independently, without grid gaps.
+private struct DashboardListColumns: Layout {
+    let spacing: CGFloat = Spacing.md
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 948
+        let columnWidth = max(0, (width - spacing) / 2)
+        var heights = [CGFloat.zero, CGFloat.zero]
+        for view in subviews {
+            let column = view[DashboardListColumnKey.self]
+            heights[column] += view.sizeThatFits(.init(width: columnWidth, height: nil)).height + spacing
+        }
+        return CGSize(width: width, height: max(0, (heights.max() ?? 0) - spacing))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let width = max(0, (bounds.width - spacing) / 2)
+        var heights = [CGFloat.zero, CGFloat.zero]
+        for view in subviews {
+            let column = view[DashboardListColumnKey.self]
+            let size = view.sizeThatFits(.init(width: width, height: nil))
+            view.place(at: CGPoint(x: bounds.minX + CGFloat(column) * (width + spacing),
+                                   y: bounds.minY + heights[column]),
+                       anchor: .topLeading, proposal: .init(width: width, height: size.height))
+            heights[column] += size.height + spacing
+        }
+    }
+}
+
+private struct DashboardListDropPosition: Equatable {
+    var column: Int
+    var anchor: String?
+    var after = false
+}
+
+private struct DashboardListDropDelegate: DropDelegate {
+    static let type = UTType(exportedAs: "com.taskreminder.dashboard-list", conformingTo: .data).identifier
+    let position: DashboardListDropPosition
+    var cardHeight: CGFloat?
+    @Binding var target: DashboardListDropPosition?
+    let animation: Animation?
+    let move: (String, DashboardListDropPosition) -> Void
+
+    private func destination(_ info: DropInfo) -> DashboardListDropPosition {
+        var destination = position
+        if let cardHeight { destination.after = info.location.y > cardHeight / 2 }
+        return destination
+    }
+
+    func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [Self.type]) }
+    func dropEntered(info: DropInfo) { updateTarget(destination(info)) }
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        updateTarget(destination(info))
+        return DropProposal(operation: .move)
+    }
+    func dropExited(info: DropInfo) {
+        if target?.column == position.column && target?.anchor == position.anchor { updateTarget(nil) }
+    }
+    func performDrop(info: DropInfo) -> Bool {
+        guard let provider = info.itemProviders(for: [Self.type]).first else { return false }
+        let destination = destination(info)
+        updateTarget(nil)
+        provider.loadDataRepresentation(forTypeIdentifier: Self.type) { data, _ in
+            guard let data, let id = String(data: data, encoding: .utf8) else { return }
+            DispatchQueue.main.async { move(id, destination) }
+        }
+        return true
+    }
+    private func updateTarget(_ position: DashboardListDropPosition?) {
+        guard target != position else { return }
+        withAnimation(animation) { target = position }
+    }
+}
+
+private struct DashboardListBoard: View {
+    let groups: [DashboardTaskTypeGroup]
+    let eligibleIDs: Set<String>
+    @AppStorage("dashboardTaskTypeColumns") private var savedLayout = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var movement
+    @State private var dropTarget: DashboardListDropPosition?
+
+    private var layout: DashboardListLayout {
+        let saved = savedLayout.data(using: .utf8)
+            .flatMap { try? JSONDecoder().decode(DashboardListLayout.self, from: $0) }
+        return (saved ?? DashboardListLayout()).reconciled(with: groups.map(\.id))
+    }
+
+    private var animation: Animation? {
+        reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.9)
+    }
+
+    var body: some View {
+        let current = layout
+        let byID = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, $0) })
+        let columns = current.columns.map { $0.compactMap { byID[$0] } }
+        let items = columns.enumerated().flatMap { column, groups in
+            groups.map { (column: column, group: $0) }
+        }
+        DashboardListColumns {
+            ForEach(items, id: \.group.id) { item in
+                let position = DashboardListDropPosition(column: item.column, anchor: item.group.id)
+                DashboardTaskListCard(
+                    group: item.group,
+                    eligible: eligibleIDs.contains(item.group.id),
+                    position: position,
+                    target: $dropTarget,
+                    animation: animation,
+                    move: move,
+                    moveUp: { moveToNeighbor(item.group.id, column: item.column, direction: -1, columns: columns) },
+                    moveDown: { moveToNeighbor(item.group.id, column: item.column, direction: 1, columns: columns) }
+                )
+                .matchedGeometryEffect(id: item.group.id, in: movement, properties: .position)
+                // The indicator does not change the hovered card's geometry.
+                // Moving that hit target during drag can make insertion flicker.
+                .overlay(alignment: .top) {
+                    if dropTarget == position { placeholder.allowsHitTesting(false) }
+                }
+                .overlay(alignment: .bottom) {
+                    if dropTarget == DashboardListDropPosition(column: item.column, anchor: item.group.id, after: true) {
+                        placeholder.allowsHitTesting(false)
+                    }
+                }
+                .zIndex(dropTarget?.anchor == item.group.id ? 1 : 0)
+                .layoutValue(key: DashboardListColumnKey.self, value: item.column)
+            }
+            ForEach(0..<2, id: \.self) { column in
+                let position = DashboardListDropPosition(column: column, anchor: nil)
+                ZStack {
+                    if dropTarget == position || columns[column].isEmpty {
+                        RoundedRectangle(cornerRadius: 10)
+                            .stroke(dropTarget == position ? Color.primaryBlue : Color.borderColor,
+                                    style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                        Text("Drop a list here").captionStyle()
+                    }
+                    Color.clear
+                }
+                .frame(height: columns[column].isEmpty ? 100 : 44)
+                .contentShape(Rectangle())
+                .onDrop(of: [DashboardListDropDelegate.type], delegate: DashboardListDropDelegate(
+                    position: position, target: $dropTarget, animation: animation, move: move
+                ))
+                .layoutValue(key: DashboardListColumnKey.self, value: column)
+            }
+        }
+        .onAppear { persist(current) }
+        .onChange(of: groups.map(\.id)) { _ in persist(layout) }
+    }
+
+    private var placeholder: some View {
+        RoundedRectangle(cornerRadius: 10)
+            .fill(Color.cardBackground)
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .stroke(Color.primaryBlue, style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+            )
+            .frame(height: 44)
+            .overlay(Text("Drop list here").captionStyle())
+            .padding(4)
+    }
+
+    private func move(_ id: String, _ destination: DashboardListDropPosition) {
+        guard groups.contains(where: { $0.id == id }) else { return }
+        var updated = layout
+        updated.move(id, to: destination.column, relativeTo: destination.anchor, after: destination.after)
+        withAnimation(animation) { persist(updated) }
+    }
+
+    private func moveToNeighbor(_ id: String, column: Int, direction: Int, columns: [[DashboardTaskTypeGroup]]) {
+        guard let index = columns[column].firstIndex(where: { $0.id == id }),
+              columns[column].indices.contains(index + direction) else { return }
+        move(id, .init(column: column, anchor: columns[column][index + direction].id, after: direction > 0))
+    }
+
+    private func persist(_ layout: DashboardListLayout) {
+        guard let data = try? JSONEncoder().encode(layout), let value = String(data: data, encoding: .utf8),
+              savedLayout != value else { return }
+        savedLayout = value
+    }
+}
+
+private struct DashboardTaskListCard: View {
+    let group: DashboardTaskTypeGroup
+    let eligible: Bool
+    let position: DashboardListDropPosition
+    @Binding var target: DashboardListDropPosition?
+    let animation: Animation?
+    let move: (String, DashboardListDropPosition) -> Void
+    let moveUp: () -> Void
+    let moveDown: () -> Void
+    @State private var handleHovered = false
+    @State private var height: CGFloat = 160
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: Spacing.sm) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundColor(handleHovered ? .textPrimary : .textSecondary)
+                    .frame(width: 26, height: 24)
+                    .contentShape(Rectangle())
+                    .help("Drag to rearrange lists")
+                    .onHover { hovered in
+                        handleHovered = hovered
+                        if hovered { NSCursor.openHand.set() } else { NSCursor.arrow.set() }
+                    }
+                    .onDrag {
+                        let provider = NSItemProvider()
+                        provider.registerDataRepresentation(forTypeIdentifier: DashboardListDropDelegate.type, visibility: .ownProcess) { completion in
+                            completion(Data(group.id.utf8), nil)
+                            return nil
+                        }
+                        return provider
+                    } preview: {
+                        Text(group.name).font(.system(size: 15, weight: .semibold))
+                            .padding(16).background(Color.cardBackground).cornerRadius(10)
+                            .shadow(radius: 6, y: 3)
+                    }
+                    .accessibilityLabel("Rearrange \(group.name)")
+                    .accessibilityAction(named: Text("Move up"), moveUp)
+                    .accessibilityAction(named: Text("Move down"), moveDown)
+                    .accessibilityAction(named: Text("Move to other column")) {
+                        move(group.id, .init(column: 1 - position.column, anchor: nil))
+                    }
+                Text(group.name)
+                    .font(.system(size: 15, weight: .bold))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                Text("\(group.tasks.count) tasks · \(eligible ? group.tasks.count : 0) eligible")
+                    .captionStyle()
+                    .fixedSize()
+            }
+            .dashboardEntrance(order: 3, pop: false)
+            ForEach(Array(group.tasks.enumerated()), id: \.element.id) { index, task in
+                DashboardTaskRow(task: task)
+                    .id("\(task.id)-\(task.lastModifiedAt.timeIntervalSinceReferenceDate)")
+                    .dashboardEntrance(order: 4 + index)
+            }
+        }
+        .padding(Spacing.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.cardBackground)
+        .cornerRadius(10)
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.borderColor))
+        .background(GeometryReader { geometry in
+            Color.clear
+                .onAppear { height = geometry.size.height }
+                .onChange(of: geometry.size.height) { height = $0 }
+        })
+        .onDrop(of: [DashboardListDropDelegate.type], delegate: DashboardListDropDelegate(
+            position: position, cardHeight: height, target: $target, animation: animation, move: move
+        ))
+        .onDisappear { if handleHovered { NSCursor.arrow.set() } }
+    }
+}
+
 private struct MainDashboardView: View {
     @ObservedObject private var syncEngine = ReminderSyncEngine.shared
     @ObservedObject private var longTermStore = LongTermStore.shared
@@ -509,29 +801,7 @@ private struct MainDashboardView: View {
                 if groups.isEmpty {
                     DashboardEmptyTaskState()
                 } else {
-                    ForEach(Array(groups.enumerated()), id: \.element.id) { groupIndex, group in
-                        LazyVStack(alignment: .leading, spacing: Spacing.sm) {
-                            HStack {
-                                Text(group.name)
-                                    .font(.system(size: 15, weight: .bold))
-                                Spacer()
-                                let eligibleCount = eligibleIDs.contains(group.id)
-                                    ? group.tasks.count : 0
-                                Text("\(group.tasks.count) tasks · \(eligibleCount) eligible")
-                                    .captionStyle()
-                            }
-                            .dashboardEntrance(order: 3 + groupIndex, pop: false)
-                            ForEach(Array(group.tasks.enumerated()), id: \.element.id) { index, task in
-                                DashboardTaskRow(task: task)
-                                    .id("\(task.id)-\(task.lastModifiedAt.timeIntervalSinceReferenceDate)")
-                                    .dashboardEntrance(order: 4 + index)
-                            }
-                        }
-                        .padding(Spacing.md)
-                        .background(Color.cardBackground)
-                        .cornerRadius(10)
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.borderColor))
-                    }
+                    DashboardListBoard(groups: groups, eligibleIDs: eligibleIDs)
                 }
             }
             .padding(Spacing.lg)
@@ -906,31 +1176,11 @@ private struct DashboardTaskRow: View {
 
                 DueDateEditor(dueDate: $dueDate)
 
-                HStack(spacing: Spacing.lg) {
-                    HStack {
-                        Text("Time Duration")
-                        CompactHoverWheelPicker(
-                            selection: $durationMinutes,
-                            options: stride(from: 5, through: 480, by: 5).map {
-                                HoverWheelOption(
-                                    value: $0,
-                                    title: HoverWheelRules.durationTitle(minutes: $0)
-                                )
-                            },
-                            compactWidth: 104,
-                            accessibilityLabel: "Time duration"
-                        )
-                    }
-                    HStack {
-                        Text("Difficulty")
-                        CompactHoverWheelPicker(
-                            selection: $difficulty,
-                            options: (1...10).map {
-                                HoverWheelOption(value: $0, title: "\($0) / 10")
-                            },
-                            compactWidth: 86,
-                            accessibilityLabel: "Difficulty"
-                        )
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: Spacing.lg) { durationEditor; difficultyEditor }
+                    VStack(alignment: .leading, spacing: Spacing.md) {
+                        durationEditor
+                        difficultyEditor
                     }
                 }
                 .font(.system(size: 12))
@@ -941,18 +1191,16 @@ private struct DashboardTaskRow: View {
                         .tint(.primaryGreen)
                 }
 
-                HStack {
-                    Label(TaskRanker.shared.reminderTier(for: updatedTask).displayName, systemImage: "bell.badge")
-                        .captionStyle()
-                    Spacer()
-                    Button(action: { TaskScheduler.shared.startTask(updatedTask) }) {
-                        Label("Start Task", systemImage: "play.fill")
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        reminderTierLabel
+                        Spacer()
+                        taskActionButtons
                     }
-                    .buttonStyle(PrimaryButtonStyle())
-                    Button(action: { TaskScheduler.shared.updateTask(updatedTask) }) {
-                        Label("Update Progress", systemImage: "arrow.up.circle.fill")
+                    VStack(alignment: .leading, spacing: Spacing.sm) {
+                        reminderTierLabel
+                        HStack { taskActionButtons }
                     }
-                    .buttonStyle(PrimaryButtonStyle(color: .primaryBlue))
                 }
             }
         }
@@ -971,6 +1219,46 @@ private struct DashboardTaskRow: View {
         updated.progress = progress
         updated.dueDate = dueDate
         return updated
+    }
+
+    private var durationEditor: some View {
+        HStack {
+            Text("Time Duration").fixedSize()
+            CompactHoverWheelPicker(
+                selection: $durationMinutes,
+                options: stride(from: 5, through: 480, by: 5).map {
+                    HoverWheelOption(value: $0, title: HoverWheelRules.durationTitle(minutes: $0))
+                },
+                compactWidth: 104, accessibilityLabel: "Time duration"
+            )
+        }
+    }
+
+    private var difficultyEditor: some View {
+        HStack {
+            Text("Difficulty").fixedSize()
+            CompactHoverWheelPicker(
+                selection: $difficulty,
+                options: (1...10).map { HoverWheelOption(value: $0, title: "\($0) / 10") },
+                compactWidth: 86, accessibilityLabel: "Difficulty"
+            )
+        }
+    }
+
+    private var reminderTierLabel: some View {
+        Label(TaskRanker.shared.reminderTier(for: updatedTask).displayName, systemImage: "bell.badge")
+            .captionStyle()
+    }
+
+    @ViewBuilder private var taskActionButtons: some View {
+        Button(action: { TaskScheduler.shared.startTask(updatedTask) }) {
+            Label("Start Task", systemImage: "play.fill")
+        }
+        .buttonStyle(PrimaryButtonStyle())
+        Button(action: { TaskScheduler.shared.updateTask(updatedTask) }) {
+            Label("Update Progress", systemImage: "arrow.up.circle.fill")
+        }
+        .buttonStyle(PrimaryButtonStyle(color: .primaryBlue))
     }
 
     private var priorityColor: Color {
