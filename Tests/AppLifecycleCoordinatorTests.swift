@@ -169,6 +169,84 @@ final class AppLifecycleCoordinatorTests: XCTestCase {
         ])
     }
 
+    func testUnlockRecoversBackgroundWorkWithoutOpeningDashboard() async {
+        let recorder = LifecycleEventRecorder()
+        let health = AppHealthState()
+        let coordinator = AppLifecycleCoordinator(
+            dependencies: makeDependencies(recorder: recorder), health: health
+        )
+        await coordinator.launch()
+        coordinator.userSessionDidResignActive()
+        XCTAssertFalse(health.canPresentAutomatically)
+        recorder.events.removeAll()
+
+        await coordinator.userSessionDidBecomeActive()
+
+        XCTAssertEqual(recorder.events, [
+            "retry-blocked-reminders", "reminders-manual", "restore-tasks",
+            "schedule-daily-plan", "retry-blocked-calendar", "calendar",
+            "resume-presentation", "restore-popups"
+        ])
+        XCTAssertTrue(health.canPresentAutomatically)
+    }
+
+    func testWakeWhileLockedDefersPresentationRecoveryUntilUnlock() async {
+        let recorder = LifecycleEventRecorder()
+        let health = AppHealthState()
+        let coordinator = AppLifecycleCoordinator(
+            dependencies: makeDependencies(recorder: recorder), health: health
+        )
+        await coordinator.launch()
+        coordinator.userSessionDidResignActive()
+        coordinator.prepareForSleep()
+        await coordinator.resumeAfterWake()
+        XCTAssertEqual(health.lifecycle, .running)
+        XCTAssertFalse(health.canPresentAutomatically)
+        XCTAssertFalse(recorder.events.contains("restore-popups"))
+        recorder.events.removeAll()
+
+        await coordinator.userSessionDidBecomeActive()
+
+        XCTAssertTrue(health.canPresentAutomatically)
+        XCTAssertTrue(recorder.events.contains("schedule-daily-plan"))
+        XCTAssertEqual(recorder.events.last, "restore-popups")
+    }
+
+    func testUnlockDuringWakeWaitsForReconciliationAndDoesNotRestartIt() async {
+        let recorder = LifecycleEventRecorder()
+        let health = AppHealthState()
+        var releaseCalendar: CheckedContinuation<Void, Never>?
+        var delayCalendar = false
+        let coordinator = AppLifecycleCoordinator(
+            dependencies: AppLifecycleDependencies(
+                reconcileCalendar: {
+                    if delayCalendar {
+                        await withCheckedContinuation { releaseCalendar = $0 }
+                    }
+                    return .synced
+                },
+                resumeAutomaticPresentation: { recorder.events.append("resume") },
+                restorePendingPopups: { recorder.events.append("restore") }
+            ), health: health
+        )
+        await coordinator.launch()
+        coordinator.userSessionDidResignActive()
+        coordinator.prepareForSleep()
+        recorder.events.removeAll()
+        delayCalendar = true
+        let wake = Task { await coordinator.resumeAfterWake() }
+        while releaseCalendar == nil { await Task.yield() }
+
+        await coordinator.userSessionDidBecomeActive()
+        XCTAssertTrue(recorder.events.isEmpty)
+        XCTAssertFalse(health.canPresentAutomatically)
+        releaseCalendar?.resume()
+        await wake.value
+
+        XCTAssertEqual(recorder.events, ["resume", "restore"])
+        XCTAssertTrue(health.canPresentAutomatically)
+    }
+
     private func makeDependencies(
         recorder: LifecycleEventRecorder,
         reminderOutcome: ReminderSyncOutcome = .succeeded,
@@ -213,6 +291,7 @@ final class AppLifecycleCoordinatorTests: XCTestCase {
             resumeAutomaticPresentation: {
                 recorder.events.append("resume-presentation")
             },
+            restorePendingPopups: { recorder.events.append("restore-popups") },
             evaluateTaskReminders: {
                 recorder.events.append("evaluate-task-reminders")
             },

@@ -31,6 +31,7 @@ struct AppLifecycleDependencies {
     let scheduleDailyPlan: Action
     let reconcileCalendar: CalendarReconciler
     let resumeAutomaticPresentation: Action
+    let restorePendingPopups: Action
     let evaluateTaskReminders: Action
     let prepareMiniProgressForSleep: Action
     let resumeMiniProgressAfterWake: Action
@@ -63,6 +64,7 @@ struct AppLifecycleDependencies {
         scheduleDailyPlan: @escaping Action = {},
         reconcileCalendar: @escaping CalendarReconciler = { .idle },
         resumeAutomaticPresentation: @escaping Action = {},
+        restorePendingPopups: @escaping Action = {},
         evaluateTaskReminders: @escaping Action = {},
         prepareMiniProgressForSleep: @escaping Action = {},
         resumeMiniProgressAfterWake: @escaping Action = {},
@@ -94,6 +96,7 @@ struct AppLifecycleDependencies {
         self.scheduleDailyPlan = scheduleDailyPlan
         self.reconcileCalendar = reconcileCalendar
         self.resumeAutomaticPresentation = resumeAutomaticPresentation
+        self.restorePendingPopups = restorePendingPopups
         self.evaluateTaskReminders = evaluateTaskReminders
         self.prepareMiniProgressForSleep = prepareMiniProgressForSleep
         self.resumeMiniProgressAfterWake = resumeMiniProgressAfterWake
@@ -229,6 +232,9 @@ struct AppLifecycleDependencies {
                 QuickTodoScheduler.shared.resumeAutomaticPresentation()
                 LongTermCoordinator.shared.evaluateNow()
             },
+            restorePendingPopups: {
+                AlertWindowController.shared.restorePendingPopupsAfterUserReturn()
+            },
             evaluateTaskReminders: {
                 TaskScheduler.shared.evaluateNow()
             },
@@ -286,6 +292,7 @@ final class AppLifecycleCoordinator {
     private var externalSyncPrepared = false
     private var externalSyncAutomaticRunning = false
     private var isExplicitReconciliationInProgress = false
+    private var pendingUserSessionRecovery = false
     private var transitionGeneration: UInt = 0
 
     init(
@@ -333,12 +340,19 @@ final class AppLifecycleCoordinator {
         startExternalSyncIfNeeded()
         health.setLifecycle(.running)
         dependencies.resumeAutomaticPresentation()
+        finishUserSessionRecoveryIfNeeded()
     }
 
     func applicationDidBecomeActive() async {
-        guard isStorageReady, health.lifecycle == .running else { return }
+        guard isStorageReady, health.lifecycle == .running,
+              health.isUserSessionAvailable,
+              !isExplicitReconciliationInProgress else { return }
+        let generation = transitionGeneration
         isExplicitReconciliationInProgress = true
-        defer { isExplicitReconciliationInProgress = false }
+        defer {
+            isExplicitReconciliationInProgress = false
+            finishUserSessionRecoveryIfNeeded()
+        }
         do {
             try await dependencies.retryBlockedReminderSync()
         } catch {
@@ -347,7 +361,7 @@ final class AppLifecycleCoordinator {
             )
         }
         let hasSnapshot = await reconcileReminders(reason: .manual)
-        guard health.lifecycle == .running else { return }
+        guard isCurrent(generation), health.lifecycle == .running else { return }
         if hasSnapshot {
             dependencies.restoreTaskSchedulerState()
             dependencies.scheduleDailyPlan()
@@ -362,8 +376,35 @@ final class AppLifecycleCoordinator {
             )
         }
         await reconcileCalendar()
-        guard health.lifecycle == .running else { return }
+        guard isCurrent(generation), health.lifecycle == .running else { return }
         dependencies.resumeAutomaticPresentation()
+    }
+
+    func userSessionDidResignActive() {
+        health.setUserSessionAvailable(false)
+    }
+
+    /// Unlocking must recover the same work as opening Dashboard, without requiring app focus.
+    func userSessionDidBecomeActive() async {
+        guard health.lifecycle != .terminating else { return }
+        health.setUserSessionAvailable(true)
+        pendingUserSessionRecovery = true
+        switch health.lifecycle {
+        case .sleeping:
+            await resumeAfterWake()
+        case .running:
+            await applicationDidBecomeActive()
+        case .launching, .terminating:
+            break // The in-flight transition drains the pending recovery when ready.
+        }
+    }
+
+    private func finishUserSessionRecoveryIfNeeded() {
+        guard pendingUserSessionRecovery,
+              !isExplicitReconciliationInProgress,
+              health.canPresentAutomatically else { return }
+        pendingUserSessionRecovery = false
+        dependencies.restorePendingPopups()
     }
 
     /// Successful periodic and EventKit-driven snapshots arrive here even while the app is not
@@ -413,6 +454,7 @@ final class AppLifecycleCoordinator {
         startExternalSyncIfNeeded()
         health.setLifecycle(.running)
         dependencies.resumeAutomaticPresentation()
+        finishUserSessionRecoveryIfNeeded()
     }
 
     func handleDayChanged() {

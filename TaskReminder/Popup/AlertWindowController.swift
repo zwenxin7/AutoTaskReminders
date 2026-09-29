@@ -19,6 +19,7 @@ class AlertWindowController: NSObject, NSWindowDelegate {
     private let maxWindows = 3
     private let quickTodoWindowID = "quick_todos"
     private let dailyPlanWindowID = "daily_plan"
+    private var dailyPlanPresentationDate: Date?
     private let longTermDailyCheckWindowID = "long_term_daily_check"
     private let longTermWeeklyReviewWindowID = "long_term_weekly_review"
     private var popupStateGeneration: UInt = 0
@@ -42,6 +43,20 @@ class AlertWindowController: NSObject, NSWindowDelegate {
     func hasBlockingPopup(excluding excludedID: String? = nil) -> Bool {
         activeWindows.contains { id, panel in
             id != excludedID && panel.isVisible
+        }
+    }
+
+    @MainActor
+    func restorePendingPopupsAfterUserReturn() {
+        guard AppHealthState.shared.canPresentAutomatically,
+              CalendarDetector.shared.isWithinActiveTime(),
+              !CalendarDetector.shared.isInDNDPeriod() else { return }
+        if let date = dailyPlanPresentationDate,
+           !Calendar.current.isDateInToday(date) {
+            closePopup(for: dailyPlanWindowID)
+        }
+        for (id, panel) in activeWindows where id != "celebration" {
+            WindowPresenter.bringToFront(panel, level: .modalPanel)
         }
     }
     
@@ -202,6 +217,7 @@ class AlertWindowController: NSObject, NSWindowDelegate {
             }
         )
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        dailyPlanPresentationDate = Date()
         showPanel(id: id, view: view, size: NSSize(width: screen.width * 0.78, height: screen.height * 0.68))
     }
     
@@ -328,7 +344,7 @@ class AlertWindowController: NSObject, NSWindowDelegate {
         view: T,
         size: NSSize,
         placement: PanelPlacement = .center,
-        hidesOnDeactivate: Bool? = nil
+        hidesOnDeactivate: Bool = false
     ) {
         guard Thread.isMainThread else {
             DispatchQueue.main.async {
@@ -358,9 +374,7 @@ class AlertWindowController: NSObject, NSWindowDelegate {
         )
         panel.isFloatingPanel = true
         panel.level = .modalPanel
-        if let hidesOnDeactivate {
-            panel.hidesOnDeactivate = hidesOnDeactivate
-        }
+        panel.hidesOnDeactivate = hidesOnDeactivate
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
         panel.titlebarAppearsTransparent = true
         panel.titleVisibility = .hidden

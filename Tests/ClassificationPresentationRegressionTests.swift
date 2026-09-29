@@ -79,6 +79,21 @@ final class ClassificationPresentationRegressionTests: XCTestCase {
     }
 
     @MainActor
+    func testAutomaticPlanAndReminderPanelsStayVisibleWhenAppLosesFocus() {
+        let controller = AlertWindowController.shared
+        controller.closeAllPopups()
+        defer { controller.closeAllPopups() }
+        controller.showDailyPlan(today: [], later: [], onConfirm: { _ in })
+        XCTAssertEqual(controller.popupHidesOnDeactivateForTesting(id: "daily_plan"), false)
+        let task = TaskItem(id: "background-alert", title: "Stay visible")
+        controller.showTaskAlert(
+            for: task, onStart: { _ in true }, onUpdate: { _ in true },
+            onSnooze: { _ in true }, onComplete: { _ in true }
+        )
+        XCTAssertEqual(controller.popupHidesOnDeactivateForTesting(id: task.id), false)
+    }
+
+    @MainActor
     func testBlockingPopupsClearedNotificationWaitsForLastVisiblePopup() async {
         let controller = AlertWindowController.shared
         controller.closeAllPopups()

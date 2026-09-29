@@ -51,6 +51,7 @@ final class AppHealthState: ObservableObject {
     @Published private(set) var reminders: CapabilityHealth = .starting
     @Published private(set) var calendar: CapabilityHealth = .starting
     @Published private(set) var lifecycle: AppLifecyclePhase = .launching
+    @Published private(set) var isUserSessionAvailable = true
 
     init(
         storage: CapabilityHealth = .starting,
@@ -67,11 +68,12 @@ final class AppHealthState: ObservableObject {
     var canUseLocalData: Bool { storage.isUsable }
     var hasReminderSnapshot: Bool { reminders.isUsable }
     var canPresentAutomatically: Bool {
-        lifecycle == .running && storage.isUsable
+        lifecycle == .running && storage.isUsable && isUserSessionAvailable
     }
 
     func setStorage(_ value: CapabilityHealth) { storage = value }
     func setReminders(_ value: CapabilityHealth) { reminders = value }
     func setCalendar(_ value: CapabilityHealth) { calendar = value }
     func setLifecycle(_ value: AppLifecyclePhase) { lifecycle = value }
+    func setUserSessionAvailable(_ value: Bool) { isUserSessionAvailable = value }
 }

@@ -58,6 +58,23 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
     
     private func observeSystemEvents() {
+        // Screen lock/unlock notifications are also used by Chromium's macOS idle monitor.
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(userSessionLocked),
+            name: Notification.Name("com.apple.screenIsLocked"), object: nil
+        )
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(userSessionUnlocked),
+            name: Notification.Name("com.apple.screenIsUnlocked"), object: nil
+        )
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(userSessionLocked),
+            name: NSWorkspace.sessionDidResignActiveNotification, object: nil
+        )
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(userSessionUnlocked),
+            name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil
+        )
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
         ) { _ in
@@ -98,6 +115,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 await LongTermCoordinator.shared.refreshCalendar()
                 LongTermCoordinator.shared.evaluateNow()
             }
+        }
+    }
+
+    @objc private func userSessionLocked(_ notification: Notification) {
+        Task { @MainActor in
+            AppLifecycleCoordinator.shared.userSessionDidResignActive()
+        }
+    }
+
+    @objc private func userSessionUnlocked(_ notification: Notification) {
+        Task { @MainActor in
+            await AppLifecycleCoordinator.shared.userSessionDidBecomeActive()
         }
     }
 }
