@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import UniformTypeIdentifiers
 
 enum DashboardSection: String, CaseIterable, Identifiable {
     case main = "Main"
@@ -419,10 +418,99 @@ private struct DashboardListColumnKey: LayoutValueKey {
     static let defaultValue = 0
 }
 
+private struct DashboardListIDKey: LayoutValueKey {
+    static let defaultValue = ""
+}
+
+struct DashboardListInsertion: Equatable {
+    var column: Int
+    var anchor: String?
+    var after = false
+}
+
+// Hit testing uses resting slots, never the floating card's animated frame.
+// Crossing a neighbor's midpoint keeps unequal-height lists from swapping back
+// and forth while the pointer is stationary.
+struct DashboardListGeometry {
+    var frames: [String: CGRect] = [:]
+    var width: CGFloat
+
+    init(columns: [[String]], width: CGFloat, heights: [String: CGFloat], spacing: CGFloat = Spacing.md) {
+        self.width = width
+        let columnWidth = max(0, (width - spacing) / 2)
+        for column in 0..<min(2, columns.count) {
+            var y: CGFloat = 0
+            for id in columns[column] {
+                guard let height = heights[id] else { continue }
+                frames[id] = CGRect(x: CGFloat(column) * (columnWidth + spacing), y: y,
+                                    width: columnWidth, height: height)
+                y += height + spacing
+            }
+        }
+    }
+
+    func destination(for id: String, at point: CGPoint, in layout: DashboardListLayout) -> DashboardListInsertion? {
+        guard width > 0, layout.columns.count == 2,
+              let source = layout.columns.firstIndex(where: { $0.contains(id) }) else { return nil }
+        // A small dead band prevents left/right flicker over the column gutter.
+        let column = abs(point.x - width / 2) < 12 ? source : (point.x < width / 2 ? 0 : 1)
+        let visible = layout.columns[column].filter { frames[$0] != nil }
+        if visible.isEmpty { return .init(column: column, anchor: nil) }
+        guard let sourceIndex = layout.columns[source].firstIndex(of: id) else { return nil }
+        for anchor in visible where anchor != id {
+            guard let frame = frames[anchor], point.y >= frame.minY, point.y <= frame.maxY else { continue }
+            if column != source {
+                return .init(column: column, anchor: anchor, after: point.y > frame.midY)
+            }
+            guard let index = layout.columns[column].firstIndex(of: anchor) else { continue }
+            if index > sourceIndex, point.y > frame.midY + 6 {
+                return .init(column: column, anchor: anchor, after: true)
+            }
+            if index < sourceIndex, point.y < frame.midY - 6 {
+                return .init(column: column, anchor: anchor)
+            }
+        }
+        if let last = visible.last, let frame = frames[last], point.y > frame.maxY + 8 {
+            return .init(column: column, anchor: nil)
+        }
+        if let first = visible.first, first != id, let frame = frames[first], point.y < frame.minY {
+            return .init(column: column, anchor: first)
+        }
+        return nil
+    }
+}
+
+struct DashboardListDrag {
+    var id: String
+    var grabOffset: CGSize
+    var location: CGPoint
+
+    var origin: CGPoint {
+        CGPoint(x: location.x - grabOffset.width, y: location.y - grabOffset.height)
+    }
+}
+
+private struct DashboardListMeasurements: Equatable {
+    var width: CGFloat = 0
+    var height: CGFloat = 0
+    var heights: [String: CGFloat] = [:]
+}
+
+private struct DashboardListMeasurementsKey: PreferenceKey {
+    static let defaultValue = DashboardListMeasurements()
+    static func reduce(value: inout DashboardListMeasurements, nextValue: () -> DashboardListMeasurements) {
+        let next = nextValue()
+        if next.width > 0 { value.width = next.width }
+        if next.height > 0 { value.height = next.height }
+        value.heights.merge(next.heights) { _, new in new }
+    }
+}
+
 // One stable view hierarchy keeps expanded task editors alive when their list
 // moves between columns. Each column lays out independently, without grid gaps.
 private struct DashboardListColumns: Layout {
     let spacing: CGFloat = Spacing.md
+    var drag: DashboardListDrag?
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? 948
@@ -441,56 +529,14 @@ private struct DashboardListColumns: Layout {
         for view in subviews {
             let column = view[DashboardListColumnKey.self]
             let size = view.sizeThatFits(.init(width: width, height: nil))
-            view.place(at: CGPoint(x: bounds.minX + CGFloat(column) * (width + spacing),
-                                   y: bounds.minY + heights[column]),
+            let resting = CGPoint(x: CGFloat(column) * (width + spacing), y: heights[column])
+            let origin: CGPoint
+            if let drag, view[DashboardListIDKey.self] == drag.id { origin = drag.origin }
+            else { origin = resting }
+            view.place(at: CGPoint(x: bounds.minX + origin.x, y: bounds.minY + origin.y),
                        anchor: .topLeading, proposal: .init(width: width, height: size.height))
             heights[column] += size.height + spacing
         }
-    }
-}
-
-private struct DashboardListDropPosition: Equatable {
-    var column: Int
-    var anchor: String?
-    var after = false
-}
-
-private struct DashboardListDropDelegate: DropDelegate {
-    static let type = UTType(exportedAs: "com.taskreminder.dashboard-list", conformingTo: .data).identifier
-    let position: DashboardListDropPosition
-    var cardHeight: CGFloat?
-    @Binding var target: DashboardListDropPosition?
-    let animation: Animation?
-    let move: (String, DashboardListDropPosition) -> Void
-
-    private func destination(_ info: DropInfo) -> DashboardListDropPosition {
-        var destination = position
-        if let cardHeight { destination.after = info.location.y > cardHeight / 2 }
-        return destination
-    }
-
-    func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [Self.type]) }
-    func dropEntered(info: DropInfo) { updateTarget(destination(info)) }
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        updateTarget(destination(info))
-        return DropProposal(operation: .move)
-    }
-    func dropExited(info: DropInfo) {
-        if target?.column == position.column && target?.anchor == position.anchor { updateTarget(nil) }
-    }
-    func performDrop(info: DropInfo) -> Bool {
-        guard let provider = info.itemProviders(for: [Self.type]).first else { return false }
-        let destination = destination(info)
-        updateTarget(nil)
-        provider.loadDataRepresentation(forTypeIdentifier: Self.type) { data, _ in
-            guard let data, let id = String(data: data, encoding: .utf8) else { return }
-            DispatchQueue.main.async { move(id, destination) }
-        }
-        return true
-    }
-    private func updateTarget(_ position: DashboardListDropPosition?) {
-        guard target != position else { return }
-        withAnimation(animation) { target = position }
     }
 }
 
@@ -499,8 +545,11 @@ private struct DashboardListBoard: View {
     let eligibleIDs: Set<String>
     @AppStorage("dashboardTaskTypeColumns") private var savedLayout = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var movement
-    @State private var dropTarget: DashboardListDropPosition?
+    @State private var previewLayout: DashboardListLayout?
+    @State private var drag: DashboardListDrag?
+    @State private var dragCancelled = false
+    @State private var measurements = DashboardListMeasurements()
+    @GestureState private var gestureActive = false
 
     private var layout: DashboardListLayout {
         let saved = savedLayout.data(using: .utf8)
@@ -512,76 +561,137 @@ private struct DashboardListBoard: View {
         reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.9)
     }
 
+    private var currentLayout: DashboardListLayout { previewLayout ?? layout }
+
+    private var geometry: DashboardListGeometry {
+        let visible = Set(groups.map(\.id))
+        return DashboardListGeometry(columns: currentLayout.columns.map { $0.filter(visible.contains) },
+                                     width: measurements.width, heights: measurements.heights)
+    }
+
     var body: some View {
-        let current = layout
+        let current = currentLayout
         let byID = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, $0) })
         let columns = current.columns.map { $0.compactMap { byID[$0] } }
         let items = columns.enumerated().flatMap { column, groups in
             groups.map { (column: column, group: $0) }
         }
-        DashboardListColumns {
+        DashboardListColumns(drag: drag) {
             ForEach(items, id: \.group.id) { item in
-                let position = DashboardListDropPosition(column: item.column, anchor: item.group.id)
                 DashboardTaskListCard(
                     group: item.group,
                     eligible: eligibleIDs.contains(item.group.id),
-                    position: position,
-                    target: $dropTarget,
-                    animation: animation,
-                    move: move,
+                    isDragging: drag?.id == item.group.id,
+                    dragGesture: AnyGesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("dashboard-list-board"))
+                        .updating($gestureActive) { _, active, _ in active = true }
+                        .onChanged { updateDrag(item.group.id, value: $0) }
+                        .onEnded { finishDrag(at: $0.location) }),
+                    moveAcross: { move(item.group.id, .init(column: 1 - item.column, anchor: nil)) },
                     moveUp: { moveToNeighbor(item.group.id, column: item.column, direction: -1, columns: columns) },
                     moveDown: { moveToNeighbor(item.group.id, column: item.column, direction: 1, columns: columns) }
                 )
-                .matchedGeometryEffect(id: item.group.id, in: movement, properties: .position)
-                // The indicator does not change the hovered card's geometry.
-                // Moving that hit target during drag can make insertion flicker.
-                .overlay(alignment: .top) {
-                    if dropTarget == position { placeholder.allowsHitTesting(false) }
-                }
-                .overlay(alignment: .bottom) {
-                    if dropTarget == DashboardListDropPosition(column: item.column, anchor: item.group.id, after: true) {
-                        placeholder.allowsHitTesting(false)
-                    }
-                }
-                .zIndex(dropTarget?.anchor == item.group.id ? 1 : 0)
+                .background(GeometryReader { proxy in
+                    Color.clear.preference(key: DashboardListMeasurementsKey.self,
+                        value: .init(heights: [item.group.id: proxy.size.height.rounded()]))
+                })
+                .zIndex(drag?.id == item.group.id ? 10 : 0)
                 .layoutValue(key: DashboardListColumnKey.self, value: item.column)
+                .layoutValue(key: DashboardListIDKey.self, value: item.group.id)
+                // The grabbed card follows the pointer without spring lag;
+                // only its neighbors animate to their new resting slots.
+                .transaction { if drag?.id == item.group.id { $0.animation = nil } }
             }
             ForEach(0..<2, id: \.self) { column in
-                let position = DashboardListDropPosition(column: column, anchor: nil)
                 ZStack {
-                    if dropTarget == position || columns[column].isEmpty {
+                    if columns[column].isEmpty {
                         RoundedRectangle(cornerRadius: 10)
-                            .stroke(dropTarget == position ? Color.primaryBlue : Color.borderColor,
-                                    style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                            .stroke(Color.borderColor, style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
                         Text("Drop a list here").captionStyle()
                     }
                     Color.clear
                 }
                 .frame(height: columns[column].isEmpty ? 100 : 44)
-                .contentShape(Rectangle())
-                .onDrop(of: [DashboardListDropDelegate.type], delegate: DashboardListDropDelegate(
-                    position: position, target: $dropTarget, animation: animation, move: move
-                ))
                 .layoutValue(key: DashboardListColumnKey.self, value: column)
             }
         }
-        .onAppear { persist(current) }
+        .animation(animation, value: current)
+        .coordinateSpace(name: "dashboard-list-board")
+        .background(alignment: .topLeading) {
+            if let drag, let slot = geometry.frames[drag.id] {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(Color.primaryBlue.opacity(0.05))
+                    .overlay(RoundedRectangle(cornerRadius: 10)
+                        .stroke(Color.primaryBlue.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
+                    .frame(width: slot.width, height: slot.height)
+                    .offset(x: slot.minX, y: slot.minY)
+                    .animation(animation, value: current)
+            }
+        }
+        .background(GeometryReader { proxy in
+            Color.clear.preference(key: DashboardListMeasurementsKey.self,
+                                   value: .init(width: proxy.size.width.rounded(), height: proxy.size.height.rounded()))
+        })
+        .onPreferenceChange(DashboardListMeasurementsKey.self) { value in
+            if measurements != value { measurements = value }
+        }
+        .onChange(of: gestureActive) { active in
+            // GestureState also resets when macOS cancels a drag (e.g. losing
+            // focus). Defer so a normal onEnded can commit first.
+            if !active {
+                DispatchQueue.main.async {
+                    guard !gestureActive else { return }
+                    dragCancelled = false
+                    if drag != nil { cancelDrag() }
+                }
+            }
+        }
+        .onExitCommand { cancelDrag() }
+        .onDisappear { cancelDrag() }
+        .onAppear { persist(layout) }
         .onChange(of: groups.map(\.id)) { _ in persist(layout) }
     }
 
-    private var placeholder: some View {
-        RoundedRectangle(cornerRadius: 10)
-            .fill(Color.cardBackground)
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .stroke(Color.primaryBlue, style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
-            )
-            .frame(height: 44)
-            .overlay(Text("Drop list here").captionStyle())
-            .padding(4)
+    private func updateDrag(_ id: String, value: DragGesture.Value) {
+        guard !dragCancelled else { return }
+        if drag == nil {
+            guard let frame = geometry.frames[id] else { return }
+            previewLayout = layout
+            drag = DashboardListDrag(id: id,
+                grabOffset: CGSize(width: value.startLocation.x - frame.minX, height: value.startLocation.y - frame.minY),
+                location: value.location)
+            NSCursor.closedHand.set()
+        }
+        guard drag?.id == id else { return }
+        drag?.location = value.location
+        guard value.location.x >= 0, value.location.x <= measurements.width,
+              let destination = geometry.destination(for: id, at: value.location, in: currentLayout) else { return }
+        var updated = currentLayout
+        updated.move(id, to: destination.column, relativeTo: destination.anchor, after: destination.after)
+        if updated != currentLayout { previewLayout = updated }
     }
 
-    private func move(_ id: String, _ destination: DashboardListDropPosition) {
+    private func finishDrag(at point: CGPoint) {
+        if dragCancelled { dragCancelled = false; return }
+        guard drag != nil else { return }
+        if point.x >= 0, point.x <= measurements.width, point.y >= 0, point.y <= measurements.height {
+            let result = currentLayout
+            withAnimation(animation) {
+                drag = nil
+                persist(result)
+                previewLayout = nil
+            }
+            NSCursor.arrow.set()
+        } else { cancelDrag() }
+    }
+
+    private func cancelDrag() {
+        guard drag != nil else { return }
+        dragCancelled = gestureActive
+        withAnimation(animation) { drag = nil; previewLayout = nil }
+        NSCursor.arrow.set()
+    }
+
+    private func move(_ id: String, _ destination: DashboardListInsertion) {
         guard groups.contains(where: { $0.id == id }) else { return }
         var updated = layout
         updated.move(id, to: destination.column, relativeTo: destination.anchor, after: destination.after)
@@ -604,17 +714,15 @@ private struct DashboardListBoard: View {
 private struct DashboardTaskListCard: View {
     let group: DashboardTaskTypeGroup
     let eligible: Bool
-    let position: DashboardListDropPosition
-    @Binding var target: DashboardListDropPosition?
-    let animation: Animation?
-    let move: (String, DashboardListDropPosition) -> Void
+    let isDragging: Bool
+    let dragGesture: AnyGesture<DragGesture.Value>
+    let moveAcross: () -> Void
     let moveUp: () -> Void
     let moveDown: () -> Void
     @State private var handleHovered = false
-    @State private var height: CGFloat = 160
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: Spacing.sm) {
+        VStack(alignment: .leading, spacing: Spacing.sm) {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "line.3.horizontal")
                     .font(.system(size: 16, weight: .medium))
@@ -624,26 +732,14 @@ private struct DashboardTaskListCard: View {
                     .help("Drag to rearrange lists")
                     .onHover { hovered in
                         handleHovered = hovered
-                        if hovered { NSCursor.openHand.set() } else { NSCursor.arrow.set() }
+                        if isDragging { NSCursor.closedHand.set() }
+                        else if hovered { NSCursor.openHand.set() } else { NSCursor.arrow.set() }
                     }
-                    .onDrag {
-                        let provider = NSItemProvider()
-                        provider.registerDataRepresentation(forTypeIdentifier: DashboardListDropDelegate.type, visibility: .ownProcess) { completion in
-                            completion(Data(group.id.utf8), nil)
-                            return nil
-                        }
-                        return provider
-                    } preview: {
-                        Text(group.name).font(.system(size: 15, weight: .semibold))
-                            .padding(16).background(Color.cardBackground).cornerRadius(10)
-                            .shadow(radius: 6, y: 3)
-                    }
+                    .gesture(dragGesture)
                     .accessibilityLabel("Rearrange \(group.name)")
                     .accessibilityAction(named: Text("Move up"), moveUp)
                     .accessibilityAction(named: Text("Move down"), moveDown)
-                    .accessibilityAction(named: Text("Move to other column")) {
-                        move(group.id, .init(column: 1 - position.column, anchor: nil))
-                    }
+                    .accessibilityAction(named: Text("Move to other column"), moveAcross)
                 Text(group.name)
                     .font(.system(size: 15, weight: .bold))
                     .fixedSize(horizontal: false, vertical: true)
@@ -663,15 +759,8 @@ private struct DashboardTaskListCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.cardBackground)
         .cornerRadius(10)
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.borderColor))
-        .background(GeometryReader { geometry in
-            Color.clear
-                .onAppear { height = geometry.size.height }
-                .onChange(of: geometry.size.height) { height = $0 }
-        })
-        .onDrop(of: [DashboardListDropDelegate.type], delegate: DashboardListDropDelegate(
-            position: position, cardHeight: height, target: $target, animation: animation, move: move
-        ))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(isDragging ? Color.primaryBlue.opacity(0.6) : Color.borderColor))
+        .shadow(color: .black.opacity(isDragging ? 0.25 : 0), radius: isDragging ? 16 : 0, y: isDragging ? 8 : 0)
         .onDisappear { if handleHovered { NSCursor.arrow.set() } }
     }
 }
