@@ -225,22 +225,26 @@ class AlertWindowController: NSObject, NSWindowDelegate {
         after delay: TimeInterval = 0,
         title: String = "Task Complete!",
         message: String = "Great job!",
-        style: CelebrationStyle = .strong
+        style: CelebrationStyle = .strong,
+        reminderListIdentifier: String? = nil
     ) {
         guard SettingsManager.shared.settings.celebrationEnabled else { return }
         guard delay > 0 else {
-            presentCelebration(title: title, message: message, style: style)
+            presentCelebration(title: title, message: message, style: style,
+                               reminderListIdentifier: reminderListIdentifier)
             return
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            self?.presentCelebration(title: title, message: message, style: style)
+            self?.presentCelebration(title: title, message: message, style: style,
+                                     reminderListIdentifier: reminderListIdentifier)
         }
     }
 
     private func presentCelebration(
         title: String,
         message: String,
-        style: CelebrationStyle
+        style: CelebrationStyle,
+        reminderListIdentifier: String?
     ) {
         let id = "celebration"
         if activeWindows[id] != nil { activeWindows[id]?.close(); activeWindows.removeValue(forKey: id) }
@@ -248,6 +252,7 @@ class AlertWindowController: NSObject, NSWindowDelegate {
             title: title,
             message: message,
             style: style,
+            reminderListIdentifier: reminderListIdentifier,
             onComplete: { [weak self] in
             self?.closePopup(for: id)
         })

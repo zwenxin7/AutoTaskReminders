@@ -400,7 +400,8 @@ class TaskScheduler: ObservableObject {
             progress: task.progress,
             estimatedMinutes: task.durationMinutes,
             type: .task,
-            longTermAnchorID: longTermAnchorID
+            longTermAnchorID: longTermAnchorID,
+            reminderListIdentifier: task.reminderListIdentifier
         )
         if didShow && !alreadyOpen {
             BehaviorAnalyticsStore.shared.beginTimedSession(for: task.id)
@@ -513,7 +514,7 @@ class TaskScheduler: ObservableObject {
             MiniProgressController.shared.closeWindow(id: task.id)
         }
         if !showedAchievement {
-            AlertWindowController.shared.showCelebration(after: 0.25)
+            AlertWindowController.shared.showCelebration(after: 0.25, reminderListIdentifier: task.reminderListIdentifier)
         }
         return true
     }

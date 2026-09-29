@@ -197,13 +197,15 @@ struct TaskAlertView: View {
                         reportAcceptance(onUpdate(task))
                     }
                 }
-                .buttonStyle(PrimaryButtonStyle(color: .primaryBlue))
+                .buttonStyle(PrimaryButtonStyle(color: progress >= 1 ? .primaryGreen : nil,
+                                                fallback: .primaryBlue))
             }
             .padding(.horizontal, Spacing.xxl)
             .padding(.vertical, Spacing.lg)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .solidPanelStyle(cornerRadius: 18, borderWidth: 2)
+        .listTheme(task.reminderListIdentifier)
     }
     
     var priorityColor: Color {

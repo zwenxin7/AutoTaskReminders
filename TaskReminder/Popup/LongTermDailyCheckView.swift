@@ -9,7 +9,7 @@ struct LongTermDailyCheckView: View {
         VStack(alignment: .leading, spacing: Spacing.lg) {
             Label("Today's Long-Term Anchor", systemImage: "scope")
                 .font(.system(size: 22, weight: .bold))
-                .foregroundColor(.primaryBlue)
+                .foregroundColor(.accentColor)
             Text(anchor.title)
                 .font(.system(size: 18, weight: .semibold))
             Text("\(anchor.startDate.formatted(date: .omitted, time: .shortened))–\(anchor.endDate.formatted(date: .omitted, time: .shortened))")
@@ -22,10 +22,11 @@ struct LongTermDailyCheckView: View {
                     .buttonStyle(SecondaryButtonStyle())
                 Spacer()
                 Button("Confirm", action: onConfirm)
-                    .buttonStyle(PrimaryButtonStyle(color: .primaryGreen))
+                    .buttonStyle(PrimaryButtonStyle())
             }
         }
         .padding(Spacing.xl)
         .solidPanelStyle(cornerRadius: 16, borderWidth: 1.5)
+        .listTheme(LongTermStore.shared.plans.first(where: { $0.id == anchor.planID })?.taskTypeListIdentifier)
     }
 }

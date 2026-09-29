@@ -73,7 +73,8 @@ struct MiniProgressView: View {
                         draftProgress = nil
                     }
                 }
-                .buttonStyle(PrimaryButtonStyle(color: .primaryBlue))
+                .buttonStyle(PrimaryButtonStyle(color: currentProgress >= 1 ? .primaryGreen : nil,
+                                                fallback: .primaryBlue))
             }
             .padding(.horizontal, Spacing.md)
 
@@ -107,11 +108,12 @@ struct MiniProgressView: View {
             }
             .font(.system(size: 11))
             .buttonStyle(.plain)
-            .foregroundColor(.primaryBlue)
+            .foregroundColor(.accentColor)
         }
         .padding(.vertical, Spacing.sm)
         .frame(width: 340)
         .solidPanelStyle(cornerRadius: CornerRadius.card, borderWidth: 1.5)
+        .listTheme(item.type == .task ? item.reminderListIdentifier : nil)
     }
 
     @discardableResult

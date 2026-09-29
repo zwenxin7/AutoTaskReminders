@@ -118,6 +118,7 @@ struct WeeklyCalendarView: View {
     @State private var editScope: RecurringEditScope = .allEvents
     @State private var calendarChoices: [CalendarListSnapshot] = []
     @State private var taskTypeChoices: [ReminderListSnapshot] = []
+    @ObservedObject private var listThemes = ListThemeStore.shared
     @State private var isHighlightingAvailability = false
     @State private var statusMessage: String?
     @State private var showsFullDay = false
@@ -565,9 +566,16 @@ struct WeeklyCalendarView: View {
         return VStack(alignment: .leading, spacing: 1) {
             Label("Available", systemImage: "highlighter")
                 .font(.system(size: 10, weight: .semibold))
-            Text(taskTypeNames(for: occurrence.block).joined(separator: ", "))
-                .font(.system(size: 9))
-                .lineLimit(2)
+            HStack(spacing: 4) {
+                ForEach(occurrence.block.taskTypeListIDs.sorted(), id: \.self) { id in
+                    Circle()
+                        .fill(listThemes.colorHex(for: id).map(Color.init(hex:)) ?? .textSecondary)
+                        .frame(width: 5, height: 5)
+                }
+                Text(taskTypeNames(for: occurrence.block).joined(separator: ", "))
+                    .font(.system(size: 9))
+                    .lineLimit(2)
+            }
         }
         .foregroundColor(.textPrimary)
         .padding(4)
@@ -602,18 +610,18 @@ struct WeeklyCalendarView: View {
     private func anchorCard(_ anchor: LongTermAnchor, width: CGFloat) -> some View {
         let y = yOffset(for: anchor.startDate)
         let height = max(20, anchor.endDate.timeIntervalSince(anchor.startDate) / 3600 * hourHeight)
-        let color: Color = anchor.state == .needsReplan ? .primaryRed : .primaryGreen
+        let listID = store.plans.first { $0.id == anchor.planID }?.taskTypeListIdentifier
         return VStack(alignment: .leading, spacing: 1) {
             Label(anchor.title, systemImage: "scope").font(.system(size: 10, weight: .bold)).lineLimit(2)
             Text(anchor.state.rawValue.replacingOccurrences(of: "needsReplan", with: "Needs Replan").capitalized)
                 .font(.system(size: 8))
         }
-        .foregroundColor(.white)
+        .foregroundColor(.textPrimary)
         .padding(4)
         .frame(width: max(width - 16, 18), height: height, alignment: .topLeading)
-        .background(color.opacity(0.9))
-        .cornerRadius(6)
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.8), lineWidth: 1))
+        .listThemeSurface(.outer, radius: 6)
+        .overlay(RoundedRectangle(cornerRadius: 6)
+            .stroke(anchor.state == .needsReplan ? Color.primaryRed : .clear, lineWidth: 2))
         .offset(x: 8, y: y)
         .gesture(
             DragGesture(minimumDistance: 6).onEnded { gesture in
@@ -625,6 +633,7 @@ struct WeeklyCalendarView: View {
                 Task { await refresh() }
             }
         )
+        .listTheme(listID)
     }
 
     private var longTermSidebar: some View {
@@ -662,8 +671,8 @@ struct WeeklyCalendarView: View {
                             }
                             .padding(8)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.cardBackground)
-                            .cornerRadius(8)
+                            .listThemeSurface(.inner, radius: 8)
+                            .listTheme(plan.taskTypeListIdentifier)
                         }
                         ForEach(proposal.anchors) { anchor in
                             Text("\(anchor.startDate.formatted(.dateTime.weekday(.abbreviated).hour().minute())) · \(anchor.title)")
@@ -690,7 +699,7 @@ struct WeeklyCalendarView: View {
                 } else {
                     ForEach(store.plans.filter { $0.state != .completed }.prefix(6)) { plan in
                         HStack {
-                            Circle().fill(plan.state == .active ? Color.primaryGreen : Color.textSecondary).frame(width: 7, height: 7)
+                            Circle().fill(listThemes.colorHex(for: plan.taskTypeListIdentifier).map(Color.init(hex:)) ?? .textSecondary).frame(width: 7, height: 7)
                             Text(plan.title).font(.system(size: 11)).lineLimit(2)
                             Spacer()
                             Text("\(plan.desiredAnchorsPerWeek)/wk").captionStyle()
@@ -738,6 +747,7 @@ struct WeeklyCalendarView: View {
     private func refresh() async {
         await coordinator.refreshCalendar(for: weekStart)
         if let lists = try? await ReminderStore.shared.fetchAllLists() {
+            listThemes.receive(lists)
             taskTypeChoices = lists.sorted {
                 $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
             }
@@ -1056,6 +1066,7 @@ private struct AvailabilityBlockEditor: View {
     @State private var isConfirmingDelete = false
 
     let taskTypes: [ReminderListSnapshot]
+    @ObservedObject private var listThemes = ListThemeStore.shared
     let isExisting: Bool
     let onSave: (AvailabilityBlock) -> Void
     let onDelete: (AvailabilityBlock) -> Void
@@ -1200,7 +1211,6 @@ private struct AvailabilityBlockEditor: View {
                     VStack(alignment: .leading, spacing: Spacing.xs) {
                         ForEach(taskTypes, id: \.calendarIdentifier) { type in
                             Toggle(
-                                type.title,
                                 isOn: Binding(
                                     get: {
                                         block.taskTypeListIDs.contains(type.calendarIdentifier)
@@ -1213,7 +1223,14 @@ private struct AvailabilityBlockEditor: View {
                                         }
                                     }
                                 )
-                            )
+                            ) {
+                                HStack(spacing: 7) {
+                                    Circle()
+                                        .fill(listThemes.colorHex(for: type.calendarIdentifier).map(Color.init(hex:)) ?? Color(hex: type.colorHex))
+                                        .frame(width: 9, height: 9)
+                                    Text(type.title)
+                                }
+                            }
                         }
                     }
                 }

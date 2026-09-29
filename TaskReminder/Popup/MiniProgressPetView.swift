@@ -13,6 +13,7 @@ struct MiniProgressPetTaskSummary: Identifiable, Equatable {
     let isPaused: Bool
     let estimatedMinutes: Int
     let type: MiniItemType
+    let reminderListIdentifier: String?
 
     init(item: MiniProgressItem) {
         id = item.id
@@ -22,6 +23,7 @@ struct MiniProgressPetTaskSummary: Identifiable, Equatable {
         isPaused = item.isPaused
         estimatedMinutes = item.estimatedMinutes
         type = item.type
+        reminderListIdentifier = item.reminderListIdentifier
     }
 
     var isOvertime: Bool {
@@ -79,6 +81,8 @@ final class MiniProgressPetViewModel: ObservableObject {
 
 struct MiniProgressPetView: View {
     @ObservedObject var model: MiniProgressPetViewModel
+    @ObservedObject private var listThemes = ListThemeStore.shared
+    @Environment(\.colorScheme) private var colorScheme
     let onShowSelector: () -> Void
     let onHideSelector: () -> Void
     let onSelectTask: (String) -> Void
@@ -222,14 +226,14 @@ struct MiniProgressPetView: View {
                     }
                     .padding(.horizontal, Spacing.sm)
                     .frame(height: MiniProgressLayout.petSelectorRowHeight)
-                    .background(Color.primaryBlue.opacity(0.07))
-                    .cornerRadius(CornerRadius.button)
+                    .listThemeSurface(.inner, radius: CornerRadius.button)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .focused($focusedTaskID, equals: task.id)
                 .accessibilityLabel("Open \(task.title)")
                 .accessibilityValue("\(MiniProgressPetState.formatTime(task.elapsedTime)), \(Int(task.progress * 100)) percent")
+                .listTheme(task.type == .task ? task.reminderListIdentifier : nil)
             }
         }
         .padding(Spacing.md)
@@ -250,7 +254,9 @@ struct MiniProgressPetView: View {
     private func color(for task: MiniProgressPetTaskSummary) -> Color {
         if task.isOvertime { return .primaryRed }
         if task.isPaused { return .primaryOrange }
-        return task.type == .habit ? .primaryGreen : .primaryBlue
+        guard task.type == .task else { return .primaryGreen }
+        return listThemes.colorHex(for: task.reminderListIdentifier)
+            .map { ListThemeTokens(colorHex: $0, colorScheme: colorScheme).accent } ?? .primaryBlue
     }
 
     private func updateBreathing(for running: Bool, overtime: Bool) {

@@ -53,15 +53,17 @@ extension View {
 // MARK: - Button Styles
 
 struct PrimaryButtonStyle: ButtonStyle {
-    var color: Color = .primaryGreen
+    var color: Color? = nil
+    var fallback: Color = .primaryGreen
+    @Environment(\.listTheme) private var theme
     
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 14, weight: .semibold))
-            .foregroundColor(.white)
+            .foregroundColor(color == nil ? (theme?.accentText ?? .white) : .white)
             .padding(.horizontal, 20)
             .padding(.vertical, 10)
-            .background(color.opacity(configuration.isPressed ? 0.8 : 1.0))
+            .background((color ?? theme?.accent ?? fallback).opacity(configuration.isPressed ? 0.8 : 1.0))
             .cornerRadius(CornerRadius.button)
             .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
             .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
@@ -69,13 +71,15 @@ struct PrimaryButtonStyle: ButtonStyle {
 }
 
 struct SecondaryButtonStyle: ButtonStyle {
+    @Environment(\.listTheme) private var theme
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 14, weight: .medium))
-            .foregroundColor(.primaryBlue)
+            .foregroundColor(theme?.accent ?? .primaryBlue)
             .padding(.horizontal, 20)
             .padding(.vertical, 10)
-            .background(Color.primaryBlue.opacity(configuration.isPressed ? 0.2 : 0.1))
+            .background((theme?.color ?? .primaryBlue).opacity(configuration.isPressed ? 0.2 : 0.1))
             .cornerRadius(CornerRadius.button)
             .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
             .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
@@ -113,22 +117,12 @@ extension View {
     func cardStyle() -> some View {
         self
             .padding(Spacing.md)
-            .background(Color.cardBackground)
-            .cornerRadius(CornerRadius.card)
-            .overlay(
-                RoundedRectangle(cornerRadius: CornerRadius.card)
-                    .stroke(Color.borderColor, lineWidth: 0.5)
-            )
+            .listThemeSurface(.inner, radius: CornerRadius.card, borderWidth: 0.5)
     }
     
     func solidPanelStyle(cornerRadius: CGFloat = CornerRadius.window, borderWidth: CGFloat = 1.5) -> some View {
         self
-            .background(Color.cardBackground)
-            .cornerRadius(cornerRadius)
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius)
-                    .stroke(Color.borderColor, lineWidth: borderWidth)
-            )
+            .listThemeSurface(.outer, radius: cornerRadius, borderWidth: borderWidth)
             .shadow(color: .black.opacity(0.22), radius: 24, x: 0, y: 12)
     }
 }

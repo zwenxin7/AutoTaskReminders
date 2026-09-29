@@ -46,6 +46,7 @@ struct TaskFormView: View {
     let onSkip: () -> Void
     
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.listTheme) private var listTheme
 
     @State private var priority: TaskPriority?
     @State private var category: TaskCategory?
@@ -76,7 +77,7 @@ struct TaskFormView: View {
                     HStack(alignment: .top, spacing: Spacing.md) {
                         Image(systemName: headerSymbolName)
                             .font(.system(size: 20, weight: .semibold))
-                            .foregroundColor(.primaryBlue)
+                            .foregroundColor(listTheme?.accent ?? .primaryBlue)
                             .frame(width: 26, height: 26)
                         VStack(alignment: .leading, spacing: 4) {
                             Text("NEW TASK DETECTED")
@@ -203,6 +204,7 @@ struct TaskFormView: View {
         .frame(width: 520)
         .frame(maxHeight: .infinity)
         .solidPanelStyle(cornerRadius: 16, borderWidth: 1.5)
+        .listTheme(task.reminderListIdentifier)
         .confirmationDialog(
             "Move only the title?",
             isPresented: $isMoveConfirmationPresented,
@@ -262,9 +264,9 @@ struct TaskFormView: View {
             HStack(alignment: .top, spacing: 10) {
                 Text("\(number)")
                     .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .foregroundColor(.white)
+                    .foregroundColor(listTheme?.accentText ?? .white)
                     .frame(width: 22, height: 22)
-                    .background(Color.primaryBlue)
+                    .background(listTheme?.accent ?? .primaryBlue)
                     .clipShape(Circle())
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
@@ -277,12 +279,7 @@ struct TaskFormView: View {
             content()
         }
         .padding(14)
-        .background(Color.cardBackground)
-        .cornerRadius(12)
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(Color.borderColor, lineWidth: 1)
-        )
+        .listThemeSurface(.inner, radius: 12)
     }
 
     private func choiceButton(
@@ -301,14 +298,14 @@ struct TaskFormView: View {
                 Text(title)
                     .font(.system(size: 13, weight: .semibold))
             }
-            .foregroundColor(isSelected() ? .white : .textPrimary)
+            .foregroundColor(isSelected() ? (listTheme?.accentText ?? .white) : .textPrimary)
             .frame(maxWidth: .infinity, minHeight: 36)
-            .background(isSelected() ? Color.primaryBlue : Color.textSecondary.opacity(0.10))
+            .background(isSelected() ? (listTheme?.accent ?? .primaryBlue) : Color.textSecondary.opacity(0.10))
             .cornerRadius(8)
             .overlay(
                 RoundedRectangle(cornerRadius: 8)
                     .stroke(
-                        isSelected() ? Color.primaryBlue : Color.borderColor,
+                        isSelected() ? (listTheme?.accent ?? .primaryBlue) : Color.borderColor,
                         lineWidth: 1
                     )
             )
@@ -541,10 +538,7 @@ struct TaskFormView: View {
                 .captionStyle()
         }
         .padding(Spacing.sm)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.cardBackground)
-        )
+        .listThemeSurface(.inner, radius: 10)
     }
 
     private var moveToSmallTodosControl: some View {

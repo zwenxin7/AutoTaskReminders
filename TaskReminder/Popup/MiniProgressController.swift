@@ -14,6 +14,7 @@ struct MiniProgressItem: Codable {
     var type: MiniItemType
     var noteHistory: [ProgressSegment]? = nil
     var longTermAnchorID: UUID? = nil
+    var reminderListIdentifier: String? = nil
 }
 
 final class MiniProgressViewModel: ObservableObject {
@@ -86,9 +87,15 @@ class MiniProgressController: NSObject {
         progress: Double,
         estimatedMinutes: Int,
         type: MiniItemType,
-        longTermAnchorID: UUID? = nil
+        longTermAnchorID: UUID? = nil,
+        reminderListIdentifier: String? = nil
     ) -> Bool {
         if miniWindows[id] != nil {
+            if type == .task, miniItems[id]?.reminderListIdentifier != reminderListIdentifier {
+                miniItems[id]?.reminderListIdentifier = reminderListIdentifier
+                viewModels[id]?.item.reminderListIdentifier = reminderListIdentifier
+                saveAllState()
+            }
             if let longTermAnchorID {
                 miniItems[id]?.longTermAnchorID = longTermAnchorID
                 viewModels[id]?.item.longTermAnchorID = longTermAnchorID
@@ -110,7 +117,8 @@ class MiniProgressController: NSObject {
             estimatedMinutes: estimatedMinutes, notes: "",
             sessions: [ProgressSession(startTime: Date(), endTime: nil, startProgress: progress, endProgress: nil, note: "")],
             type: type,
-            longTermAnchorID: longTermAnchorID
+            longTermAnchorID: longTermAnchorID,
+            reminderListIdentifier: reminderListIdentifier
         )
         miniItems[id] = item
         let viewModel = MiniProgressViewModel(item: item)
@@ -124,7 +132,8 @@ class MiniProgressController: NSObject {
                     progress: progress,
                     estimatedMinutes: estimatedMinutes,
                     type: type,
-                    longTermAnchorID: longTermAnchorID
+                    longTermAnchorID: longTermAnchorID,
+                    reminderListIdentifier: reminderListIdentifier
                 )
             }
             return true
@@ -213,6 +222,29 @@ class MiniProgressController: NSObject {
     }
     
     func activeItem(for id: String) -> MiniProgressItem? { miniItems[id] }
+
+    func updateListAssociations(from tasks: [TaskItem]) {
+        let byID = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0.reminderListIdentifier) })
+        var changed = false
+        for id in Array(miniItems.keys) where miniItems[id]?.type == .task {
+            guard let listID = byID[id], miniItems[id]?.reminderListIdentifier != listID else { continue }
+            miniItems[id]?.reminderListIdentifier = listID
+            viewModels[id]?.item.reminderListIdentifier = listID
+            changed = true
+        }
+        if changed {
+            refreshPetState()
+            saveAllState()
+        }
+    }
+
+    func clearListAssociation(id: String) {
+        guard miniItems[id]?.reminderListIdentifier != nil else { return }
+        miniItems[id]?.reminderListIdentifier = nil
+        viewModels[id]?.item.reminderListIdentifier = nil
+        refreshPetState()
+        saveAllState()
+    }
 
     var petStateForTesting: MiniProgressPetState { petViewModel.state }
     var petPanelCountForTesting: Int { petPanel == nil ? 0 : 1 }

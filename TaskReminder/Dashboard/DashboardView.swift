@@ -720,6 +720,9 @@ private struct DashboardTaskListCard: View {
     let moveUp: () -> Void
     let moveDown: () -> Void
     @State private var handleHovered = false
+    @State private var isColorPickerPresented = false
+    @ObservedObject private var listThemes = ListThemeStore.shared
+    @Environment(\.listTheme) private var theme
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
@@ -743,6 +746,33 @@ private struct DashboardTaskListCard: View {
                 Text(group.name)
                     .font(.system(size: 15, weight: .bold))
                     .fixedSize(horizontal: false, vertical: true)
+                if group.id != "unassigned" {
+                    Button { isColorPickerPresented = true } label: {
+                        Circle()
+                            .fill(listThemes.colorHex(for: group.id).map(Color.init(hex:)) ?? .textSecondary)
+                            .frame(width: 16, height: 16)
+                            .padding(3)
+                            .overlay(Circle().stroke(theme?.accent ?? .borderColor, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(listThemes.lists[group.id]?.isColorEditable != true)
+                    .help(listThemes.lists[group.id]?.isColorEditable == true
+                          ? "Choose \(group.name) color"
+                          : "Apple Reminders does not allow editing this list's color")
+                    .accessibilityLabel("Choose \(group.name) color")
+                    .popover(isPresented: $isColorPickerPresented) {
+                        ListColorPicker(listID: group.id, listName: group.name) {
+                            isColorPickerPresented = false
+                        }
+                    }
+                    if listThemes.lists[group.id]?.isColorEditable == false {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 10))
+                            .foregroundColor(.textSecondary)
+                            .help("Apple Reminders does not allow editing this list's color")
+                            .accessibilityLabel("Apple Reminders does not allow editing this list's color")
+                    }
+                }
                 Spacer(minLength: 4)
                 Text("\(group.tasks.count) tasks · \(eligible ? group.tasks.count : 0) eligible")
                     .captionStyle()
@@ -757,11 +787,12 @@ private struct DashboardTaskListCard: View {
         }
         .padding(Spacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.cardBackground)
-        .cornerRadius(10)
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(isDragging ? Color.primaryBlue.opacity(0.6) : Color.borderColor))
+        .listThemeSurface(.outer, radius: 10)
+        .overlay(RoundedRectangle(cornerRadius: 10)
+            .stroke(isDragging ? (theme?.accent ?? .primaryBlue).opacity(0.6) : .clear))
         .shadow(color: .black.opacity(isDragging ? 0.25 : 0), radius: isDragging ? 16 : 0, y: isDragging ? 8 : 0)
         .onDisappear { if handleHovered { NSCursor.arrow.set() } }
+        .listTheme(group.id == "unassigned" ? nil : group.id)
     }
 }
 
@@ -811,7 +842,7 @@ private struct MainDashboardView: View {
         return names.isEmpty ? "No Task Types are eligible right now." : names.joined(separator: " • ")
     }
 
-    private var todayBlockRows: [(id: UUID, text: String)] {
+    private var todayBlockRows: [(id: UUID, text: String, listIDs: [String])] {
         longTermStore.availabilityBlocks.compactMap { block in
             guard let interval = AvailabilityRules.occurrence(for: block, on: now) else {
                 return nil
@@ -822,7 +853,8 @@ private struct MainDashboardView: View {
             return (
                 block.id,
                 "\(interval.start.formatted(date: .omitted, time: .shortened))–" +
-                    "\(interval.end.formatted(date: .omitted, time: .shortened))  \(names)"
+                    "\(interval.end.formatted(date: .omitted, time: .shortened))  \(names)",
+                block.taskTypeListIDs.sorted()
             )
         }.sorted { $0.text < $1.text }
     }
@@ -841,14 +873,16 @@ private struct MainDashboardView: View {
                         title: "Current Availability",
                         icon: "clock.badge.checkmark",
                         primaryText: currentAvailabilityText,
-                        secondaryLines: []
+                        secondaryLines: [],
+                        primaryListIDs: eligibleTypeIDs.sorted()
                     )
                     .dashboardEntrance(order: 0, pop: false)
                     DashboardInformationCard(
                         title: "Today's Blocks",
                         icon: "calendar.day.timeline.left",
                         primaryText: blocks.isEmpty ? "No Availability blocks today." : "",
-                        secondaryLines: blocks.map(\.text)
+                        secondaryLines: blocks.map(\.text),
+                        secondaryListIDs: blocks.map(\.listIDs)
                     )
                     .dashboardEntrance(order: 0, pop: false)
                 }
@@ -908,19 +942,28 @@ private struct DashboardInformationCard: View {
     let icon: String
     let primaryText: String
     let secondaryLines: [String]
+    var primaryListIDs: [String] = []
+    var secondaryListIDs: [[String]] = []
+    @ObservedObject private var listThemes = ListThemeStore.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
             Label(title, systemImage: icon)
                 .font(.system(size: 15, weight: .bold))
             if !primaryText.isEmpty {
-                Text(primaryText).bodyStyle()
+                HStack(spacing: 6) {
+                    colorDots(for: primaryListIDs)
+                    Text(primaryText).bodyStyle()
+                }
             }
             ForEach(Array(secondaryLines.enumerated()), id: \.offset) { index, line in
-                Text(line)
-                    .font(.system(size: 12))
-                    .foregroundColor(.textSecondary)
-                    .dashboardEntrance(order: index + 1)
+                HStack(spacing: 6) {
+                    if secondaryListIDs.indices.contains(index) {
+                        colorDots(for: secondaryListIDs[index])
+                    }
+                    Text(line).font(.system(size: 12)).foregroundColor(.textSecondary)
+                }
+                .dashboardEntrance(order: index + 1)
             }
             Spacer(minLength: 0)
         }
@@ -929,6 +972,17 @@ private struct DashboardInformationCard: View {
         .background(Color.cardBackground)
         .cornerRadius(12)
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.borderColor))
+    }
+
+    private func colorDots(for ids: [String]) -> some View {
+        HStack(spacing: 3) {
+            ForEach(ids, id: \.self) { id in
+                Circle()
+                    .fill(listThemes.colorHex(for: id).map(Color.init(hex:)) ?? .textSecondary)
+                    .frame(width: 7, height: 7)
+                    .help(listThemes.lists[id]?.title ?? id)
+            }
+        }
     }
 }
 
@@ -1173,8 +1227,11 @@ private struct LightCelebrationDeck: View {
 
 private struct DashboardTaskRow: View {
     let task: TaskItem
+    @Environment(\.listTheme) private var theme
+    @ObservedObject private var longTermStore = LongTermStore.shared
 
     @State private var isExpanded = false
+    @State private var isLongTermEditorPresented = false
     @State private var priority: TaskPriority
     @State private var category: TaskCategory
     @State private var durationMinutes: Int
@@ -1230,7 +1287,7 @@ private struct DashboardTaskRow: View {
                                 ? "chevron.up.circle.fill" : "chevron.down.circle"
                         )
                         .font(.system(size: 19))
-                        .foregroundColor(.accentColor)
+                        .foregroundColor(theme?.accent ?? .accentColor)
                     }
 
                     ProgressNotesHistoryView(
@@ -1301,6 +1358,16 @@ private struct DashboardTaskRow: View {
                             .tint(.primaryGreen)
                     }
 
+                    Button {
+                        isLongTermEditorPresented = true
+                    } label: {
+                        Label(
+                            longTermPlan == nil ? "Make Long-Term Goal" : "Edit Long-Term Goal",
+                            systemImage: "calendar.badge.plus"
+                        )
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+
                     ViewThatFits(in: .horizontal) {
                         HStack {
                             reminderTierLabel
@@ -1317,9 +1384,14 @@ private struct DashboardTaskRow: View {
                 .padding(.bottom, Spacing.md)
             }
         }
-        .background(Color.cardBackground)
-        .cornerRadius(8)
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.borderColor, lineWidth: 1))
+        .listThemeSurface(.inner, radius: 9)
+        .sheet(isPresented: $isLongTermEditorPresented) {
+            DashboardLongTermGoalEditor(task: updatedTask, plan: longTermPlan)
+        }
+    }
+
+    private var longTermPlan: LongTermPlan? {
+        longTermStore.plans.first { $0.reminderID == task.reminderID }
     }
 
     private var updatedTask: TaskItem {
@@ -1370,7 +1442,7 @@ private struct DashboardTaskRow: View {
         Button(action: { TaskScheduler.shared.updateTask(updatedTask) }) {
             Label("Update Progress", systemImage: "arrow.up.circle.fill")
         }
-        .buttonStyle(PrimaryButtonStyle(color: .primaryBlue))
+        .buttonStyle(PrimaryButtonStyle(fallback: .primaryBlue))
     }
 
     private var priorityColor: Color {
@@ -1379,5 +1451,79 @@ private struct DashboardTaskRow: View {
         case .medium: return .primaryOrange
         case .low: return .primaryYellow
         }
+    }
+}
+
+private struct DashboardLongTermGoalEditor: View {
+    let task: TaskItem
+    let plan: LongTermPlan?
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: LongTermPlanDraft
+    @State private var saveError: String?
+
+    init(task: TaskItem, plan: LongTermPlan?) {
+        self.task = task
+        self.plan = plan
+        _draft = State(initialValue: plan.map {
+            LongTermPlanDraft(
+                horizonKind: $0.horizonKind,
+                horizonDate: $0.horizonDate,
+                desiredAnchorsPerWeek: $0.desiredAnchorsPerWeek,
+                minimumFocusMinutes: $0.minimumFocusMinutes,
+                outcomeMode: $0.outcomeMode
+            )
+        } ?? LongTermPlanDraft(
+            horizonDate: Calendar.current.date(byAdding: .month, value: 1, to: Date()) ?? Date()
+        ))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.md) {
+            Text(plan == nil ? "Make Long-Term Goal" : "Edit Long-Term Goal")
+                .font(.title2.bold())
+            Text(task.title).font(.headline)
+
+            Picker("Planning horizon", selection: $draft.horizonKind) {
+                Text("Target Date").tag(LongTermHorizonKind.targetDate)
+                Text("Review Date").tag(LongTermHorizonKind.reviewDate)
+            }
+            .pickerStyle(.segmented)
+            DatePicker(
+                draft.horizonKind == .targetDate ? "Target Date" : "Review Date",
+                selection: $draft.horizonDate,
+                displayedComponents: .date
+            )
+            Stepper("Anchors each week: \(draft.desiredAnchorsPerWeek)",
+                    value: $draft.desiredAnchorsPerWeek, in: 1...7)
+            Stepper("Valid focus: \(draft.minimumFocusMinutes) min",
+                    value: $draft.minimumFocusMinutes, in: 5...120, step: 5)
+            Picker("Progress evidence", selection: $draft.outcomeMode) {
+                Text("Percentage growth").tag(LongTermOutcomeMode.percentage)
+                Text("Written milestone").tag(LongTermOutcomeMode.milestone)
+            }
+            .pickerStyle(.segmented)
+
+            if let saveError {
+                Text(saveError).foregroundColor(.primaryRed).captionStyle()
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                Button("Save Goal") {
+                    if ReminderSyncEngine.shared.updateTask(
+                        task, status: task.status, longTermDraft: draft
+                    ) {
+                        dismiss()
+                    } else {
+                        saveError = ReminderSyncEngine.shared.lastSyncError
+                            ?? "The goal could not be saved locally. Try again."
+                    }
+                }
+                .buttonStyle(PrimaryButtonStyle())
+            }
+        }
+        .padding(Spacing.lg)
+        .frame(width: 440)
     }
 }

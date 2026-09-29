@@ -56,6 +56,7 @@ struct SummaryPopupView: View {
 
 private struct TaskSummaryRow: View {
     let task: TaskItem
+    @Environment(\.listTheme) private var listTheme
     let onStart: (TaskItem) -> Void
     let onUpdate: (TaskItem) -> Void
     let onComplete: (TaskItem) -> Void
@@ -125,7 +126,7 @@ private struct TaskSummaryRow: View {
                 Button(action: { withAnimation(.easeInOut(duration: 0.18)) { isExpanded.toggle() } }) {
                     Image(systemName: isExpanded ? "chevron.up.circle.fill" : "chevron.down.circle")
                         .font(.system(size: 18))
-                        .foregroundColor(.primaryBlue)
+                        .foregroundColor(listTheme?.accent ?? .primaryBlue)
                 }
                 .buttonStyle(.plain)
             }
@@ -219,26 +220,18 @@ private struct TaskSummaryRow: View {
                                 onUpdate(updated)
                             }
                         }
-                        .buttonStyle(PrimaryButtonStyle(color: .primaryBlue))
+                        .buttonStyle(PrimaryButtonStyle(color: progress >= 1 ? .primaryGreen : nil,
+                                                        fallback: .primaryBlue))
                     }
                 }
                 .padding(Spacing.md)
-                .background(Color.appBackground)
-                .cornerRadius(10)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10)
-                        .stroke(Color.borderColor, lineWidth: 1)
-                )
+                .listThemeSurface(.inner, radius: 10)
             }
         }
         .padding(.vertical, Spacing.sm)
         .padding(.horizontal, Spacing.md)
-        .background(Color.cardBackground)
-        .cornerRadius(10)
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(Color.borderColor, lineWidth: 1)
-        )
+        .listThemeSurface(.outer, radius: 10)
+        .listTheme(task.reminderListIdentifier)
     }
     
     private func updatedTask(progress forcedProgress: Double? = nil) -> TaskItem {

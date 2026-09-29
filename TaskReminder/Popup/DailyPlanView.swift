@@ -142,7 +142,7 @@ struct DailyPlanView: View {
             HStack {
                 Label("Protected Long-Term Anchor", systemImage: "lock.fill")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(.primaryBlue)
+                    .foregroundColor(.accentColor)
                 Spacer()
                 Text(anchor.state.rawValue.capitalized).captionStyle()
             }
@@ -153,9 +153,8 @@ struct DailyPlanView: View {
                 .captionStyle()
         }
         .padding(Spacing.md)
-        .background(Color.primaryBlue.opacity(0.10))
-        .cornerRadius(10)
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primaryBlue.opacity(0.5)))
+        .listThemeSurface(.outer, radius: 10)
+        .listTheme(LongTermStore.shared.plans.first(where: { $0.id == anchor.planID })?.taskTypeListIdentifier)
     }
 }
 
@@ -178,7 +177,7 @@ private struct DailyPlanTaskRow: View {
             HStack(spacing: 4) {
                 Text(TaskRanker.shared.reminderTier(for: task).displayName)
                     .font(.system(size: 10, weight: .bold))
-                    .foregroundColor(.primaryBlue)
+                    .foregroundColor(.accentColor)
                 Text("-").captionStyle()
                 Text(task.category.displayName).captionStyle()
                 Text("-").captionStyle()
@@ -204,15 +203,11 @@ private struct DailyPlanTaskRow: View {
                 }
             }
             .buttonStyle(.plain)
-            .foregroundColor(.primaryBlue)
+            .foregroundColor(.accentColor)
             .font(.system(size: 12, weight: .medium))
         }
         .padding(Spacing.md)
-        .background(Color.cardBackground)
-        .cornerRadius(10)
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(Color.borderColor, lineWidth: 1)
-        )
+        .listThemeSurface(.outer, radius: 10)
+        .listTheme(task.reminderListIdentifier)
     }
 }

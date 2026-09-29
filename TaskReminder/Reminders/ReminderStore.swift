@@ -1,5 +1,6 @@
 import Foundation
 import EventKit
+import AppKit
 
 /// A non-blocking FIFO gate used to hold one EventKit transaction across suspension points.
 ///
@@ -142,6 +143,20 @@ struct ReminderSnapshot: Equatable, Sendable {
 struct ReminderListSnapshot: Equatable, Sendable {
     let calendarIdentifier: String
     let title: String
+    let colorHex: String
+    let isColorEditable: Bool
+
+    init(calendarIdentifier: String, title: String, colorHex: String = "#5B8DEF", isColorEditable: Bool = false) {
+        self.calendarIdentifier = calendarIdentifier
+        self.title = title
+        self.colorHex = colorHex
+        self.isColorEditable = isColorEditable
+    }
+}
+
+protocol ReminderListAppearanceServicing: Sendable {
+    func fetchAllLists() async throws -> [ReminderListSnapshot]
+    func updateListColor(withID listID: String, colorHex: String) async throws -> ReminderListSnapshot
 }
 
 protocol ReminderDueDateWriting: Sendable {
@@ -187,9 +202,17 @@ protocol ReminderStateApplying: Sendable {
 
 enum ReminderStoreError: LocalizedError {
     case accessDenied
+    case listNotFound
+    case listColorNotEditable
+    case invalidColor
 
     var errorDescription: String? {
-        "Apple Reminders access is not granted."
+        switch self {
+        case .accessDenied: "Apple Reminders access is not granted."
+        case .listNotFound: "This Apple Reminders list no longer exists."
+        case .listColorNotEditable: "Apple Reminders does not allow editing this list's color."
+        case .invalidColor: "Choose a valid solid color."
+        }
     }
 }
 
@@ -198,7 +221,7 @@ enum ReminderStoreError: LocalizedError {
 /// EventKit's callback APIs are converted to immutable snapshots before their results leave this
 /// actor. The synchronous observation methods enqueue their work back onto this actor so existing
 /// app lifecycle call sites can remain synchronous.
-actor ReminderStore: ReminderServicing, ReminderStateApplying {
+actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppearanceServicing {
     static let shared = ReminderStore()
 
     private let eventStore: EKEventStore
@@ -294,13 +317,54 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying {
 
     func fetchAllLists() async throws -> [ReminderListSnapshot] {
         try await eventKitGate.run { [self] in
-            eventStore.calendars(for: .reminder).map {
-                ReminderListSnapshot(
-                    calendarIdentifier: $0.calendarIdentifier,
-                    title: $0.title
-                )
-            }
+            guard try await requestAccessInsideTransaction() else { throw ReminderStoreError.accessDenied }
+            return eventStore.calendars(for: .reminder).map(Self.makeListSnapshot)
         }
+    }
+
+    func updateListColor(withID listID: String, colorHex: String) async throws -> ReminderListSnapshot {
+        try await eventKitGate.run { [self] in
+            guard try await requestAccessInsideTransaction() else { throw ReminderStoreError.accessDenied }
+            guard let calendar = eventStore.calendar(withIdentifier: listID),
+                  calendar.allowedEntityTypes.contains(.reminder) else {
+                throw ReminderStoreError.listNotFound
+            }
+            guard !calendar.isImmutable, calendar.allowsContentModifications else {
+                throw ReminderStoreError.listColorNotEditable
+            }
+            guard let color = Self.solidColor(colorHex) else { throw ReminderStoreError.invalidColor }
+            calendar.cgColor = color.cgColor
+            do {
+                try eventStore.saveCalendar(calendar, commit: true)
+            } catch {
+                eventStore.reset()
+                throw error
+            }
+            guard let saved = eventStore.calendar(withIdentifier: listID) else {
+                throw ReminderStoreError.listNotFound
+            }
+            return Self.makeListSnapshot(saved)
+        }
+    }
+
+    private static func solidColor(_ hex: String) -> NSColor? {
+        guard hex.range(of: "^#[0-9A-Fa-f]{6}$", options: .regularExpression) != nil else { return nil }
+        let value = UInt32(hex.dropFirst(), radix: 16) ?? 0
+        return NSColor(srgbRed: CGFloat((value >> 16) & 0xFF) / 255,
+                       green: CGFloat((value >> 8) & 0xFF) / 255,
+                       blue: CGFloat(value & 0xFF) / 255, alpha: 1)
+    }
+
+    private static func makeListSnapshot(_ calendar: EKCalendar) -> ReminderListSnapshot {
+        let rgb = calendar.cgColor.flatMap(NSColor.init(cgColor:))?.usingColorSpace(.sRGB)
+        let colorHex = rgb.map {
+            func channel(_ value: CGFloat) -> Int { Int((min(max(value, 0), 1) * 255).rounded()) }
+            return String(format: "#%02X%02X%02X", channel($0.redComponent),
+                          channel($0.greenComponent), channel($0.blueComponent))
+        } ?? "#5B8DEF"
+        return ReminderListSnapshot(calendarIdentifier: calendar.calendarIdentifier, title: calendar.title,
+                                    colorHex: colorHex,
+                                    isColorEditable: !calendar.isImmutable && calendar.allowsContentModifications)
     }
 
     func createReminder(

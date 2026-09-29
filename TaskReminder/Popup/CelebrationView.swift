@@ -10,7 +10,9 @@ struct CelebrationView: View {
     let title: String
     let message: String
     let style: CelebrationStyle
+    var reminderListIdentifier: String? = nil
     let onComplete: () -> Void
+    @Environment(\.listTheme) private var theme
     @State private var opacity: Double = 0.0
     @State private var scale: CGFloat = 0.5
     
@@ -22,23 +24,27 @@ struct CelebrationView: View {
             }
             
             VStack(spacing: 16) {
+                if theme != nil {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 36))
+                        .foregroundColor(.primaryGreen)
+                }
                 Text(title)
                     .font(.system(size: 28, weight: .bold))
-                    .foregroundColor(.white)
+                    .foregroundColor(theme == nil ? .white : .textPrimary)
                 
                 Text(message)
                     .font(.system(size: 16, weight: .medium))
-                    .foregroundColor(.white.opacity(0.8))
+                    .foregroundColor(theme == nil ? .white.opacity(0.8) : .textSecondary)
             }
             .padding(32)
-            .background(
-                RoundedRectangle(cornerRadius: 16)
-                    .fill((style == .strong ? Color.primaryGreen : Color.primaryBlue).opacity(0.9))
-            )
+            .background(theme == nil ? (style == .strong ? Color.primaryGreen : Color.primaryBlue).opacity(0.9) : .clear)
+            .listThemeSurface(.outer, radius: 16)
             .scaleEffect(scale)
             .opacity(opacity)
             .shadow(color: .black.opacity(0.2), radius: 20)
         }
+        .listTheme(reminderListIdentifier)
         .onAppear {
             HapticFeedback.triggerCompletion()
             withAnimation(.spring(response: 0.4, dampingFraction: 0.6)) {

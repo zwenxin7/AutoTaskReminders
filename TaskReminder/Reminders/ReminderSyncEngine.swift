@@ -126,6 +126,8 @@ class ReminderSyncEngine: ObservableObject {
     private let reminderChangeDebouncer = ReminderChangeDebouncer()
 
     private let reminderService: ReminderServicing
+    private let listAppearanceService: (any ReminderListAppearanceServicing)?
+    private let listThemes: ListThemeStore
     private let dueDateWriter: ReminderDueDateWriting
     private let reminderDeleter: ReminderDeleting
     private let transferredQuickTodoLookup: @MainActor (String) -> QuickTodoItem?
@@ -147,6 +149,8 @@ class ReminderSyncEngine: ObservableObject {
 
     init(
         reminderService: ReminderServicing = ReminderStore.shared,
+        listAppearanceService: (any ReminderListAppearanceServicing)? = nil,
+        listThemes: ListThemeStore? = nil,
         dueDateWriter: ReminderDueDateWriting? = nil,
         reminderDeleter: ReminderDeleting? = nil,
         transferredQuickTodoLookup: @escaping @MainActor (String) -> QuickTodoItem? = {
@@ -197,6 +201,8 @@ class ReminderSyncEngine: ObservableObject {
         }
     ) {
         self.reminderService = reminderService
+        self.listAppearanceService = listAppearanceService ?? (reminderService as? any ReminderListAppearanceServicing)
+        self.listThemes = listThemes ?? .shared
         self.dueDateWriter = dueDateWriter ?? reminderService
         self.reminderDeleter = reminderDeleter ?? reminderService
         self.transferredQuickTodoLookup = transferredQuickTodoLookup
@@ -289,6 +295,12 @@ class ReminderSyncEngine: ObservableObject {
             print("Reminder access not granted")
             return .authorizationDenied
         }
+        if let listAppearanceService {
+            // List appearance is independent of task retrieval. A transient color read failure
+            // must not break reminder sync or erase the last successful palette.
+            do { try await listThemes.refresh(using: listAppearanceService) }
+            catch { print("Reminder list appearance refresh failed: \(error)") }
+        }
         
         var transferRecoveryErrors = await recoverPendingTransferredReminders()
         do {
@@ -334,6 +346,7 @@ class ReminderSyncEngine: ObservableObject {
             let visibleTaskIDs = Set(tasks.map(\.id))
             newTasks.removeAll { !visibleTaskIDs.contains($0.id) }
             allTasks = tasks
+            MiniProgressController.shared.updateListAssociations(from: tasks)
             if try LongTermStore.refreshPlanTaskTypes(
                 in: persistenceContext,
                 tasks: tasks
@@ -891,6 +904,7 @@ class ReminderSyncEngine: ObservableObject {
 
     func removeTransferredTask(_ task: TaskItem) {
         allTasks.removeAll { $0.id == task.id }
+        MiniProgressController.shared.clearListAssociation(id: task.id)
         removeTransferredTaskMetadata(for: task.reminderID)
         dailyPlanTaskRemover(task.id)
     }
@@ -902,6 +916,7 @@ class ReminderSyncEngine: ObservableObject {
         guard !sourceReminderIDs.isEmpty else { return }
         allTasks.removeAll { sourceReminderIDs.contains($0.reminderID) }
         for sourceReminderID in sourceReminderIDs {
+            MiniProgressController.shared.clearListAssociation(id: sourceReminderID)
             removeTransferredTaskMetadata(for: sourceReminderID)
             dailyPlanTaskRemover(sourceReminderID)
         }
