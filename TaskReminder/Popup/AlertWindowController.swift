@@ -62,6 +62,7 @@ class AlertWindowController: NSObject, NSWindowDelegate {
     }
     
     @discardableResult
+    @MainActor
     func showTaskAlert(for task: TaskItem, onStart: @escaping (TaskItem) -> Bool, onUpdate: @escaping (TaskItem) -> Bool, onSnooze: @escaping (TaskItem, Int) -> Bool, onComplete: @escaping (TaskItem) -> Bool, onShuffle: ((String) -> TaskItem?)? = nil, plannedBlock: DailyPlanBlock? = nil, onReplan: (() -> Void)? = nil) -> Bool {
         guard activeWindows.count < maxWindows else { return false }
         let id = task.id
@@ -92,8 +93,10 @@ class AlertWindowController: NSObject, NSWindowDelegate {
             onReplan: onReplan.map { action in { [weak self] in self?.closePopup(for: id); action() } }
         )
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let hasSteps = ReminderSyncEngine.shared.task(withID: task.id)?.steps.isEmpty == false
-        let size = hasSteps ? NSSize(width: 580, height: 470)
+        let hasSteps = ReminderSyncEngine.shared.topLevelTasks.contains {
+            !$0.steps.isEmpty && ($0.id == task.id || $0.steps.contains { $0.id == task.id })
+        }
+        let size = hasSteps ? NSSize(width: 580, height: 320)
             : NSSize(width: screen.width * 0.70, height: screen.height * 0.58)
         showPanel(id: id, view: view, size: size)
         return activeWindows[id]?.isVisible == true

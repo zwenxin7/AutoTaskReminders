@@ -96,9 +96,6 @@ struct DailyPlanView: View {
                                 }
                             }.padding(6).listThemeSurface(.outer, radius: 6).listTheme(task.reminderListIdentifier)
                                 .help("Drag to any time on the timeline")
-                                .onDrag { NSItemProvider(object: ("taskreminder-plan:" + task.id) as NSString) }
-                                .contextMenu { Button("Choose time…") { editTime(task) } }
-                                .accessibilityAction(named: Text("Choose time")) { editTime(task) }
                         } }
                     }.frame(maxHeight: 110)
                 }.font(.system(size: 11)).foregroundColor(.textSecondary)

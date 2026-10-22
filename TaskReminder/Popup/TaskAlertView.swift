@@ -46,10 +46,10 @@ struct TaskAlertView: View {
     }
     
     var body: some View {
-        if let parent = sync.task(withID: task.id), !parent.steps.isEmpty {
-            StepTaskAlertView(parentID: task.id, onStart: onStart, onSnooze: onSnooze,
+        if let parent = stepParent {
+            StepTaskAlertView(parentID: parent.id, onStart: onStart, onSnooze: onSnooze,
                 onComplete: onComplete, onShuffle: onShuffle, plannedBlock: plannedBlock, onReplan: onReplan,
-                onSelectStandalone: { receive($0) })
+                onSelectStandalone: { receive($0) }, requestedStepID: task.id == parent.id ? nil : task.id)
         } else {
         VStack(spacing: 0) {
             ScrollView {
@@ -283,6 +283,12 @@ struct TaskAlertView: View {
         .solidPanelStyle(cornerRadius: 18, borderWidth: 2)
         .listTheme(task.reminderListIdentifier)
         .onReceive(Timer.publish(every: 15, on: .main, in: .common).autoconnect()) { now = $0 }
+        }
+    }
+
+    private var stepParent: TaskItem? {
+        sync.topLevelTasks.first {
+            !$0.steps.isEmpty && ($0.id == task.id || $0.steps.contains { $0.id == task.id })
         }
     }
     

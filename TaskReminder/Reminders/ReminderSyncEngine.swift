@@ -396,8 +396,10 @@ class ReminderSyncEngine: ObservableObject {
                 await importRecentlyCompletedReminders()
             )
             
-            for newTask in newTasks where newTask.hierarchy?.parentID == nil {
-                onNewReminderDetected?(newTask)
+            for newTask in newTasks {
+                // An attachment may be accepted while a completed-history pull is suspended.
+                guard let latest = task(withID: newTask.id), latest.hierarchy?.parentID == nil else { continue }
+                onNewReminderDetected?(latest)
             }
             
             let currentIDs = Set(reminders.map(\.id))
@@ -428,6 +430,18 @@ class ReminderSyncEngine: ObservableObject {
         // Manual Sync is the explicit permission-recovery checkpoint for both EventKit domains,
         // including read-only shadow validation.
         reconcilerProvider().requestReconcile(forceBlockedRetry: true)
+        // Shadow mode ordinarily verifies without retrying writes. An explicit user Sync also
+        // retries this feature's durable linkage writes through the existing serial write gate.
+        if reminderSyncModeProvider() == .shadow,
+           let records = try? syncOperationStore.fetchAll() {
+            for operation in records {
+                guard case .reminderState(let payload) = operation.payload, payload.hierarchy != nil else { continue }
+                let task = allTasks.first { $0.reminderID == payload.reminderID }
+                    ?? completedHierarchyTasks.first { $0.reminderID == payload.reminderID }
+                    ?? TaskItem(id: payload.reminderID, reminderID: payload.reminderID)
+                enqueueShadowWrite(operation: operation, task: task, completesReminder: false)
+            }
+        }
         requestSync(reason: .manual)
     }
     
@@ -1215,6 +1229,9 @@ extension ReminderSyncEngine {
               !LongTermStore.shared.plans.contains(where: { $0.reminderID == child.reminderID && $0.state != .completed }) else {
             lastSyncError = TaskHierarchyError.parentHasSteps.localizedDescription; return false
         }
+        guard parent.hierarchy.map({ identity in allTasks.filter { $0.hierarchy?.id == identity.id }.count == 1 }) ?? true else {
+            lastSyncError = TaskHierarchyError.invalidRelationship.localizedDescription; return false
+        }
         if child.hierarchy?.parentID == parent.hierarchy?.id, parent.hierarchy != nil { return true }
         parent.steps = []
         parent.hierarchy = parent.hierarchy ?? TaskHierarchyMetadata()
@@ -1238,7 +1255,8 @@ extension ReminderSyncEngine {
 
     @discardableResult
     func moveStep(_ id: String, before targetID: String) -> Bool {
-        guard let child = task(withID: id), let parent = topLevelTasks.first(where: { $0.steps.contains { $0.id == id } }),
+        guard let parent = topLevelTasks.first(where: { $0.steps.contains { $0.id == id } }),
+              let child = parent.steps.first(where: { $0.id == id }),
               let target = parent.steps.first(where: { $0.id == targetID }), child.id != target.id else { return false }
         var steps = parent.steps.filter { $0.id != id }
         guard let index = steps.firstIndex(where: { $0.id == target.id }) else { return false }

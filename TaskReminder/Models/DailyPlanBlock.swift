@@ -16,7 +16,7 @@ struct DailyPlanBlock: Identifiable, Codable, Equatable {
 
     init(task: TaskItem, startDate: Date, durationMinutes: Int) {
         taskID = task.id
-        title = task.title
+        title = task.focusTitle
         taskTypeListID = task.reminderListIdentifier
         self.startDate = startDate
         self.durationMinutes = durationMinutes

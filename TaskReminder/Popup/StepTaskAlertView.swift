@@ -9,6 +9,7 @@ struct StepTaskAlertView: View {
     let plannedBlock: DailyPlanBlock?
     let onReplan: (() -> Void)?
     let onSelectStandalone: (TaskItem) -> Void
+    var requestedStepID: String? = nil
     @ObservedObject private var sync = ReminderSyncEngine.shared
     @State private var selectedID: String?
     @State private var showSteps = false
@@ -18,12 +19,14 @@ struct StepTaskAlertView: View {
 
     private var parent: TaskItem? { sync.task(withID: parentID) }
     private var next: TaskItem? {
-        parent?.steps.first { $0.id == selectedID && !$0.isCompleted } ?? parent?.nextStep
+        parent?.steps.first { $0.id == (selectedID ?? requestedStepID) && !$0.isCompleted } ?? parent?.nextStep
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if let parent {
+                ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
                 Text(parent.title).font(.system(size: 17, weight: .semibold)).lineLimit(3)
                 HStack(spacing: 8) {
                     Text(parent.stepSummary)
@@ -67,8 +70,9 @@ struct StepTaskAlertView: View {
                         .font(.system(size: 20, weight: .medium))
                     TaskStepsView(parentID: parentID)
                 }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                }
                 if let error { Text(error).font(.system(size: 11)).foregroundColor(.primaryRed) }
-                Spacer(minLength: 0)
                 Divider()
                 ViewThatFits(in: .horizontal) {
                     HStack { secondaryActions(parent); Spacer(minLength: 6); primaryActions(parent) }
@@ -86,7 +90,10 @@ struct StepTaskAlertView: View {
             Button("Snooze") {
                 if let block = plannedBlock, now.addingTimeInterval(Double(snoozeMinutes) * 60) >= block.endDate {
                     error = "Choose a shorter snooze or replan this block."
-                } else { accept(onSnooze(parent, snoozeMinutes)) }
+                } else {
+                    let target = plannedBlock.flatMap { sync.task(withID: $0.taskID) } ?? parent
+                    accept(onSnooze(target, snoozeMinutes))
+                }
             }
             CompactHoverDurationWheel(totalMinutes: $snoozeMinutes, minimumMinutes: 1, maximumMinutes: 1_440,
                 compactWidth: 72, labelStyle: .duration, accessibilityLabel: "Snooze duration", panelAlignment: .leading)
@@ -108,7 +115,8 @@ struct StepTaskAlertView: View {
         HStack(spacing: 7) {
             if let next {
                 Button("Step done") {
-                    accept(TaskScheduler.shared.completeTask(next))
+                    if plannedBlock?.taskID == next.id { accept(onComplete(next)) }
+                    else { accept(TaskScheduler.shared.completeTask(next)) }
                     selectedID = nil
                 }.buttonStyle(SecondaryButtonStyle())
                 Button("Start step") { accept(onStart(next)) }.buttonStyle(PrimaryButtonStyle())

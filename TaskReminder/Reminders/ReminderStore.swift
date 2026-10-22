@@ -385,8 +385,9 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
             guard try await requestAccessInsideTransaction() else { throw ReminderStoreError.accessDenied }
             if let identity = TaskHierarchyNotes.read(notes)?.id {
                 let predicate = eventStore.predicateForReminders(in: nil)
-                if let existing = await fetchSnapshotsInsideTransaction(matching: predicate)
-                    .first(where: { $0.hierarchy?.id == identity }) { return existing }
+                let matches = await fetchSnapshotsInsideTransaction(matching: predicate).filter { $0.hierarchy?.id == identity }
+                guard matches.count <= 1 else { throw TaskHierarchyError.invalidRelationship }
+                if let existing = matches.first { return existing }
             }
             let reminder = EKReminder(eventStore: eventStore)
             reminder.title = title
@@ -446,6 +447,9 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
             guard let reminder = eventStore.calendarItem(withIdentifier: payload.reminderID) as? EKReminder else {
                 throw Self.notFoundError(reminderID: payload.reminderID)
             }
+            // Validate and merge notes before mutating the EventKit object. A malformed section
+            // must not leave unrelated unsaved field changes behind in EventKit's cache.
+            let updatedNotes = try payload.hierarchy.map { try TaskHierarchyNotes.writing($0, into: reminder.notes) }
 
             switch payload.dueDate {
             case .unchanged:
@@ -463,9 +467,7 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
                 Self.applyAlarmIntent(alarm, to: reminder)
             }
 
-            if let hierarchy = payload.hierarchy {
-                reminder.notes = try TaskHierarchyNotes.writing(hierarchy, into: reminder.notes)
-            }
+            if let updatedNotes { reminder.notes = updatedNotes }
 
             switch payload.completion {
             case .unchanged:

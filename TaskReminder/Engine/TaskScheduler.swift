@@ -410,10 +410,10 @@ class TaskScheduler: ObservableObject {
     }
 
     @discardableResult
-    func startTask(_ task: TaskItem, longTermAnchorID: UUID?) -> Bool {
+    func startTask(_ task: TaskItem, longTermAnchorID: UUID?, plannedTaskID: String? = nil) -> Bool {
         let task = ReminderSyncEngine.shared.task(withID: task.id)?.nextStep ?? task
         let familyID = ReminderSyncEngine.shared.groupID(for: task.id)
-        let plannedID = DailyPlanManager.shared.scheduledBlock(for: task.id) == nil ? familyID : task.id
+        let plannedID = plannedTaskID ?? (DailyPlanManager.shared.scheduledBlock(for: task.id) == nil ? familyID : task.id)
         let previousProgress = currentTask(for: task.id)?.progress ?? task.progress
         guard ReminderSyncEngine.shared.updateTask(task, status: .inProgress) else { return false }
         _ = BehaviorAnalyticsStore.shared.recordProgress(
@@ -534,7 +534,8 @@ class TaskScheduler: ObservableObject {
         if familyID != task.id {
             // A finished step completes its focus session, not the big task or its remaining work.
             DailyPlanManager.shared.recentlyProgressedTaskID = familyID
-            if DailyPlanManager.shared.scheduledBlock(for: familyID)?.state == .started {
+            if MiniProgressController.shared.activeItem(for: task.id) != nil,
+               DailyPlanManager.shared.scheduledBlock(for: familyID)?.state == .started {
                 DailyPlanManager.shared.markScheduledState(taskID: familyID, state: .completed)
             }
         }
@@ -742,7 +743,7 @@ class TaskScheduler: ObservableObject {
             for: task,
             onStart: { [weak self] t in
                 guard let self, self.plannedActionIsCurrent(plannedBlock) else { return false }
-                return self.startTask(t)
+                return self.startTask(t, longTermAnchorID: nil, plannedTaskID: plannedBlock?.taskID)
             },
             onUpdate: { [weak self] t in
                 guard let self, self.plannedActionIsCurrent(plannedBlock) else { return false }

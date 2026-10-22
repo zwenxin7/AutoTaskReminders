@@ -123,8 +123,9 @@ extension TaskRanker {
     /// A user-chosen focus task is independent of automatic-reminder eligibility.
     func focusCandidates(_ tasks: [TaskItem], excluding ids: Set<String>, at now: Date = Date(),
                          calendar: Calendar = .autoupdatingCurrent) -> [TaskItem] {
+        let roots = TaskHierarchyRules.grouped(tasks)
         let cutoff = DeadlineColumnRules.cutoff(for: .nextDays(5), now: now, calendar: calendar)
-        return DeadlineColumnRules.tasks(tasks, through: cutoff, now: now, calendar: calendar).upcoming
+        let ranked = DeadlineColumnRules.tasks(roots.map(TaskHierarchyRules.rankingTask), through: cutoff, now: now, calendar: calendar).upcoming
             .filter { !ids.contains($0.id) && $0.status != .completed }
             .sorted {
                 let lhs = focusScore($0, at: now), rhs = focusScore($1, at: now)
@@ -133,6 +134,8 @@ extension TaskRanker {
                 let right = DeadlineColumnRules.deadline(for: $1, calendar: calendar)!
                 return left == right ? $0.id < $1.id : left < right
             }
+        return ranked.compactMap { ranked in roots.first { $0.id == ranked.id } }
+            .map { $0.nextStep ?? $0 }.filter { !ids.contains($0.id) }
     }
 
     func focusScore(_ task: TaskItem, at now: Date = Date()) -> Double {

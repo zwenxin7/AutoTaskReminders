@@ -388,8 +388,8 @@ class MiniProgressController: NSObject, ObservableObject {
             model.saveError = "The next timer could not be opened. Your current session is kept."
             return false
         }
-        if DailyPlanManager.shared.scheduledBlock(for: id)?.state == .started {
-            DailyPlanManager.shared.markScheduledState(taskID: id, state: .needsReplan)
+        if DailyPlanManager.shared.scheduledBlock(for: plannedTaskID(id))?.state == .started {
+            DailyPlanManager.shared.markScheduledState(taskID: plannedTaskID(id), state: .needsReplan)
         }
         closeWindow(id: id)
         return true
@@ -515,8 +515,8 @@ class MiniProgressController: NSObject, ObservableObject {
         item = checkpoint(item, at: Date())
         item = Self.itemByFinishingSession(item, progress: progress)
         guard accept(item, id: id) else { return false }
-        if DailyPlanManager.shared.scheduledBlock(for: id)?.state == .started {
-            DailyPlanManager.shared.markScheduledState(taskID: id, state: .needsReplan)
+        if DailyPlanManager.shared.scheduledBlock(for: plannedTaskID(id))?.state == .started {
+            DailyPlanManager.shared.markScheduledState(taskID: plannedTaskID(id), state: .needsReplan)
         }
         closeWindow(id: id)
         onSessionReleased?()
@@ -927,12 +927,21 @@ class MiniProgressController: NSObject, ObservableObject {
         }
         let records = recoveryRecords + [MiniProgressRecoveryRecord(item: item, endedAt: now, reason: reason)]
         guard storeRecoveryRecords(records) else { return false }
-        if DailyPlanManager.shared.scheduledBlock(for: id)?.state == .started {
-            DailyPlanManager.shared.markScheduledState(taskID: id, state: .needsReplan)
+        if DailyPlanManager.shared.scheduledBlock(for: plannedTaskID(id))?.state == .started {
+            DailyPlanManager.shared.markScheduledState(taskID: plannedTaskID(id), state: .needsReplan)
         }
         closeWindow(id: id)
         onSessionReleased?()
         return true
+    }
+
+    private func plannedTaskID(_ id: String) -> String {
+        if DailyPlanManager.shared.scheduledBlock(for: id)?.state == .started { return id }
+        let familyID = TaskHierarchyRules.grouped(taskSnapshot()).first {
+            $0.steps.contains { $0.id == id }
+        }?.id ?? id
+        if DailyPlanManager.shared.scheduledBlock(for: familyID)?.state == .started { return familyID }
+        return DailyPlanManager.shared.scheduledBlock(for: id) == nil ? familyID : id
     }
 
     private func storeRecoveryRecords(_ records: [MiniProgressRecoveryRecord]) -> Bool {

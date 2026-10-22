@@ -1653,6 +1653,7 @@ struct DashboardTaskRow: View {
     @State private var isAdjustingProgress = false
     @State private var showsNoteEditor = false
     @State private var showsOlderNotes = false
+    @State private var showsStepEditor = false
     @State private var noteText = ""
     @State private var noteID = UUID()
     @State private var actionError: String?
@@ -1724,7 +1725,10 @@ struct DashboardTaskRow: View {
                     }
                 }
                 .zIndex(100)
-                if task.hierarchy?.parentID == nil { TaskStepsView(parentID: task.id) }
+                if task.hierarchy?.parentID == nil,
+                   showsStepEditor || sync.task(withID: task.id)?.steps.isEmpty == false {
+                    TaskStepsView(parentID: task.id)
+                }
                 notes
                 if showsNoteEditor {
                     HStack(spacing: 4) {
@@ -1880,7 +1884,8 @@ struct DashboardTaskRow: View {
             .accessibilityIdentifier("task-start-\(task.id)")
             Button {
                 guard prepareForAction(), let latest = currentTask else { return }
-                actionError = TaskScheduler.shared.completeTask(latest) ? nil : "Could not complete the task. Try again."
+                actionError = TaskScheduler.shared.completeTask(latest) ? nil
+                    : sync.lastSyncError ?? "Could not complete the task. Try again."
             } label: { Image(systemName: "checkmark.circle") }
                 .help("Mark complete").accessibilityLabel("Mark complete")
                 .accessibilityIdentifier("deadline-task-complete-\(task.id)")
@@ -1892,6 +1897,9 @@ struct DashboardTaskRow: View {
                     .font(.system(size: 9)).foregroundColor(.textSecondary)
             }
             Menu {
+                if task.hierarchy?.parentID == nil {
+                    Button("Add steps") { showsStepEditor = true }
+                }
                 if task.hierarchy?.parentID != nil {
                     Button("Make standalone") { actionError = sync.detachStep(task.id) ? nil : sync.lastSyncError }
                 }
@@ -1901,16 +1909,18 @@ struct DashboardTaskRow: View {
                     }
                 }
                 Divider()
-                if presentation == .deadlines {
+                if presentation == .deadlines && task.hierarchy?.parentID == nil {
                     Button("Adjust priority") { toggleSecondary(.priority) }
                 }
-                if editor.task.priorityAssessment == nil {
+                if editor.task.priorityAssessment == nil && task.hierarchy?.parentID == nil {
                     Picker("Priority", selection: $editor.task.priority) {
                         ForEach(editor.task.category.allowedPriorities, id: \.self) { Text($0.displayName).tag($0) }
                     }
                 }
                 Button("Task settings") { toggleSecondary(.settings) }
-                Button(longTermPlan == nil ? "Make long-term goal" : "Edit long-term goal") { toggleSecondary(.goal) }
+                if task.hierarchy?.parentID == nil {
+                    Button(longTermPlan == nil ? "Make long-term goal" : "Edit long-term goal") { toggleSecondary(.goal) }
+                }
                 Divider()
                 Button(editor.task.dueDateHasTime ? "Make all day" : "Set due time") {
                     if editor.task.dueDate == nil { editor.task.dueDate = DueDateEditorRules.defaultDueDate(referenceDate: Date(), calendar: .autoupdatingCurrent) }
@@ -1938,10 +1948,12 @@ struct DashboardTaskRow: View {
         case .priority: priorityMap
         case .settings:
             HStack(spacing: 8) {
+                if task.hierarchy?.parentID == nil {
                 Picker("Type", selection: $editor.task.category) {
                     ForEach(TaskCategory.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
                 .labelsHidden().frame(maxWidth: 140)
+                }
                 CompactHoverWheelPicker(selection: $editor.task.difficulty,
                     options: (1...10).map { HoverWheelOption(value: $0, title: "D\($0)") },
                     compactWidth: 60, accessibilityLabel: "Difficulty", panelAlignment: .trailing)

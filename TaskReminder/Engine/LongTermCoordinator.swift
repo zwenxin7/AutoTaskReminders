@@ -299,23 +299,28 @@ final class LongTermCoordinator: ObservableObject {
         }
         anchor.state = .started
         anchor.activeSeconds = max(anchor.activeSeconds, item.elapsedTime)
-        anchor.progressAfter = item.progress
-        let evidence = (item.noteHistory ?? []).last(where: {
+        let isStep = item.id != anchor.reminderID && ReminderSyncEngine.shared.groupID(for: item.id) == anchor.reminderID
+        anchor.progressAfter = isStep
+            ? ReminderSyncEngine.shared.task(withID: anchor.reminderID)?.progress ?? anchor.progressBaseline
+            : item.progress
+        var evidence = (item.noteHistory ?? []).last(where: {
             !$0.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         })?.note ?? item.notes
+        if isStep && item.progress >= 1 { evidence = "Completed step: \(item.title)" }
         if !evidence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             anchor.milestoneEvidence = evidence
         }
         let hasOutcome: Bool
         switch plan.outcomeMode {
         case .percentage:
-            hasOutcome = item.progress > anchor.progressBaseline
+            hasOutcome = isStep ? item.progress > (item.sessions.first?.startProgress ?? item.progress)
+                : item.progress > anchor.progressBaseline
         case .milestone:
             hasOutcome = !(anchor.milestoneEvidence ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
         if anchor.activeSeconds >= Double(plan.minimumFocusMinutes * 60), hasOutcome {
-            anchor.state = item.progress >= 1 ? .completed : .valid
+            anchor.state = !isStep && item.progress >= 1 ? .completed : .valid
         }
         anchor.updatedAt = nowProvider()
         let saved = store.saveAnchor(anchor, projectToCalendar: false)

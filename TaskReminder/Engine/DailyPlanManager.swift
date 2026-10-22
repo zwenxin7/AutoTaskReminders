@@ -134,7 +134,7 @@ class DailyPlanManager: ObservableObject {
             } else {
                 block.state = .pending; block.lastNotifiedAt = nil; block.snoozedUntil = nil
             }
-            block.title = task.title; block.taskTypeListID = task.reminderListIdentifier
+            block.title = task.focusTitle; block.taskTypeListID = task.reminderListIdentifier
             if task.isCompleted { block.state = .completed }
             if block.state == .pending {
                 if let error = DailyPlanRules.validation(block, task: task, on: day, calendar: calendar) { return error }
@@ -160,7 +160,7 @@ class DailyPlanManager: ObservableObject {
         plan.blocks.removeAll { block in !tasks.contains { $0.id == block.taskID } }
         for index in plan.blocks.indices {
             let task = tasks.first { $0.id == plan.blocks[index].taskID }!
-            plan.blocks[index].title = task.title
+            plan.blocks[index].title = task.focusTitle
             plan.blocks[index].taskTypeListID = task.reminderListIdentifier
             if task.isCompleted { plan.blocks[index].state = .completed; continue }
             guard plan.blocks[index].state == .pending else { continue }

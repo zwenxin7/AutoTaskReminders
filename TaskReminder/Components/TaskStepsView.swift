@@ -23,7 +23,7 @@ struct TaskStepsView: View {
         VStack(alignment: .leading, spacing: 6) {
             if !steps.isEmpty {
                 HStack {
-                    Text("Steps · \(parent?.stepSummary ?? "")").foregroundColor(.textSecondary)
+                    Text(parent?.stepSummary ?? "Steps").foregroundColor(.textSecondary)
                     Spacer(minLength: 4)
                     if allowsEditing { attachMenu }
                 }.font(.system(size: 11))
@@ -39,7 +39,8 @@ struct TaskStepsView: View {
                             .buttonStyle(.plain).accessibilityLabel("\(step.isCompleted ? "Reopen" : "Complete") \(step.title)")
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("\(index + 1). \(step.title)")
-                                    .strikethrough(step.isCompleted).foregroundColor(step.isCompleted ? .textSecondary : .textPrimary)
+                                    .strikethrough(step.isCompleted).foregroundColor(step.isCompleted ? .textSecondary
+                                        : parent?.nextStep?.id == step.id ? .primaryBlue : .textPrimary)
                                 if let date = step.dueDate {
                                     Text(date.formatted(date: .abbreviated, time: step.dueDateHasTime ? .shortened : .omitted))
                                         .font(.system(size: 10)).foregroundColor(.textSecondary)
@@ -68,7 +69,11 @@ struct TaskStepsView: View {
                         .font(.system(size: 11)).padding(.vertical, 4).contentShape(Rectangle())
                         .onDrag { NSItemProvider(object: ("taskreminder-step:" + step.id) as NSString) }
                         .onDrop(of: [UTType.text], isTargeted: nil) { providers in
-                            Self.readTask(providers) { id in accept(sync.moveStep(id, before: step.id)) }
+                            Self.readTask(providers) { id in
+                                if sync.groupID(for: id) != parentID,
+                                   !sync.attachStep(id, to: parentID) { accept(false); return }
+                                accept(sync.moveStep(id, before: step.id))
+                            }
                         }
                         if expandedStep == step.id, !step.isCompleted {
                             AnyView(DashboardTaskRow(task: step, initiallyExpanded: true, presentation: .deadlines))
