@@ -49,41 +49,64 @@ enum CalendarScheduleRules {
     ) -> [ScheduleOccurrence] {
         let day = calendar.startOfDay(for: date)
         let nextDay = calendar.date(byAdding: .day, value: 1, to: day)!
-        let weekday = Weekday(rawValue: calendar.component(.weekday, from: day))
-        return events.compactMap { event in
+        var result: [ScheduleOccurrence] = []
+        for event in events {
+            let edits = exceptions.filter { $0.scheduleEventID == event.id }
             if event.recurrence == .none {
-                guard event.endDate > day, event.startDate < nextDay else { return nil }
-            } else {
-                guard day >= calendar.startOfDay(for: event.startDate),
-                      event.recurrenceEndDate.map({ day <= $0 }) ?? true,
-                      event.weekdays.isEmpty
-                        ? calendar.component(.weekday, from: event.startDate) == calendar.component(.weekday, from: day)
-                        : weekday.map(event.weekdays.contains) ?? false else { return nil }
+                guard event.startDate < nextDay, event.endDate > day else { continue }
+                result.append(ScheduleOccurrence(id: event.id.uuidString, event: event, startDate: event.startDate, endDate: event.endDate))
+                continue
             }
-            let exception = exceptions.last {
-                $0.scheduleEventID == event.id &&
-                    (calendar.isDate($0.originalStartDate, inSameDayAs: day) ||
-                        ($0.appliesToOccurrenceAndFuture && day >= $0.originalStartDate))
+            // Include occurrences moved in from another date, and overnight tails.
+            var candidateDays: Set<Date> = [day, calendar.date(byAdding: .day, value: -1, to: day)!]
+            for edit in edits {
+                if let replacement = edit.replacementStartDate {
+                    let shift = calendar.dateComponents([.day], from: calendar.startOfDay(for: edit.originalStartDate), to: calendar.startOfDay(for: replacement)).day ?? 0
+                    candidateDays.insert(calendar.date(byAdding: .day, value: -shift, to: day)!)
+                    candidateDays.insert(calendar.date(byAdding: .day, value: -shift - 1, to: day)!)
+                }
             }
-            guard exception?.cancelsOccurrence != true else { return nil }
-            var value = event
-            value.title = exception?.replacementTitle ?? event.title
-            let start: Date
-            let end: Date
-            if event.isAllDay {
-                start = day; end = nextDay
-            } else if event.recurrence == .none {
-                start = exception?.replacementStartDate ?? event.startDate
-                end = exception?.replacementEndDate ?? event.endDate
-            } else {
-                let s = calendar.dateComponents([.hour, .minute], from: event.startDate)
-                let e = calendar.dateComponents([.hour, .minute], from: event.endDate)
-                start = exception?.replacementStartDate ?? calendar.date(bySettingHour: s.hour ?? 0, minute: s.minute ?? 0, second: 0, of: day)!
-                let endDay = calendar.isDate(event.startDate, inSameDayAs: event.endDate) ? day : nextDay
-                end = exception?.replacementEndDate ?? calendar.date(bySettingHour: e.hour ?? 0, minute: e.minute ?? 0, second: 0, of: endDay)!
+            for candidate in candidateDays.sorted() {
+                guard candidate >= calendar.startOfDay(for: event.startDate),
+                      event.recurrenceEndDate.map({ candidate <= calendar.startOfDay(for: $0) }) ?? true else { continue }
+                let weekday = Weekday(rawValue: calendar.component(.weekday, from: candidate))
+                let matches = event.weekdays.isEmpty
+                    ? calendar.component(.weekday, from: event.startDate) == calendar.component(.weekday, from: candidate)
+                    : weekday.map(event.weekdays.contains) ?? false
+                guard matches else { continue }
+                let startParts = calendar.dateComponents([.hour, .minute], from: event.startDate)
+                let baseStart = calendar.date(bySettingHour: startParts.hour ?? 0, minute: startParts.minute ?? 0, second: 0, of: candidate)!
+                let edit = edits.last {
+                    calendar.isDate($0.originalStartDate, inSameDayAs: candidate) ||
+                    ($0.appliesToOccurrenceAndFuture && candidate >= calendar.startOfDay(for: $0.originalStartDate))
+                }
+                guard edit?.cancelsOccurrence != true else { continue }
+                var value = event
+                value.title = edit?.replacementTitle ?? event.title
+                let start: Date
+                let end: Date
+                if let replacement = edit?.replacementStartDate, let replacementEnd = edit?.replacementEndDate {
+                    if edit?.appliesToOccurrenceAndFuture == true {
+                        let shift = calendar.dateComponents([.day], from: calendar.startOfDay(for: edit!.originalStartDate), to: calendar.startOfDay(for: replacement)).day ?? 0
+                        let target = calendar.date(byAdding: .day, value: shift, to: candidate)!
+                        let clock = calendar.dateComponents([.hour, .minute], from: replacement)
+                        start = calendar.date(bySettingHour: clock.hour ?? 0, minute: clock.minute ?? 0, second: 0, of: target)!
+                        end = start.addingTimeInterval(replacementEnd.timeIntervalSince(replacement))
+                    } else { start = replacement; end = replacementEnd }
+                } else if event.isAllDay {
+                    start = candidate; end = calendar.date(byAdding: .day, value: 1, to: candidate)!
+                } else {
+                    start = baseStart
+                    let endParts = calendar.dateComponents([.hour, .minute], from: event.endDate)
+                    let endDay = calendar.isDate(event.startDate, inSameDayAs: event.endDate) ? candidate : calendar.date(byAdding: .day, value: 1, to: candidate)!
+                    end = calendar.date(bySettingHour: endParts.hour ?? 0, minute: endParts.minute ?? 0, second: 0, of: endDay)!
+                }
+                guard start < nextDay, end > day else { continue }
+                result.append(ScheduleOccurrence(id: event.id.uuidString + "-" + String(baseStart.timeIntervalSinceReferenceDate), event: value, startDate: start, endDate: max(end, start.addingTimeInterval(900))))
             }
-            return ScheduleOccurrence(id: event.id.uuidString + "-" + String(start.timeIntervalSinceReferenceDate), event: value, startDate: start, endDate: max(end, start.addingTimeInterval(15 * 60)))
         }
+        return result.sorted { $0.startDate < $1.startDate }
+
     }
 }
 
