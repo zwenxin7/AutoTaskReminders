@@ -22,6 +22,7 @@ class AlertWindowController: NSObject, NSWindowDelegate {
     private var dailyPlanPresentationDate: Date?
     private let longTermDailyCheckWindowID = "long_term_daily_check"
     private let longTermWeeklyReviewWindowID = "long_term_weekly_review"
+    private let longTermTargetReviewWindowID = "long_term_target_review"
     private var popupStateGeneration: UInt = 0
 
     var isQuickTodoVisible: Bool {
@@ -60,8 +61,9 @@ class AlertWindowController: NSObject, NSWindowDelegate {
         }
     }
     
-    func showTaskAlert(for task: TaskItem, onStart: @escaping (TaskItem) -> Bool, onUpdate: @escaping (TaskItem) -> Bool, onSnooze: @escaping (TaskItem) -> Bool, onComplete: @escaping (TaskItem) -> Bool) {
-        guard activeWindows.count < maxWindows else { return }
+    @discardableResult
+    func showTaskAlert(for task: TaskItem, onStart: @escaping (TaskItem) -> Bool, onUpdate: @escaping (TaskItem) -> Bool, onSnooze: @escaping (TaskItem, Int) -> Bool, onComplete: @escaping (TaskItem) -> Bool, onShuffle: ((String) -> TaskItem?)? = nil, plannedBlock: DailyPlanBlock? = nil, onReplan: (() -> Void)? = nil) -> Bool {
+        guard activeWindows.count < maxWindows else { return false }
         let id = task.id
         let view = TaskAlertView(
             task: task,
@@ -75,8 +77,8 @@ class AlertWindowController: NSObject, NSWindowDelegate {
                 if accepted { self?.closePopup(for: id) }
                 return accepted
             },
-            onSnooze: { [weak self] updatedTask in
-                let accepted = onSnooze(updatedTask)
+            onSnooze: { [weak self] updatedTask, minutes in
+                let accepted = onSnooze(updatedTask, minutes)
                 if accepted { self?.closePopup(for: id) }
                 return accepted
             },
@@ -84,11 +86,15 @@ class AlertWindowController: NSObject, NSWindowDelegate {
                 let accepted = onComplete(updatedTask)
                 if accepted { self?.closePopup(for: id) }
                 return accepted
-            }
+            },
+            onShuffle: onShuffle,
+            plannedBlock: plannedBlock,
+            onReplan: onReplan.map { action in { [weak self] in self?.closePopup(for: id); action() } }
         )
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let size = NSSize(width: screen.width * 0.70, height: screen.height * 0.58)
         showPanel(id: id, view: view, size: size)
+        return activeWindows[id]?.isVisible == true
     }
     
     func showHabitAlert(for habit: HabitItem, onStart: @escaping (HabitItem) -> Void, onSkip: @escaping (HabitItem) -> Void, onComplete: @escaping (HabitItem) -> Void) {
@@ -143,6 +149,21 @@ class AlertWindowController: NSObject, NSWindowDelegate {
         )
         showPanel(id: id, view: view, size: NSSize(width: 540, height: 280))
     }
+
+    func showLongTermTargetReview(
+        report: TargetDateReviewReport,
+        onPlan: @escaping () -> Void
+    ) {
+        guard activeWindows[longTermTargetReviewWindowID] == nil,
+              !hasBlockingPopup() else { return }
+        let id = longTermTargetReviewWindowID
+        let view = LongTermTargetReviewView(
+            report: report,
+            onClose: { [weak self] in self?.closePopup(for: id) },
+            onPlan: { [weak self] in self?.closePopup(for: id); onPlan() }
+        )
+        showPanel(id: id, view: view, size: NSSize(width: 640, height: 540))
+    }
     
     func showTaskForm(
         for task: TaskItem,
@@ -193,7 +214,6 @@ class AlertWindowController: NSObject, NSWindowDelegate {
     func showDailyPlan(
         today: [TaskItem],
         later: [TaskItem],
-        protectedAnchor: LongTermAnchor? = nil,
         onConfirm: @escaping ([TaskItem]) -> Void
     ) {
         let id = dailyPlanWindowID
@@ -207,7 +227,6 @@ class AlertWindowController: NSObject, NSWindowDelegate {
         let view = DailyPlanView(
             initialToday: today,
             initialLater: later,
-            protectedAnchor: protectedAnchor,
             onConfirm: { [weak self] tasks in
                 self?.closePopup(for: id)
                 onConfirm(tasks)
@@ -218,7 +237,7 @@ class AlertWindowController: NSObject, NSWindowDelegate {
         )
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         dailyPlanPresentationDate = Date()
-        showPanel(id: id, view: view, size: NSSize(width: screen.width * 0.78, height: screen.height * 0.68))
+        showPanel(id: id, view: view, size: NSSize(width: min(screen.width - 40, max(1050, screen.width * 0.88)), height: screen.height * 0.82))
     }
     
     func showCelebration(
@@ -373,7 +392,7 @@ class AlertWindowController: NSObject, NSWindowDelegate {
         hostingView.frame = NSRect(origin: .zero, size: size)
         let panel = InteractivePanel(
             contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.titled, .fullSizeContentView],
+            styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
@@ -381,14 +400,14 @@ class AlertWindowController: NSObject, NSWindowDelegate {
         panel.level = .modalPanel
         panel.hidesOnDeactivate = hidesOnDeactivate
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
-        panel.titlebarAppearsTransparent = true
-        panel.titleVisibility = .hidden
         panel.tabbingMode = .disallowed
-        panel.isMovableByWindowBackground = true
+        // Background window dragging steals the mouse drag from Plan Today's task cards.
+        panel.isMovableByWindowBackground = id != dailyPlanWindowID
         panel.isReleasedWhenClosed = false
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = true
+        // SwiftUI draws the rounded surface and shadow; avoid a second system outline.
+        panel.hasShadow = false
         panel.delegate = self
         panel.contentView = hostingView
         if let screen = NSScreen.main?.visibleFrame {

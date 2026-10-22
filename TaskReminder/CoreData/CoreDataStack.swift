@@ -7,6 +7,8 @@ final class CoreDataStack {
         case v2 = "TaskReminderModelV2"
         case v3 = "TaskReminderModelV3"
         case v4 = "TaskReminderModelV4"
+        case v5 = "TaskReminderModelV5"
+        case v6 = "TaskReminderModelV6"
     }
 
     enum StoreLocation: Equatable, Sendable {
@@ -73,7 +75,7 @@ final class CoreDataStack {
     }
 
     static let modelName = "TaskReminder"
-    static let currentModelVersion: ModelVersion = .v4
+    static let currentModelVersion: ModelVersion = .v6
     static var productionStoreURL: URL {
         NSPersistentContainer.defaultDirectoryURL()
             .appendingPathComponent("\(modelName).sqlite")
@@ -283,6 +285,14 @@ final class CoreDataStack {
             createdAtAttr, lastModifiedAttr
         ]
         
+        if version == .v5 || version == .v6 {
+            let assessment = NSAttributeDescription()
+            assessment.name = "priorityAssessmentData"
+            assessment.attributeType = .binaryDataAttributeType
+            assessment.isOptional = true
+            reminderMetadataEntity.properties.append(assessment)
+        }
+
         let habitEntity = NSEntityDescription()
         habitEntity.name = "HabitEntity"
         habitEntity.managedObjectClassName = "HabitEntityMO"
@@ -459,6 +469,12 @@ final class CoreDataStack {
             behaviorAttribute("sourceRaw", .stringAttributeType),
             behaviorAttribute("dedupeKey", .stringAttributeType, optional: true)
         ]
+        if version == .v6 {
+            behaviorEventEntity.properties += [
+                behaviorAttribute("reminderListIdentifier", .stringAttributeType, optional: true),
+                behaviorAttribute("reminderListName", .stringAttributeType, optional: true)
+            ]
+        }
 
         var entities = [
             reminderMetadataEntity,
@@ -509,7 +525,7 @@ final class CoreDataStack {
             entities.append(syncOperationEntity)
         }
 
-        if version == .v3 || version == .v4 {
+        if version == .v3 || version == .v4 || version == .v5 || version == .v6 {
             func entity(
                 _ name: String,
                 properties: [NSAttributeDescription],
@@ -584,7 +600,7 @@ final class CoreDataStack {
                 attribute("updatedAt", .dateAttributeType)
             ], unique: ["reminderID"])
 
-            if version == .v4 {
+            if version == .v4 || version == .v5 || version == .v6 {
                 longTermPlanEntity.properties += [
                     attribute("taskTypeListIdentifier", .stringAttributeType, optional: true),
                     attribute("taskTypeListName", .stringAttributeType, optional: true)
@@ -636,7 +652,7 @@ final class CoreDataStack {
                 longTermAnchorEntity
             ])
 
-            if version == .v4 {
+            if version == .v4 || version == .v5 || version == .v6 {
                 let availabilityBlockEntity = entity("AvailabilityBlockEntity", properties: [
                     attribute("id", .UUIDAttributeType),
                     attribute("startDate", .dateAttributeType),

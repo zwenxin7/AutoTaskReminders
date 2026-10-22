@@ -135,6 +135,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 struct TaskReminderApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @ObservedObject private var appHealth = AppHealthState.shared
+    @ObservedObject private var sessions = MiniProgressController.shared
     
     var body: some Scene {
         MenuBarExtra("TaskReminder", systemImage: "bell.badge.fill") {
@@ -173,8 +174,30 @@ struct TaskReminderApp: App {
             }
             .disabled(!appHealth.canUseLocalData)
             
+            if !sessions.activeItems.isEmpty {
+                Menu("Force End Session") {
+                    ForEach(sessions.activeItems, id: \.id) { item in
+                        Button(item.title) {
+                            presentAfterMenuCloses {
+                                _ = sessions.confirmForceEnd(id: item.id)
+                            }
+                        }
+                    }
+                }
+            }
+            if !sessions.recoveryRecords.isEmpty {
+                Menu("Session Recovery Records") {
+                    ForEach(sessions.recoveryRecords) { record in
+                        Button("\(record.item.title) — \(record.endedAt.formatted())") {
+                            presentAfterMenuCloses {
+                                sessions.reviewRecoveryRecord(id: record.id)
+                            }
+                        }
+                    }
+                }
+            }
             Divider()
-            
+
             Button(action: { NSApplication.shared.terminate(nil) }) {
                 Label("Quit", systemImage: "xmark.circle")
             }

@@ -17,7 +17,10 @@ final class SchedulerStatePersistenceTests: XCTestCase {
         let classificationDeadline = dayTwo.addingTimeInterval(3_600)
         var snapshot = SchedulerSnapshot(
             dailyStateDate: dayOne,
-            taskSnoozeDeadlines: ["task-a": dayTwo],
+            taskSnoozeDeadlines: [
+                "task-a": dayTwo,
+                "task-b": dayTwo.addingTimeInterval(3_600)
+            ],
             taskLastPopupTimes: ["task-a": popupTime],
             pendingClassificationTaskIDs: ["task-b", "task-a", "task-b", ""],
             classificationSnoozeDeadlines: ["task-b": classificationDeadline],
@@ -27,7 +30,10 @@ final class SchedulerStatePersistenceTests: XCTestCase {
 
         snapshot.normalize(for: dayTwo, calendar: calendar)
 
-        XCTAssertTrue(snapshot.taskSnoozeDeadlines.isEmpty)
+        XCTAssertEqual(
+            snapshot.taskSnoozeDeadlines,
+            ["task-b": dayTwo.addingTimeInterval(3_600)]
+        )
         XCTAssertTrue(snapshot.habitSkippedTodayIDs.isEmpty)
         XCTAssertEqual(snapshot.taskLastPopupTimes, ["task-a": popupTime])
         XCTAssertEqual(snapshot.pendingClassificationTaskIDs, ["task-b", "task-a"])
@@ -45,13 +51,13 @@ final class SchedulerStatePersistenceTests: XCTestCase {
         let habitID = UUID()
         var snapshot = SchedulerSnapshot(
             dailyStateDate: morning,
-            taskSnoozeDeadlines: ["task": evening],
+            taskSnoozeDeadlines: ["task": evening.addingTimeInterval(60)],
             habitSkippedTodayIDs: [habitID.uuidString]
         )
 
         snapshot.normalize(for: evening, calendar: calendar)
 
-        XCTAssertEqual(snapshot.taskSnoozeDeadlines, ["task": evening])
+        XCTAssertEqual(snapshot.taskSnoozeDeadlines, ["task": evening.addingTimeInterval(60)])
         XCTAssertEqual(snapshot.habitSkippedTodayIDs, [habitID.uuidString])
     }
 
@@ -131,6 +137,58 @@ final class SchedulerStatePersistenceTests: XCTestCase {
         XCTAssertTrue(manager.shouldShowPlanToday())
     }
 
+    func testDailyPlanStartsAtSixAMLocalTimeAndWaitsAgainAfterMidnight() throws {
+        let suiteName = "DailyPlanStartTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        var localCalendar = Calendar(identifier: .gregorian)
+        localCalendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let sixAM = try XCTUnwrap(localCalendar.date(from: DateComponents(
+            year: 2026, month: 10, day: 14, hour: 6
+        )))
+        let clock = MutableSchedulerClock(now: sixAM.addingTimeInterval(-1))
+        let manager = DailyPlanManager(
+            defaults: defaults, nowProvider: { clock.now }, calendar: localCalendar
+        )
+
+        XCTAssertFalse(manager.shouldShowPlanToday(), "No automatic plan at 5:59:59 AM")
+        clock.now = sixAM
+        XCTAssertTrue(manager.shouldShowPlanToday(), "The plan becomes eligible at 6 AM")
+        manager.markPlanShown()
+        XCTAssertFalse(manager.shouldShowPlanToday(), "Only once per day")
+
+        clock.now = try XCTUnwrap(localCalendar.date(byAdding: .day, value: 1, to: sixAM))
+        clock.now = localCalendar.startOfDay(for: clock.now)
+        XCTAssertFalse(manager.hasShownPlanToday)
+        XCTAssertFalse(manager.shouldShowPlanToday(), "Midnight does not trigger the next plan")
+        clock.now = try XCTUnwrap(localCalendar.date(byAdding: .hour, value: 6, to: clock.now))
+        XCTAssertTrue(manager.shouldShowPlanToday())
+    }
+
+    func testGlobalSnoozeSurvivesDailyResetUntilSelectedDeadline() throws {
+        let suiteName = "GlobalSnoozeTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let clock = MutableSchedulerClock(
+            now: try date(year: 2026, month: 9, day: 16, hour: 23)
+        )
+        let manager = DailyPlanManager(
+            defaults: defaults,
+            nowProvider: { clock.now },
+            calendar: calendar
+        )
+        let deadline = clock.now.addingTimeInterval(2 * 60 * 60)
+        manager.globalSnoozeUntil = deadline
+
+        clock.now = try date(year: 2026, month: 9, day: 17, hour: 0)
+        manager.clearDailyState()
+        XCTAssertEqual(manager.globalSnoozeUntil, deadline)
+        XCTAssertFalse(manager.shouldShowPlanToday(), "Daily Plan waits until 6 AM")
+
+        clock.now = deadline
+        XCTAssertNil(manager.globalSnoozeUntil)
+    }
+
     @MainActor
     func testDailyPlanRetryIntervalIsOneMinute() {
         XCTAssertEqual(TaskScheduler.dailyPlanRetryInterval, 60)
@@ -206,6 +264,14 @@ final class SchedulerStatePersistenceTests: XCTestCase {
         XCTAssertEqual(
             scheduler.configuredSnoozeDeadline(after: now),
             now.addingTimeInterval(60 * 60)
+        )
+        XCTAssertEqual(
+            TaskScheduler.snoozeDeadline(after: now, minutes: 15),
+            now.addingTimeInterval(15 * 60)
+        )
+        XCTAssertEqual(
+            TaskScheduler.snoozeDeadline(after: now, minutes: 1_440),
+            now.addingTimeInterval(24 * 60 * 60)
         )
     }
 

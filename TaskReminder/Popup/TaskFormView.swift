@@ -15,27 +15,35 @@ enum TaskFormMode: String, CaseIterable {
 }
 
 struct TaskClassificationProgress: Equatable {
-    var mode: TaskFormMode? = nil
-    var priority: TaskPriority? = nil
-    var category: TaskCategory? = nil
+    var mode: TaskFormMode? = .task
+    var assessment: PriorityAssessment? = nil
+    var isComplete: Bool { mode == .reminder || (mode == .task && assessment != nil) }
+}
 
-    var showsPriorityStep: Bool { mode == .task }
-    var showsCategoryStep: Bool { mode == .task && priority != nil }
-    var isComplete: Bool {
-        switch mode {
-        case .reminder:
-            return true
-        case .task:
-            guard let priority, let category else { return false }
-            return category.allowedPriorities.contains(priority)
-        case nil:
-            return false
-        }
+struct ClassificationDueDate {
+    var date: Date?
+    private(set) var isAutomatic: Bool
+
+    init(existingDate: Date? = nil) {
+        date = existingDate
+        isAutomatic = existingDate == nil
     }
 
-    func categoryIsAvailable(_ candidate: TaskCategory) -> Bool {
-        guard let priority else { return false }
-        return candidate.allowedPriorities.contains(priority)
+    mutating func keepSelectedDate() {
+        isAutomatic = false
+    }
+
+    mutating func updateSuggestion(
+        for assessment: PriorityAssessment?,
+        referenceDate: Date,
+        calendar: Calendar
+    ) {
+        guard isAutomatic else { return }
+        date = DueDateEditorRules.defaultDueDate(
+            referenceDate: referenceDate,
+            calendar: calendar,
+            urgency: assessment?.urgency
+        )
     }
 }
 
@@ -48,14 +56,13 @@ struct TaskFormView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.listTheme) private var listTheme
 
-    @State private var priority: TaskPriority?
-    @State private var category: TaskCategory?
+    @State private var assessment: PriorityAssessment?
     @State private var duration: Int = 30
     @State private var difficulty: Int = 5
-    @State private var dueDate: Date?
+    @State private var dueDateDraft = ClassificationDueDate()
     @State private var dueDateHasTime = false
     @State private var reminderMinutesPrior: Int?
-    @State private var mode: TaskFormMode?
+    @State private var mode: TaskFormMode? = .task
     @State private var titleScale: CGFloat = 0.9
     @State private var titleOpacity = 0.0
     @State private var didAnimateTitle = false
@@ -95,77 +102,24 @@ struct TaskFormView: View {
                         Spacer()
                     }
 
-                    classificationStep(
-                        number: 1,
-                        title: "What is this?",
-                        prompt: "Choose how TaskReminder should treat it."
-                    ) {
-                        HStack(spacing: 8) {
-                            ForEach(TaskFormMode.allCases, id: \.self) { value in
-                                choiceButton(
-                                    title: value.title,
-                                    systemImage: value == .task ? "checklist" : "bell"
-                                ) {
-                                    selectMode(value)
-                                } isSelected: {
-                                    mode == value
-                                }
-                            }
+                    if mode == .task {
+                        PriorityMapView(assessment: assessmentBinding)
+                        Button("Use a timed reminder instead") { selectMode(.reminder) }
+                            .font(.system(size: 11))
+                            .buttonStyle(.plain)
+                            .foregroundColor(listTheme?.accent ?? .primaryBlue)
+                    } else {
+                        HStack {
+                            Label("Timed reminder", systemImage: "bell")
+                                .font(.system(size: 13, weight: .semibold))
+                            Spacer()
+                            Button("Classify as a task") { selectMode(.task) }
+                                .font(.system(size: 11))
+                                .buttonStyle(.plain)
+                                .foregroundColor(listTheme?.accent ?? .primaryBlue)
                         }
-                    }
-
-                    if classificationProgress.showsPriorityStep {
-                        classificationStep(
-                            number: 2,
-                            title: "How important is it?",
-                            prompt: "Choose the priority that is most accurate."
-                        ) {
-                            HStack(spacing: 8) {
-                                ForEach(TaskPriority.allCases, id: \.self) { value in
-                                    choiceButton(
-                                        title: value.displayName,
-                                        systemImage: value.sfSymbolName
-                                    ) {
-                                        priority = value
-                                        if let category,
-                                           !category.allowedPriorities.contains(value) {
-                                            self.category = nil
-                                        }
-                                    } isSelected: {
-                                        priority == value
-                                    }
-                                }
-                            }
-                        }
-                        .transition(stepTransition)
-                    }
-
-                    if classificationProgress.showsCategoryStep {
-                        classificationStep(
-                            number: 3,
-                            title: "What kind of commitment is it?",
-                            prompt: "Choose the category without a suggested default."
-                        ) {
-                            HStack(spacing: 8) {
-                                ForEach(TaskCategory.allCases, id: \.self) { value in
-                                    choiceButton(
-                                        title: value.displayName,
-                                        systemImage: value.sfSymbolName,
-                                        isEnabled: classificationProgress.categoryIsAvailable(value)
-                                    ) {
-                                        category = value
-                                    } isSelected: {
-                                        category == value
-                                    }
-                                }
-                            }
-                            if priority == .low {
-                                Text("Must Do requires Medium or High priority.")
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundColor(.textSecondary)
-                            }
-                        }
-                        .transition(stepTransition)
+                        .padding(14)
+                        .listThemeSurface(.inner, radius: 12)
                     }
 
                     if classificationProgress.isComplete {
@@ -218,9 +172,12 @@ struct TaskFormView: View {
             Text("Small To-Dos store only the title. The Apple Reminder's due date, notes, recurrence, alarms, attachments, and list details will not be copied.")
         }
         .onAppear {
+            assessment = task.priorityAssessment
             duration = task.durationMinutes
             difficulty = task.difficulty
-            dueDate = task.dueDate ?? DueDateEditorRules.defaultDueDate(
+            dueDateDraft = ClassificationDueDate(existingDate: task.dueDate)
+            dueDateDraft.updateSuggestion(
+                for: task.priorityAssessment,
                 referenceDate: Date(),
                 calendar: .autoupdatingCurrent
             )
@@ -231,7 +188,21 @@ struct TaskFormView: View {
     }
 
     private var classificationProgress: TaskClassificationProgress {
-        TaskClassificationProgress(mode: mode, priority: priority, category: category)
+        TaskClassificationProgress(mode: mode, assessment: assessment)
+    }
+
+    private var assessmentBinding: Binding<PriorityAssessment?> {
+        Binding(
+            get: { assessment },
+            set: { value in
+                assessment = value
+                dueDateDraft.updateSuggestion(
+                    for: value,
+                    referenceDate: Date(),
+                    calendar: .autoupdatingCurrent
+                )
+            }
+        )
     }
 
     private var headerSymbolName: String {
@@ -254,79 +225,24 @@ struct TaskFormView: View {
             : .move(edge: .top).combined(with: .opacity)
     }
 
-    private func classificationStep<Content: View>(
-        number: Int,
-        title: String,
-        prompt: String,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
-                Text("\(number)")
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .foregroundColor(listTheme?.accentText ?? .white)
-                    .frame(width: 22, height: 22)
-                    .background(listTheme?.accent ?? .primaryBlue)
-                    .clipShape(Circle())
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 15, weight: .semibold))
-                    Text(prompt)
-                        .font(.system(size: 11))
-                        .foregroundColor(.textSecondary)
-                }
-            }
-            content()
-        }
-        .padding(14)
-        .listThemeSurface(.inner, radius: 12)
-    }
-
-    private func choiceButton(
-        title: String,
-        systemImage: String,
-        isEnabled: Bool = true,
-        action: @escaping () -> Void,
-        isSelected: @escaping () -> Bool
-    ) -> some View {
-        Button {
-            withAnimation(stepAnimation) { action() }
-        } label: {
-            HStack(spacing: 7) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 12, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 13, weight: .semibold))
-            }
-            .foregroundColor(isSelected() ? (listTheme?.accentText ?? .white) : .textPrimary)
-            .frame(maxWidth: .infinity, minHeight: 36)
-            .background(isSelected() ? (listTheme?.accent ?? .primaryBlue) : Color.textSecondary.opacity(0.10))
-            .cornerRadius(8)
-            .overlay(
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke(
-                        isSelected() ? (listTheme?.accent ?? .primaryBlue) : Color.borderColor,
-                        lineWidth: 1
-                    )
-            )
-            .opacity(isEnabled ? 1 : 0.38)
-        }
-        .buttonStyle(.plain)
-        .disabled(!isEnabled)
-        .accessibilityValue(isSelected() ? "Selected" : "Not selected")
-    }
-
     private var remainingPlanningControls: some View {
         VStack(spacing: Spacing.lg) {
             VStack(alignment: .leading, spacing: Spacing.md) {
                 Text(mode == .reminder ? "Reminder details" : "Planning details")
                     .font(.system(size: 16, weight: .semibold))
 
+                if !dueDateDraft.isAutomatic,
+                   let message = TaskRanker.shared.deadlineCorrectionMessage(for: assessmentPreviewTask) {
+                    Text(message).captionStyle().foregroundColor(.textSecondary)
+                }
                 DueDateEditor(
-                    dueDate: $dueDate,
+                    dueDate: $dueDateDraft.date,
                     dueDateHasTime: $dueDateHasTime,
                     reminderMinutesPrior: $reminderMinutesPrior,
-                    showsReminderOptions: mode == .reminder
+                    showsReminderOptions: mode == .reminder,
+                    suggestion: mode == .task && dueDateDraft.isAutomatic && assessment != nil
+                        ? "Based on urgency" : nil,
+                    onDateEdited: { dueDateDraft.keepSelectedDate() }
                 )
             }
 
@@ -375,9 +291,17 @@ struct TaskFormView: View {
         }
     }
 
+    private var assessmentPreviewTask: TaskItem {
+        var value = task
+        value.priorityAssessment = assessment
+        value.dueDate = dueDateDraft.date
+        value.dueDateHasTime = dueDateHasTime
+        return value
+    }
+
     private var reminderTimingError: String? {
         guard mode == .reminder else { return nil }
-        guard let dueDate, dueDateHasTime else {
+        guard let dueDate = dueDateDraft.date, dueDateHasTime else {
             return "Choose a reminder date and time."
         }
         guard DueDateEditorRules.isFutureReminder(dueDate, now: Date()) else {
@@ -400,16 +324,15 @@ struct TaskFormView: View {
 
         switch selectedMode {
         case .task:
-            if let dueDate {
-                self.dueDate = Calendar.autoupdatingCurrent.startOfDay(for: dueDate)
+            if let dueDate = dueDateDraft.date {
+                dueDateDraft.date = Calendar.autoupdatingCurrent.startOfDay(for: dueDate)
             }
             dueDateHasTime = false
             reminderMinutesPrior = nil
         case .reminder:
-            priority = nil
-            category = nil
+            assessment = nil
             let calendar = Calendar.autoupdatingCurrent
-            let selectedDate = dueDate ?? DueDateEditorRules.defaultDueDate(
+            let selectedDate = dueDateDraft.date ?? DueDateEditorRules.defaultDueDate(
                 referenceDate: Date(),
                 calendar: calendar
             )
@@ -419,7 +342,7 @@ struct TaskFormView: View {
                 second: 0,
                 of: selectedDate
             ) ?? selectedDate
-            dueDate = DueDateEditorRules.settingTime(
+            dueDateDraft.date = DueDateEditorRules.settingTime(
                 dueDateHasTime ? selectedDate : defaultTime,
                 on: selectedDate,
                 referenceDate: Date(),
@@ -456,15 +379,17 @@ struct TaskFormView: View {
         guard let mode, classificationProgress.isComplete,
               reminderTimingError == nil else { return }
         var updatedTask = task
-        let resolvedDueDate = dueDate ?? DueDateEditorRules.defaultDueDate(
+        let resolvedDueDate = dueDateDraft.date ?? DueDateEditorRules.defaultDueDate(
             referenceDate: Date(),
-            calendar: .autoupdatingCurrent
+            calendar: .autoupdatingCurrent,
+            urgency: mode == .task ? assessment?.urgency : nil
         )
         if mode == .task {
-            guard let priority, let category,
-                  category.allowedPriorities.contains(priority) else { return }
-            updatedTask.priority = priority
-            updatedTask.category = category
+            guard let assessment else { return }
+            updatedTask.priorityAssessment = assessment
+            updatedTask.priority = assessment.priority
+        } else {
+            updatedTask.priorityAssessment = nil
         }
         updatedTask.durationMinutes = duration
         updatedTask.difficulty = difficulty
@@ -513,7 +438,6 @@ struct TaskFormView: View {
                         HoverWheelOption(value: $0, title: "\($0)")
                     },
                     compactWidth: 64,
-                    panelWidth: 92,
                     accessibilityLabel: "Anchors each week"
                 )
             }

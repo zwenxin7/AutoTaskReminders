@@ -29,19 +29,27 @@ final class CoreDataPersistenceFoundationTests: XCTestCase {
         )
     }
 
-    func testModelVersionsAreAdditiveAndCurrentBuilderReturnsV4() throws {
+    func testModelVersionsAreAdditiveAndCurrentBuilderReturnsV6() throws {
         let stack = CoreDataStack(configuration: .inMemory())
         let v1 = stack.createV1ManagedObjectModel()
         let v2 = stack.createManagedObjectModel(version: .v2)
         let v3 = stack.createManagedObjectModel(version: .v3)
         let v4 = stack.createManagedObjectModel(version: .v4)
+        let v5 = stack.createManagedObjectModel(version: .v5)
         let current = stack.createManagedObjectModel()
 
         XCTAssertEqual(v1.versionIdentifiers, [CoreDataStack.ModelVersion.v1.rawValue])
         XCTAssertEqual(v2.versionIdentifiers, [CoreDataStack.ModelVersion.v2.rawValue])
         XCTAssertEqual(v3.versionIdentifiers, [CoreDataStack.ModelVersion.v3.rawValue])
         XCTAssertEqual(v4.versionIdentifiers, [CoreDataStack.ModelVersion.v4.rawValue])
-        XCTAssertEqual(current.versionIdentifiers, v4.versionIdentifiers)
+        XCTAssertEqual(v5.versionIdentifiers, [CoreDataStack.ModelVersion.v5.rawValue])
+        XCTAssertEqual(current.versionIdentifiers, [CoreDataStack.ModelVersion.v6.rawValue])
+        for field in ["reminderListIdentifier", "reminderListName"] {
+            XCTAssertNil(v5.entitiesByName["BehaviorEventEntity"]?.attributesByName[field])
+            XCTAssertEqual(current.entitiesByName["BehaviorEventEntity"]?.attributesByName[field]?.isOptional, true)
+        }
+        XCTAssertNil(v4.entitiesByName["ReminderMetadata"]?.attributesByName["priorityAssessmentData"])
+        XCTAssertNotNil(current.entitiesByName["ReminderMetadata"]?.attributesByName["priorityAssessmentData"])
         XCTAssertNil(v1.entitiesByName[SyncOperationStore.entityName])
         XCTAssertNotNil(v2.entitiesByName[SyncOperationStore.entityName])
         XCTAssertNotNil(v3.entitiesByName[SyncOperationStore.entityName])
@@ -350,6 +358,7 @@ final class CoreDataPersistenceFoundationTests: XCTestCase {
         edited.dueDate = dueDate
         edited.priority = .high
         edited.category = .wantTo
+        edited.priorityAssessment = PriorityAssessment(importance: 0.85, urgency: 0.2, assessedAt: dueDate)
         edited.durationMinutes = 75
         edited.difficulty = 8
         edited.progress = 0.4
@@ -367,6 +376,9 @@ final class CoreDataPersistenceFoundationTests: XCTestCase {
         let metadata = try XCTUnwrap(verificationContext.fetch(metadataRequest).first)
         XCTAssertEqual(metadata.value(forKey: "customPriority") as? String, TaskPriority.high.rawValue)
         XCTAssertEqual(metadata.value(forKey: "category") as? String, TaskCategory.wantTo.rawValue)
+        let storedAssessment = try JSONDecoder().decode(PriorityAssessment.self, from: XCTUnwrap(metadata.value(forKey: "priorityAssessmentData") as? Data))
+        XCTAssertEqual(storedAssessment, edited.priorityAssessment)
+        XCTAssertEqual(engine.allTasks.first?.priorityAssessment, edited.priorityAssessment)
         XCTAssertEqual((metadata.value(forKey: "durationMinutes") as? NSNumber)?.intValue, 75)
         XCTAssertEqual((metadata.value(forKey: "difficulty") as? NSNumber)?.intValue, 8)
         XCTAssertEqual((metadata.value(forKey: "progress") as? NSNumber)?.doubleValue, 0.4)

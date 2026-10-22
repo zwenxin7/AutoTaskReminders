@@ -99,7 +99,6 @@ struct HabitSettingsView: View {
                             HoverWheelOption(value: $0, title: "\($0)")
                         },
                         compactWidth: 64,
-                        panelWidth: 92,
                         accessibilityLabel: "Extra reminders on free days"
                     )
                 }
@@ -115,7 +114,6 @@ struct HabitSettingsView: View {
                             HoverWheelOption(value: 360, title: "Every 6 hours")
                         ],
                         compactWidth: 132,
-                        panelWidth: 156,
                         accessibilityLabel: "Habit reminder interval"
                     )
                 }

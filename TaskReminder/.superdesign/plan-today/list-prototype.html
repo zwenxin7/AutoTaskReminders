@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Plan Today · Three-column prototype</title>
+<style>
+:root{color-scheme:dark;--bg:#1e1e1e;--text:#e5e5e7;--muted:#9b9b9e;--line:#363638;--blue:#3981ff;--red:#ff8278;--inner:#262628}
+*{box-sizing:border-box}body{margin:0;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif;background:var(--bg);color:var(--text)}button,input,select{font:inherit}button{cursor:pointer;border:0;background:transparent;color:var(--blue);border-radius:8px;padding:6px 10px;font-weight:550}button:hover{background:#ffffff09}button:disabled{opacity:.35;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--blue);outline-offset:3px}button.primary{background:#3478f6;color:white;padding:11px 22px;font-size:15px;font-weight:650}button.primary:hover{background:#4485ff}button.quiet{color:var(--muted)}[hidden]{display:none!important}h1,h2,p{margin:0}
+#root{height:100dvh;min-height:600px;padding:28px 32px 22px;display:flex;flex-direction:column}.header{display:flex;justify-content:space-between;align-items:center;gap:24px;margin-bottom:32px}.header h1{font-size:34px;line-height:1.2;letter-spacing:-.8px;font-weight:750}.subtitle{color:var(--muted);margin-top:7px;font-size:15px;font-weight:550}.close{color:var(--muted);font-size:22px;line-height:1;width:30px;height:30px;border-radius:50%;background:#929294;color:#242424;padding:0;font-weight:700}.close:hover{background:#b4b4b7}
+.board{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);flex:1;min-height:0;gap:24px}.column{display:flex;flex-direction:column;min-width:0;min-height:0}.column+.column{border-left:1px solid var(--line);padding-left:24px}.column-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:30px;margin-bottom:12px}.column-heading h2{font-size:20px;line-height:1.2;font-weight:700;letter-spacing:-.35px;white-space:nowrap}.count{font-size:12px;color:var(--muted);white-space:nowrap}.count.overdue{color:var(--red)}.column-intro{height:75px;flex:none}.hint{color:var(--muted);font-size:12px;line-height:1.5}.slot-track{display:flex;gap:6px;margin-bottom:9px}.slot{height:4px;flex:1;border-radius:4px;background:#38383b}.slot.filled{background:var(--blue)}.today-intro{padding-top:5px}.overdue-intro{padding-top:5px}.range{display:flex;gap:2px;padding:3px;background:#29292b;border:1px solid #ffffff04;border-radius:8px;width:100%;max-width:330px;margin-bottom:7px}.range button{flex:1;color:var(--muted);font-size:12px;padding:4px 9px;white-space:nowrap}.range button[aria-pressed=true]{background:#3a3a3d;color:#70a4ff;box-shadow:0 1px 3px #0004}.cutoff{font-size:11px;color:var(--muted)}.cutoff button{font-size:11px;padding:0 3px;font-weight:500}.list{flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#505053 transparent;padding-right:2px;padding-bottom:12px}.day-label{font-size:11px;font-weight:650;color:var(--muted);margin:12px 0 8px}.day-label:first-child{margin-top:0}.day-label.urgent{color:#ecb173}
+.task{border:1px solid var(--card-border);background:var(--card-bg);border-radius:11px;padding:13px 13px 10px;margin-bottom:9px}.task.blue{--card-bg:#223149;--card-border:#334e77}.task.green{--card-bg:#34432c;--card-border:#50663c}.task.yellow{--card-bg:#494127;--card-border:#77662c}.task.orange{--card-bg:#493423;--card-border:#7b512d}.task.purple{--card-bg:#383049;--card-border:#5d477e}.task h3{margin:0 0 7px;font-size:13px;font-weight:650;line-height:1.45;overflow-wrap:anywhere}.meta{font-size:11px;color:#adafb5;line-height:1.6}.tier{color:#6195ff;font-weight:650}.meta .dot{padding:0 4px;color:#999ba3}.date-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;font-size:11px;color:#b5b8bf}.date-row .late{color:var(--red)}.date-row .soon{color:#f0bf81}.actions{display:flex;align-items:center;gap:2px;margin-top:7px;min-height:25px}.actions>button:last-child{margin-left:auto}.actions button{font-size:12px;padding:3px 0}.actions .arrow{width:26px;padding:3px;color:#a8c5fa}.task-tag{font-size:10px;color:#aaa}.empty{border:1px dashed #414145;border-radius:11px;min-height:192px;padding:32px 18px;display:flex;align-items:center;justify-content:center;text-align:center;flex-direction:column;gap:8px;color:var(--muted)}.empty-mark{height:36px;width:36px;border:1px solid #45454a;border-radius:10px;display:grid;place-items:center;font-size:23px;color:#74747b;margin-bottom:5px}.empty strong{font-size:14px;color:#c7c7cc;font-weight:550}.empty p{font-size:12px;max-width:250px;line-height:1.7}.footer{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-top:22px;margin-top:8px;flex:none}.footer-left{display:flex;align-items:center;gap:12px}.prototype-badge{font-size:10px;letter-spacing:.6px;color:#aaa;border:1px solid #444447;border-radius:5px;padding:2px 6px}.demo-note{font-size:11px;color:#7e7e86}.footer button.quiet{font-size:11px;padding:5px 8px}#capacity-message{color:#d2b680;margin-top:6px;font-size:11px}
+dialog{color:var(--text);background:#262628;border:1px solid #45454a;border-radius:16px;padding:24px;max-width:450px;width:calc(100% - 40px);box-shadow:0 24px 90px #0009}dialog::backdrop{background:#0008;backdrop-filter:blur(3px)}dialog h2{font-size:20px;margin-bottom:8px}dialog p{color:var(--muted);font-size:13px}dialog .dialog-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:24px}dialog label{display:block;font-size:12px;color:var(--muted);margin:16px 0 6px}dialog input,dialog select{color:var(--text);background:#343438;border:1px solid #55555a;padding:8px 10px;border-radius:7px;width:100%}.summary-list{padding:0;list-style:none;margin:16px 0}.summary-list li{padding:9px 0;border-bottom:1px solid #3e3e42;font-size:13px}.summary-list .number{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:6px;background:#3478f624;color:#75a5ff;margin-right:10px;font-size:11px}#toast{position:fixed;bottom:90px;left:50%;transform:translateX(-50%);padding:9px 16px;background:#3b3b40;border:1px solid #5a5a62;border-radius:9px;font-size:12px;box-shadow:0 6px 20px #0004;max-width:calc(100% - 32px);text-align:center;z-index:10}
+@media(min-width:1550px){#root{padding:34px 38px 28px}.header h1{font-size:38px}.task{padding:16px 16px 12px}.task h3{font-size:15px}.meta,.date-row{font-size:12px}.actions button{font-size:13px}.column-heading h2{font-size:22px}}
+@media(max-width:1050px){#root{padding:24px 20px}.board{gap:16px}.column+.column{padding-left:16px}.column-heading{align-items:flex-start;flex-direction:column;gap:4px;margin-bottom:10px}.column-heading h2{font-size:18px}.column-intro{height:80px}.footer-left{gap:8px}.demo-note{display:none}}
+@media(max-width:700px){#root{height:auto;min-height:100dvh;padding:22px 18px}.header{margin-bottom:24px;align-items:flex-start}.header h1{font-size:28px}.subtitle{font-size:13px;max-width:300px}.board{grid-template-columns:1fr;gap:24px}.column+.column{padding:24px 0 0;border-left:0;border-top:1px solid var(--line)}.column-heading{flex-direction:row;align-items:center}.column-intro{height:auto;padding-bottom:14px}.list{max-height:450px;overflow:auto}.footer{position:sticky;bottom:0;background:var(--bg);border-top:1px solid var(--line);margin-top:24px;padding:16px 0;flex-wrap:wrap}.footer .primary{margin-left:auto}#toast{bottom:110px}}
+</style>
+</head>
+<body>
+<div id="root">
+ <header class="header"><div><h1>Plan Today</h1><p class="subtitle">These 5 tasks will be the only tasks that can actively interrupt you today.</p></div><button id="close" class="close" aria-label="Close Plan Today">×</button></header>
+ <main class="board" aria-label="Daily planning board">
+  <section class="column" aria-labelledby="today-heading"><div class="column-heading"><h2 id="today-heading">Today</h2><span id="today-count" class="count">0/5 short-term</span></div><div class="column-intro today-intro"><div class="slot-track" id="slots" aria-hidden="true"></div><p id="today-hint" class="hint">Choose what deserves your attention today.</p><p id="capacity-message" hidden>Today's plan is full. Remove a task to make room.</p></div><div id="today-list" class="list"></div></section>
+  <section class="column" aria-labelledby="upcoming-heading"><div class="column-heading"><h2 id="upcoming-heading">Upcoming Deadlines</h2><span id="upcoming-count" class="count"></span></div><div class="column-intro"><div class="range" aria-label="Deadline range"><button data-range="3" aria-pressed="true">3 days</button><button data-range="5" aria-pressed="false">5 days</button><button data-range="custom" id="custom-range" aria-pressed="false">Custom</button></div><p class="cutoff"><span id="cutoff-text"></span> · <button id="through-date">Through a date…</button></p></div><div id="upcoming-list" class="list"></div></section>
+  <section class="column" aria-labelledby="overdue-heading"><div class="column-heading"><h2 id="overdue-heading">Overdue Tasks</h2><span id="overdue-count" class="count overdue"></span></div><div class="column-intro overdue-intro"><p class="hint">Past their deadline. Choose what to take on today.</p><p class="cutoff" style="margin-top:7px">Oldest deadline first</p></div><div id="overdue-list" class="list"></div></section>
+ </main>
+ <footer class="footer"><div class="footer-left"><span class="prototype-badge">PROTOTYPE</span><span class="demo-note">Sample tasks · Oct 14, 2026</span><button id="reset" class="quiet">Reset demo</button></div><button id="confirm" class="primary">Confirm Today's Plan</button></footer>
+ <div id="toast" role="status" hidden></div>
+ <dialog id="custom-dialog"><h2>Custom deadline range</h2><p>Choose how far ahead to look.</p><label for="range-mode">Show deadlines</label><select id="range-mode"><option value="days">Today plus a number of days</option><option value="date">Through a date</option></select><div id="days-field"><label for="custom-days">Days ahead</label><input id="custom-days" type="number" min="1" max="365" value="7" required></div><div id="date-field" hidden><label for="custom-date">Through date · End of day</label><input id="custom-date" type="date" min="2026-10-14" value="2026-10-21" required></div><p id="range-error" style="color:var(--red);margin-top:10px" hidden>Please enter a valid range.</p><div class="dialog-actions"><button data-dismiss="custom-dialog" class="quiet">Cancel</button><button id="apply-range" class="primary">Apply range</button></div></dialog>
+ <dialog id="confirm-dialog"><h2>Today's plan is ready</h2><p id="confirm-description"></p><ol id="summary-list" class="summary-list"></ol><p>Prototype preview — your real tasks are unchanged.</p><div class="dialog-actions"><button data-dismiss="confirm-dialog">Keep editing</button><button id="done" class="primary">Done</button></div></dialog>
+ <dialog id="close-dialog"><h2>Close Plan Today?</h2><p>This prototype keeps your selections while you explore.</p><div class="dialog-actions"><button data-dismiss="close-dialog" class="quiet">Keep planning</button><button id="close-demo" class="primary">Close preview</button></div></dialog>
+ <dialog id="closed-dialog"><h2>Preview closed</h2><p>Your demo selections are still here.</p><div class="dialog-actions"><button id="reopen" class="primary">Reopen Plan Today</button></div></dialog>
+</div>
+<script>
+(() => {
+ const tasks = [
+  {id:'u1',title:'整理课程笔记',due:'2026-10-14',color:'green',tier:'High',type:'Must Do',difficulty:3},
+  {id:'u2',title:'提交项目 proposal',due:'2026-10-15',color:'blue',tier:'Critical',type:'Must Do',difficulty:4},
+  {id:'u3',title:'准备周五小组汇报',due:'2026-10-16',color:'yellow',tier:'High',type:'Must Do',difficulty:4},
+  {id:'u4',title:'确认下周的安排',due:'2026-10-17',color:'purple',tier:'Medium',type:'Want To',difficulty:2},
+  {id:'u5',title:'完成阅读记录',due:'2026-10-19',color:'green',tier:'Medium',type:'Must Do',difficulty:2},
+  {id:'u6',title:'更新个人作品集',due:'2026-10-21',color:'orange',tier:'High',type:'Want To',difficulty:5},
+  {id:'o1',title:'发邮件确认申请材料',due:'2026-10-08',color:'blue',tier:'Critical',type:'Must Do',difficulty:3},
+  {id:'o2',title:'整理参考资料',due:'2026-10-10',color:'green',tier:'High',type:'Must Do',difficulty:2},
+  {id:'o3',title:'修改简历初稿',due:'2026-10-11',color:'blue',tier:'Critical',type:'Must Do',difficulty:4},
+  {id:'o4',title:'补全学校信息表',due:'2026-10-12',color:'yellow',tier:'High',type:'Must Do',difficulty:3},
+  {id:'o5',title:'复盘上周的学习计划',due:'2026-10-13',color:'orange',tier:'Medium',type:'Want To',difficulty:2}
+ ];
+ const reference='2026-10-14', limit=5;
+ let today=[], range='3', customDays=7, customDate='2026-10-21', customMode='days', toastTimer;
+ const $=id=>document.getElementById(id);
+ const dateValue=s=>Date.parse(s+'T12:00:00Z');
+ const daysBetween=(a,b)=>Math.round((dateValue(b)-dateValue(a))/86400000);
+ const addDays=(s,n)=>new Date(dateValue(s)+n*86400000).toISOString().slice(0,10);
+ const formatDate=s=>new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',timeZone:'UTC'}).format(new Date(dateValue(s)));
+ const cutoff=()=>range==='custom'?(customMode==='date'?customDate:addDays(reference,customDays)):addDays(reference,Number(range));
+ const pending=()=>tasks.filter(t=>!today.includes(t.id)).sort((a,b)=>a.due.localeCompare(b.due));
+ const upcoming=()=>pending().filter(t=>t.due>=reference&&t.due<=cutoff());
+ const overdue=()=>pending().filter(t=>t.due<reference);
+ function notify(message){clearTimeout(toastTimer);$('toast').textContent=message;$('toast').hidden=false;toastTimer=setTimeout(()=>$('toast').hidden=true,2500)}
+ function dayLabel(d){const n=daysBetween(reference,d);return n===0?'Today · '+formatDate(d):n===1?'Tomorrow · '+formatDate(d):new Intl.DateTimeFormat('en-US',{weekday:'long',month:'short',day:'numeric',timeZone:'UTC'}).format(new Date(dateValue(d)))}
+ function card(t,isToday,index){
+  const late=t.due<reference,n=daysBetween(t.due,reference);
+  return `<article class="task ${t.color}" data-task="${t.id}"><h3>${t.title}</h3><p class="meta"><span class="tier">${t.tier}</span><span class="dot">·</span>${t.type}<span class="dot">·</span>D${t.difficulty}</p><div class="date-row"><span>Due ${formatDate(t.due)}, 2026</span><span class="${late?'late':t.due===reference?'soon':''}">${late?n+' '+(n===1?'day':'days')+' overdue':t.due===reference?'Due today':daysBetween(reference,t.due)===1?'Tomorrow':'In '+daysBetween(reference,t.due)+' days'}</span></div><div class="actions">${isToday?`<button class="arrow" data-action="up" data-id="${t.id}" aria-label="Move ${t.title} up" ${index===0?'disabled':''}>↑</button><button class="arrow" data-action="down" data-id="${t.id}" aria-label="Move ${t.title} down" ${index===today.length-1?'disabled':''}>↓</button><button data-action="remove" data-id="${t.id}">Remove from Today</button>`:`<button data-action="add" data-id="${t.id}" ${today.length===limit?'disabled title="Today has 5 tasks"':''}>Move to Today</button>`}</div></article>`;
+ }
+ function empty(heading,detail,mark='✓'){return `<div class="empty"><div class="empty-mark" aria-hidden="true">${mark}</div><strong>${heading}</strong><p>${detail}</p></div>`}
+ function render(){
+  const u=upcoming(),o=overdue();
+  $('today-count').textContent=today.length+'/5 short-term';$('upcoming-count').textContent=u.length+' upcoming';$('overdue-count').textContent=o.length+' overdue';
+  $('slots').innerHTML=Array.from({length:limit},(_,i)=>`<span class="slot ${i<today.length?'filled':''}"></span>`).join('');
+  $('today-hint').textContent=today.length===limit?'Your five tasks are set for today.':today.length===0?'Choose what deserves your attention today.':(limit-today.length)+' more '+(limit-today.length===1?'task':'tasks')+' can join today’s plan.';
+  $('capacity-message').hidden=today.length!==limit;
+  $('today-list').innerHTML=today.length?today.map((id,i)=>card(tasks.find(t=>t.id===id),true,i)).join(''):empty('What will you focus on?','Move tasks here from Upcoming Deadlines or Overdue Tasks. Up to 5 for today.','+');
+  let lastDay='';$('upcoming-list').innerHTML=u.length?u.map(t=>{const label=t.due!==lastDay?`<p class="day-label ${t.due===reference?'urgent':''}">${dayLabel(t.due)}</p>`:'';lastDay=t.due;return label+card(t,false)}).join(''):empty('No upcoming deadlines','No remaining tasks through '+formatDate(cutoff())+'. Try a wider range.');
+  $('overdue-list').innerHTML=o.length?o.map(t=>card(t,false)).join(''):empty('All caught up','No overdue tasks left to plan.');
+  $('cutoff-text').textContent='Today through '+formatDate(cutoff());
+  document.querySelectorAll('[data-range]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.range===range)));
+  $('custom-range').textContent=range==='custom'?(customMode==='days'?'Custom · '+customDays+'d':'Custom date'):'Custom';
+ }
+ function move(id,action){
+  const i=today.indexOf(id);if(!tasks.some(t=>t.id===id))return;
+  if(action==='add'&&i===-1&&today.length<limit)today.push(id);
+  else if(action==='remove'&&i!==-1)today.splice(i,1);
+  else if(action==='up'&&i>0)[today[i-1],today[i]]=[today[i],today[i-1]];
+  else if(action==='down'&&i!==-1&&i<today.length-1)[today[i+1],today[i]]=[today[i],today[i+1]];
+  render();
+ }
+ document.querySelector('.board').addEventListener('click',event=>{const b=event.target.closest('[data-action]');if(b&&!b.disabled)move(b.dataset.id,b.dataset.action)});
+ function openRange(mode){$('range-error').hidden=true;$('custom-days').value=customDays;$('custom-date').value=customDate;$('range-mode').value=mode;toggleRangeFields();$('custom-dialog').showModal()}
+ function toggleRangeFields(){$('days-field').hidden=$('range-mode').value!=='days';$('date-field').hidden=$('range-mode').value!=='date'}
+ document.querySelectorAll('[data-range]').forEach(b=>b.addEventListener('click',()=>{if(b.dataset.range==='custom')openRange(customMode);else{range=b.dataset.range;render()}}));
+ $('through-date').addEventListener('click',()=>openRange('date'));$('range-mode').addEventListener('change',toggleRangeFields);
+ $('apply-range').addEventListener('click',()=>{const mode=$('range-mode').value,days=Number($('custom-days').value),date=$('custom-date').value;if(mode==='days'?(!Number.isInteger(days)||days<1||days>365):(!date||date<reference)){ $('range-error').hidden=false;return }customMode=mode;if(mode==='days')customDays=days;else customDate=date;range='custom';$('custom-dialog').close();render()});
+ document.querySelectorAll('[data-dismiss]').forEach(b=>b.addEventListener('click',()=>$(b.dataset.dismiss).close()));
+ $('confirm').addEventListener('click',()=>{$('confirm-description').textContent=today.length?today.length+' tasks selected, in this order.':'No tasks selected. Today will be a quiet day.';$('summary-list').innerHTML=today.map((id,i)=>`<li><span class="number">${i+1}</span>${tasks.find(t=>t.id===id).title}</li>`).join('');$('confirm-dialog').showModal()});
+ $('done').addEventListener('click',()=>{$('confirm-dialog').close();notify('Demo plan confirmed · '+today.length+' tasks')});
+ $('reset').addEventListener('click',()=>{today=[];range='3';customDays=7;customDate='2026-10-21';customMode='days';render();notify('Demo reset')});
+ $('close').addEventListener('click',()=>$('close-dialog').showModal());$('close-demo').addEventListener('click',()=>{$('close-dialog').close();$('closed-dialog').showModal()});$('reopen').addEventListener('click',()=>$('closed-dialog').close());
+ window.planPrototype={snapshot:()=>({today:[...today],upcoming:upcoming().map(t=>t.id),overdue:overdue().map(t=>t.id),range,cutoff:cutoff()}),move};
+ render();
+})();
+</script>
+</body>
+</html>

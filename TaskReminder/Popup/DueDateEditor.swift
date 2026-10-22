@@ -23,11 +23,23 @@ enum DueDateEditorRules {
 
     static func defaultDueDate(
         referenceDate: Date,
-        calendar: Calendar
+        calendar: Calendar,
+        urgency: Double? = nil
     ) -> Date {
-        calendar.date(
+        let offsetDays: Int
+        if let urgency, urgency.isFinite {
+            switch urgency {
+            case 0.85...: offsetDays = 0
+            case 0.6...: offsetDays = 1
+            case (1.0 / 3)...: offsetDays = 3
+            default: offsetDays = 7
+            }
+        } else {
+            offsetDays = defaultDueDateOffsetDays
+        }
+        return calendar.date(
             byAdding: .day,
-            value: defaultDueDateOffsetDays,
+            value: offsetDays,
             to: calendar.startOfDay(for: referenceDate)
         ) ?? calendar.startOfDay(for: referenceDate)
     }
@@ -68,7 +80,7 @@ enum DueDateEditorRules {
     }
 
     static func orderedWeekdaySymbols(calendar: Calendar) -> [String] {
-        let symbols = calendar.veryShortStandaloneWeekdaySymbols
+        let symbols = calendar.shortStandaloneWeekdaySymbols
         let startIndex = max(min(calendar.firstWeekday - 1, symbols.count - 1), 0)
         return Array(symbols[startIndex...] + symbols[..<startIndex])
     }
@@ -115,6 +127,9 @@ struct DueDateEditor: View {
     @Binding private var reminderMinutesPrior: Int?
 
     private let showsReminderOptions: Bool
+    private let defaultsMissingDueDate: Bool
+    private let suggestion: String?
+    private let onDateEdited: () -> Void
     private let calendar: Calendar
 
     @State private var showsCalendar = false
@@ -126,6 +141,9 @@ struct DueDateEditor: View {
         dueDateHasTime: Binding<Bool> = .constant(false),
         reminderMinutesPrior: Binding<Int?> = .constant(nil),
         showsReminderOptions: Bool = false,
+        defaultsMissingDueDate: Bool = true,
+        suggestion: String? = nil,
+        onDateEdited: @escaping () -> Void = {},
         calendar: Calendar = .autoupdatingCurrent,
         now: Date = Date()
     ) {
@@ -133,6 +151,9 @@ struct DueDateEditor: View {
         self._dueDateHasTime = dueDateHasTime
         self._reminderMinutesPrior = reminderMinutesPrior
         self.showsReminderOptions = showsReminderOptions
+        self.defaultsMissingDueDate = defaultsMissingDueDate
+        self.suggestion = suggestion
+        self.onDateEdited = onDateEdited
         self.calendar = calendar
         let referenceDate = calendar.startOfDay(for: now)
         let initialDueDate = dueDate.wrappedValue ?? DueDateEditorRules.defaultDueDate(
@@ -169,6 +190,7 @@ struct DueDateEditor: View {
                 if reminderMinutesPrior == nil {
                     reminderMinutesPrior = DueDateEditorRules.defaultMinutesPrior
                 }
+                onDateEdited()
             }
         )
     }
@@ -215,6 +237,9 @@ struct DueDateEditor: View {
             HStack(spacing: Spacing.sm) {
                 Text(showsReminderOptions ? "Reminder Date" : "Due Date")
                     .font(.system(size: 13, weight: .semibold))
+                if let suggestion {
+                    Text(suggestion).captionStyle()
+                }
                 Spacer()
                 Text(dueDateLabel)
                     .captionStyle()
@@ -275,7 +300,7 @@ struct DueDateEditor: View {
             selectDate(date)
         } label: {
             VStack(spacing: 3) {
-                Text(date.formatted(.dateTime.weekday(.narrow)))
+                Text(date.formatted(.dateTime.weekday(.abbreviated)).uppercased())
                     .font(.system(size: 10, weight: .semibold))
                 Text(date.formatted(.dateTime.day()))
                     .font(.system(size: 15, weight: .bold, design: .rounded))
@@ -500,10 +525,11 @@ struct DueDateEditor: View {
             hasSpecificTime: dueDateHasTime,
             calendar: calendar
         )
+        onDateEdited()
     }
 
     private func ensureDefaultDueDate() {
-        guard dueDate == nil else { return }
+        guard defaultsMissingDueDate, dueDate == nil else { return }
         dueDate = DueDateEditorRules.defaultDueDate(
             referenceDate: referenceDate,
             calendar: calendar
@@ -562,7 +588,7 @@ struct DueDateEditor: View {
     }
 
     private var dueDateLabel: String {
-        guard let dueDate else { return "In 3 days" }
+        guard let dueDate else { return defaultsMissingDueDate ? "In 3 days" : "No deadline" }
         if calendar.isDateInToday(dueDate) {
             return dueDateHasTime
                 ? "Today · \(dueDate.formatted(date: .omitted, time: .shortened))"
@@ -575,7 +601,7 @@ struct DueDateEditor: View {
     }
 
     private var selectedDateDescription: String {
-        guard let dueDate else { return "In 3 days" }
+        guard let dueDate else { return defaultsMissingDueDate ? "In 3 days" : "No deadline" }
         return dueDate.formatted(.dateTime.weekday(.wide).month(.wide).day().year())
     }
 

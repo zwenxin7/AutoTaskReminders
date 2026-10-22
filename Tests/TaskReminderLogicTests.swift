@@ -347,6 +347,41 @@ final class TaskReminderLogicTests: XCTestCase {
     }
 
     @MainActor
+    func testQuickTodosDoNotActivateApplicationOnShowOrRaise() async throws {
+        _ = NSApplication.shared
+        NSApp.deactivate()
+        try await Task.sleep(nanoseconds: 50_000_000)
+        // NSApp.isActive can become true when a nonactivating panel takes keyboard focus.
+        // The system's frontmost process is the actual application activation boundary.
+        let frontmostPID = try XCTUnwrap(NSWorkspace.shared.frontmostApplication?.processIdentifier)
+        XCTAssertNotEqual(frontmostPID, ProcessInfo.processInfo.processIdentifier)
+
+        for manual in [false, true] {
+            let controller = AlertWindowController()
+            defer { controller.quickTodoPanel?.close() }
+            XCTAssertTrue(controller.showQuickTodoList(manual: manual, onClose: {}))
+            let panel = try XCTUnwrap(controller.quickTodoPanel)
+            XCTAssertTrue(panel.styleMask.contains(.nonactivatingPanel))
+            XCTAssertTrue(panel.canBecomeKey)
+            XCTAssertFalse(panel.canBecomeMain)
+            XCTAssertTrue(panel.isVisible)
+            try await Task.sleep(nanoseconds: 50_000_000)
+            XCTAssertEqual(
+                NSWorkspace.shared.frontmostApplication?.processIdentifier, frontmostPID,
+                "Showing Small To-Dos and its deferred focus retry must preserve the foreground app"
+            )
+
+            XCTAssertFalse(controller.showQuickTodoList(manual: manual, onClose: {}))
+            XCTAssertTrue(panel.isVisible)
+            try await Task.sleep(nanoseconds: 50_000_000)
+            XCTAssertEqual(
+                NSWorkspace.shared.frontmostApplication?.processIdentifier, frontmostPID,
+                "Raising an existing Small To-Dos panel must preserve the foreground app"
+            )
+        }
+    }
+
+    @MainActor
     func testTaskReminderWindowsAreRaisedAboveNormalAppWindows() {
         let panel = InteractivePanel(
             contentRect: NSRect(x: 0, y: 0, width: 240, height: 120),

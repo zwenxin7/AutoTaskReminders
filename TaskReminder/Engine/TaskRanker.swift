@@ -22,17 +22,26 @@ class TaskRanker {
     func normalizedTask(_ task: TaskItem) -> TaskItem {
         var normalized = task
         normalized.difficulty = min(max(task.difficulty, 1), 10)
-        if normalized.category == .mustDo && normalized.priority == .low {
+        if let assessment = normalized.priorityAssessment {
+            normalized.priority = assessment.priority
+        } else if normalized.category == .mustDo && normalized.priority == .low {
             normalized.priority = .medium
         }
         return normalized
     }
     
-    func reminderTier(for task: TaskItem) -> ReminderTier {
+    func reminderTier(for task: TaskItem, at now: Date = Date()) -> ReminderTier {
         let task = normalizedTask(task)
         guard !task.isCompleted else { return .passive }
         if task.status == .inProgress { return .passive }
         
+        if let assessment = task.priorityAssessment {
+            if DeadlineColumnRules.isOverdue(task, now: now) { return .focus }
+            let urgency = effectiveUrgency(for: task, at: now)
+            if urgency >= 0.85 { return .critical }
+            if urgency >= 0.6 { return .focus }
+            return assessment.importance >= 1.0 / 3 || urgency >= 1.0 / 3 ? .nudge : .passive
+        }
         let days = daysUntilDeadline(task.dueDate)
         let dueWithinThreeDays = days.map { $0 <= 3 } ?? false
         let dueWithinSevenDays = days.map { $0 <= 7 } ?? false
@@ -59,10 +68,13 @@ class TaskRanker {
         return .passive
     }
     
-    func score(task: TaskItem) -> Double {
+    func score(task: TaskItem, at now: Date = Date()) -> Double {
         let task = normalizedTask(task)
         guard !task.isCompleted else { return -1.0 }
         
+        if let assessment = task.priorityAssessment {
+            return assessment.importance * 60 + effectiveUrgency(for: task, at: now) * 40
+        }
         let categoryBase = task.category == .mustDo ? 40.0 : 10.0
         let priorityWeight: Double
         switch task.priority {
@@ -81,7 +93,7 @@ class TaskRanker {
         return categoryBase + priorityWeight + deadlinePressure + difficultyPressure + progressPressure
     }
     
-    func sortTasks(_ tasks: [TaskItem]) -> [TaskItem] {
+    func sortTasks(_ tasks: [TaskItem], at now: Date = Date()) -> [TaskItem] {
         var filtered = tasks.filter { !$0.isCompleted }
         if SettingsManager.shared.settings.onlyMustDo {
             filtered = filtered.filter { $0.category == .mustDo }
@@ -89,21 +101,46 @@ class TaskRanker {
         let minPriority = SettingsManager.shared.settings.minPriority
         filtered = filtered.filter { priorityValue(normalizedTask($0).priority) >= priorityValue(minPriority) }
         return filtered.sorted { lhs, rhs in
-            let lhsTier = reminderTier(for: lhs)
-            let rhsTier = reminderTier(for: rhs)
+            let lhsTier = reminderTier(for: lhs, at: now)
+            let rhsTier = reminderTier(for: rhs, at: now)
             if lhsTier != rhsTier {
                 return lhsTier.rawValue > rhsTier.rawValue
             }
-            return score(task: lhs) > score(task: rhs)
+            return score(task: lhs, at: now) > score(task: rhs, at: now)
         }
     }
     
-    func activeReminderCandidates(_ tasks: [TaskItem]) -> [TaskItem] {
-        sortTasks(tasks).filter { reminderTier(for: $0) != .passive }
+    func activeReminderCandidates(_ tasks: [TaskItem], at now: Date = Date()) -> [TaskItem] {
+        sortTasks(tasks, at: now).filter { reminderTier(for: $0, at: now) != .passive }
+    }
+
+    /// Use the deadline column's calendar boundaries, independently of its display preference.
+    /// Preserve the caller's ranking within the overdue and five-day groups.
+    func deadlinePriorityTasks(
+        _ tasks: [TaskItem], at now: Date, calendar: Calendar = .autoupdatingCurrent
+    ) -> [TaskItem] {
+        let cutoff = DeadlineColumnRules.cutoff(for: .nextDays(5), now: now, calendar: calendar)
+        let deadlines = DeadlineColumnRules.tasks(tasks, through: cutoff, now: now, calendar: calendar)
+        let overdueIDs = Set(deadlines.overdue.map(\.id))
+        let upcomingIDs = Set(deadlines.upcoming.map(\.id))
+        return tasks.filter { overdueIDs.contains($0.id) } + tasks.filter { upcomingIDs.contains($0.id) }
+    }
+
+    func prioritizingDeadlineTasks(
+        _ tasks: [TaskItem], at now: Date, calendar: Calendar = .autoupdatingCurrent
+    ) -> [TaskItem] {
+        // Point-based ranking already includes deadline risk; keep its result rather than
+        // overriding it with the legacy five-day bucket.
+        if tasks.contains(where: { $0.priorityAssessment != nil }) {
+            return tasks.filter { !$0.isCompleted }
+        }
+        let preferred = deadlinePriorityTasks(tasks, at: now, calendar: calendar)
+        let preferredIDs = Set(preferred.map(\.id))
+        return preferred + tasks.filter { !$0.isCompleted && !preferredIDs.contains($0.id) }
     }
     
-    func reminderIntervalMinutes(for task: TaskItem) -> Int {
-        switch reminderTier(for: task) {
+    func reminderIntervalMinutes(for task: TaskItem, at now: Date = Date()) -> Int {
+        switch reminderTier(for: task, at: now) {
         case .critical: return 20
         case .focus: return 30
         case .nudge: return 40
@@ -119,6 +156,34 @@ class TaskRanker {
         reminderTier(for: task) == .critical
     }
     
+    func deadlineUrgency(for task: TaskItem, at now: Date = Date(), calendar: Calendar = .autoupdatingCurrent) -> Double? {
+        guard let deadline = DeadlineColumnRules.deadline(for: task, calendar: calendar) else { return nil }
+        let hours = deadline.timeIntervalSince(now) / 3600
+        if hours < 0 { return 0.7 }
+        // ponytail: use a deadline curve until remaining total effort and feasible work windows
+        // are available; session duration is not a reliable remaining-effort estimate.
+        let anchors: [(Double, Double)] = [(0, 1), (2, 0.95), (24, 0.7), (72, 0.4), (168, 0.1)]
+        for index in 1..<anchors.count where hours <= anchors[index].0 {
+            let (start, low) = anchors[index - 1]
+            let (end, high) = anchors[index]
+            return low + (high - low) * (hours - start) / (end - start)
+        }
+        return 0.1
+    }
+
+    func effectiveUrgency(for task: TaskItem, at now: Date = Date()) -> Double {
+        max(task.priorityAssessment?.urgency ?? 0, deadlineUrgency(for: task, at: now) ?? 0)
+    }
+
+    func deadlineCorrectionMessage(for task: TaskItem, at now: Date = Date()) -> String? {
+        guard let assessment = task.priorityAssessment else { return nil }
+        if DeadlineColumnRules.isOverdue(task, now: now) {
+            return "This task is overdue. Review its deadline or next step. Your original position is unchanged."
+        }
+        guard let urgency = deadlineUrgency(for: task, at: now), urgency > assessment.urgency + 0.03 else { return nil }
+        return "The due date suggests starting sooner. Your original position is unchanged."
+    }
+
     private func priorityValue(_ p: TaskPriority) -> Int {
         switch p { case .low: return 0; case .medium: return 1; case .high: return 2 }
     }

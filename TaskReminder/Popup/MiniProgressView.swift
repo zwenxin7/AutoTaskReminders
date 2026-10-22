@@ -2,145 +2,381 @@ import SwiftUI
 
 struct MiniProgressView: View {
     @ObservedObject var model: MiniProgressViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let onUpdateProgress: (Double) -> Bool
     let onPauseResume: () -> Bool
     let onFinishSession: (Double) -> Bool
+    let onForceEnd: (Double, String) -> Bool
     let onAddNote: (String, Double) -> Bool
     let onCollapseRequested: () -> Void
-    
-    @State private var noteText = ""
-    @State private var isExpanded = false
-    @State private var draftProgress: Double?
+    let onTimerSettings: (FocusTimerSettings) -> Bool
+    let onTimerAction: (FocusTimerAction) -> Bool
+    let nextTasks: () -> [TaskItem]
+    let onNextTask: (String) -> Bool
+
+    private enum Action { case note, update, pauseResume, finish }
+    @State private var failedAction: Action?
+    @State private var settingsShown = false
+    @State private var historyShown = false
+    @State private var choosingNext = false
+    @State private var selectedNextID: String?
+    @State private var preciseEditing = false
+    @State private var exactWork = 25
+    @State private var exactBreak = 5
+    @State private var exactCycles = 2
+    @State private var exactError: String?
 
     private var item: MiniProgressItem { model.item }
-    
-    private var currentProgress: Double {
-        draftProgress ?? item.progress
+    private var clock: FocusTimerState? { item.focusTimer }
+    private var currentProgress: Double { model.draftProgress ?? item.progress }
+    private var phaseColor: Color {
+        if clock?.phase.isRunning == false { return .primaryRed }
+        if item.isPaused { return .primaryOrange }
+        return clock?.phase == .rest ? .primaryGreen : .primaryBlue
     }
-    
+
     var body: some View {
-        expandedWindow
-    }
-
-    private var expandedWindow: some View {
-        VStack(spacing: Spacing.sm) {
-            HStack(spacing: Spacing.sm) {
-                Text(item.title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(2)
-                Spacer()
-                Button(action: onCollapseRequested) {
-                    Image(systemName: "rectangle.compress.vertical")
-                        .font(.system(size: 13, weight: .semibold))
-                }
-                .buttonStyle(.plain)
-                .help("Collapse to the active task companion")
-                .accessibilityLabel("Collapse mini progress")
+        VStack(spacing: 7) {
+            header
+            if historyShown {
+                history
+            } else if settingsShown {
+                settings
+            } else if choosingNext {
+                nextTaskSelection
+            } else if let clock, !clock.phase.isRunning {
+                phaseComplete(clock)
+            } else {
+                runningSession
             }
-            .padding(.horizontal, Spacing.md)
-            
-            Text(formatTime(item.elapsedTime))
-                .timerStyle()
-            
-            Text("\(Int(currentProgress * 100))% complete").captionStyle()
-            
-            HStack {
-                Button(action: { draftProgress = max(0, currentProgress - 0.05) }) {
-                    Image(systemName: "minus")
-                }.buttonStyle(.plain)
-                Slider(value: Binding(get: { currentProgress }, set: { draftProgress = $0 }), in: 0...1.0)
-                    .tint(.primaryGreen)
-                Button(action: { draftProgress = min(1.0, currentProgress + 0.05) }) {
-                    Image(systemName: "plus")
-                }.buttonStyle(.plain)
-            }
-            .padding(.horizontal, Spacing.md)
-            
-            TextField("Add a note...", text: $noteText)
-                .textFieldStyle(.roundedBorder)
-                .accessibilityIdentifier(TextInputIdentifier.miniProgressNote.rawValue)
-                .font(.system(size: 11))
-                .padding(.horizontal, Spacing.md)
-                .onSubmit { _ = commitDraftNote() }
-            
-            HStack {
-                Button(item.isPaused ? "Resume" : "Pause") { _ = onPauseResume() }
-                    .buttonStyle(SecondaryButtonStyle())
-                Spacer()
-                Button("Update Progress") {
-                    guard commitDraftNote() else { return }
-                    if onUpdateProgress(currentProgress) {
-                        draftProgress = nil
-                    }
-                }
-                .buttonStyle(PrimaryButtonStyle(color: currentProgress >= 1 ? .primaryGreen : nil,
-                                                fallback: .primaryBlue))
-            }
-            .padding(.horizontal, Spacing.md)
-
-            Button(action: finishForNow) {
-                Label("That's It for Now", systemImage: "stop.circle.fill")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(PrimaryButtonStyle(color: .primaryGreen))
-            .padding(.horizontal, Spacing.md)
-            .disabled(currentProgress >= 1.0)
-            .help(currentProgress >= 1.0 ? "Use Update Progress to complete at 100%" : "Save this session and close the mini window")
-            
-            if isExpanded {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Session History").captionStyle()
-                    ForEach(item.sessions) { session in
-                        HStack {
-                            Circle().frame(width: 6, height: 6).foregroundColor(.primaryGreen)
-                            Text(session.startTime, style: .time).font(.system(size: 10))
-                            if !session.note.isEmpty {
-                                Text("— \(session.note)").font(.system(size: 10)).foregroundColor(.textSecondary)
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal, Spacing.md)
-            }
-            
-            Button(isExpanded ? "Hide History" : "Show History") {
-                isExpanded.toggle()
-            }
-            .font(.system(size: 11))
-            .buttonStyle(.plain)
-            .foregroundColor(.accentColor)
         }
-        .padding(.vertical, Spacing.sm)
-        .frame(width: 340)
+        .padding(12)
+        .frame(width: MiniProgressLayout.expandedSize.width, height: MiniProgressLayout.expandedSize.height)
         .solidPanelStyle(cornerRadius: CornerRadius.card, borderWidth: 1.5)
+        .overlay(alignment: .bottom) { errorNotice.padding(.horizontal, 12).padding(.bottom, 46) }
         .listTheme(item.type == .task ? item.reminderListIdentifier : nil)
     }
 
-    @discardableResult
+    private var header: some View {
+        HStack(alignment: .top, spacing: 6) {
+            Text(item.title)
+                .font(.system(size: 13, weight: .semibold))
+                .lineLimit(2).help(item.title)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Menu {
+                if item.type == .task {
+                    Button("Timer settings") { settingsShown = true; preciseEditing = false }
+                    Button("Edit exact timer values…") {
+                        exactWork = model.timerSettings.workMinutes
+                        exactBreak = model.timerSettings.breakMinutes
+                        exactCycles = model.timerSettings.cyclesBeforeSwitch ?? 2
+                        preciseEditing = true; settingsShown = true
+                    }
+                    Button("Reset to 25 / 5") { changeSettings { $0.workMinutes = 25; $0.breakMinutes = 5 } }
+                }
+                Button("Session history") { historyShown = true }
+                Divider()
+                Button("Force End Session…", role: .destructive) { _ = onForceEnd(currentProgress, model.draftNote) }
+            } label: { Image(systemName: "ellipsis.circle") }
+            .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Session actions")
+            Button(action: onCollapseRequested) { Image(systemName: "rectangle.compress.vertical") }
+                .buttonStyle(.plain).help("Collapse to bell").accessibilityLabel("Collapse mini progress")
+        }
+        .frame(minHeight: 24)
+    }
+
+    private var modePicker: some View {
+        Picker("Timer mode", selection: Binding(get: { model.timerSettings.mode }, set: { mode in
+            changeSettings { $0.mode = mode }
+        })) {
+            ForEach(FocusTimerMode.allCases, id: \.self) { Text($0.title).tag($0) }
+        }.labelsHidden().pickerStyle(.segmented)
+    }
+
+    private var durations: some View {
+        HStack(spacing: 6) {
+            Text("Work").foregroundColor(.textSecondary)
+            CompactHoverDurationWheel(totalMinutes: settingBinding(\.workMinutes), minimumMinutes: 1,
+                                      maximumMinutes: 180, compactWidth: 80, labelStyle: .duration,
+                                      accessibilityLabel: "Work duration", panelAlignment: .leading)
+            Spacer(minLength: 4)
+            Text("Break").foregroundColor(.textSecondary)
+            CompactHoverDurationWheel(totalMinutes: settingBinding(\.breakMinutes), minimumMinutes: 1,
+                                      maximumMinutes: 60, compactWidth: 80, labelStyle: .duration,
+                                      accessibilityLabel: "Break duration", panelAlignment: .trailing)
+        }
+        .font(.system(size: 11))
+        .accessibilityHint("Changes apply to the next phase. Exact editing is in Session actions.")
+        .zIndex(200)
+    }
+
+    private var runningSession: some View {
+        Group {
+            if item.type == .task { modePicker }
+            if clock != nil { durations }
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.isPaused ? "PAUSED" : (clock?.phase.title.uppercased() ?? "ELAPSED"))
+                        .font(.system(size: 10, weight: .semibold)).foregroundColor(phaseColor)
+                    if let clock {
+                        Text("Cycle \(clock.completedCycles + 1)" +
+                             (clock.settings.cyclesBeforeSwitch.map { " / \($0)" } ?? ""))
+                            .font(.system(size: 11)).foregroundColor(.textSecondary)
+                    }
+                }
+                Spacer()
+                Text(formatTime(clock?.remaining ?? item.elapsedTime))
+                    .font(.system(size: 32, weight: .regular, design: .monospaced)).monospacedDigit()
+            }
+            .frame(maxHeight: .infinity, alignment: .center)
+            if let clock { ProgressView(value: clock.phaseProgress).tint(phaseColor).accessibilityLabel("Phase time progress") }
+            HStack {
+                if let clock {
+                    Button(clock.settings.cyclesBeforeSwitch.map { "Next task after \($0) cycles" } ?? "Stay on this task") {
+                        settingsShown = true
+                    }.buttonStyle(.plain).foregroundColor(.textSecondary)
+                }
+                Spacer()
+                Text("\(formatTime(item.elapsedTime)) worked").monospacedDigit()
+            }.font(.system(size: 10)).foregroundColor(.textSecondary)
+            HStack(spacing: 6) {
+                Text("Progress")
+                Slider(value: Binding(get: { currentProgress }, set: { model.draftProgress = $0 }), in: 0...1)
+                    .tint(.primaryGreen).accessibilityLabel("Task progress")
+                Text("\(Int(currentProgress * 100))%").monospacedDigit().frame(width: 32)
+            }.font(.system(size: 11))
+            TextField("Add a note…", text: $model.draftNote)
+                .textFieldStyle(.roundedBorder).font(.system(size: 12))
+                .accessibilityIdentifier(TextInputIdentifier.miniProgressNote.rawValue)
+                .onSubmit { perform(.note) }
+            HStack(spacing: 6) {
+                compactButton(item.isPaused ? "Resume" : "Pause") { perform(.pauseResume) }
+                compactButton(currentProgress >= 1 ? "Complete" : "Save progress", primary: true) { perform(.update) }
+                if clock?.phase == .rest {
+                    compactButton("Skip break") { _ = onTimerAction(.skipBreak) }
+                } else {
+                    compactButton("End session") { perform(.finish) }.disabled(currentProgress >= 1)
+                }
+            }
+        }
+    }
+
+    private func phaseComplete(_ clock: FocusTimerState) -> some View {
+        VStack(spacing: 9) {
+            HStack(spacing: 10) {
+                Image(systemName: "bell.badge.fill")
+                    .modifier(TimerBellShake(alertID: clock.alertID))
+                    .scaleEffect(reduceMotion ? 1 : 1.28)
+                Text(clock.phase.title)
+            }
+            .font(.system(size: 16, weight: .semibold)).foregroundColor(.primaryRed)
+            Text("00:00").font(.system(size: 36, design: .monospaced)).frame(maxHeight: .infinity)
+            if clock.phase == .workComplete {
+                Text("Take a break when you are ready.").font(.caption).foregroundColor(.textSecondary)
+                compactButton("Start \(clock.settings.breakMinutes)-min Break", primary: true) {
+                    _ = onTimerAction(.startBreak)
+                }
+                HStack {
+                    compactButton("Keep working") { _ = onTimerAction(.keepWorking) }
+                    compactButton("Complete task") {
+                        if commitDraftNote() { _ = onUpdateProgress(1) }
+                    }
+                }
+            } else {
+                Text("\(clock.completedCycles) cycle(s) completed").font(.caption).foregroundColor(.textSecondary)
+                compactButton(clock.shouldChooseNextTask ? "Choose next task" : "Start next focus", primary: true) {
+                    if clock.shouldChooseNextTask { selectedNextID = nil; choosingNext = true }
+                    else { _ = onTimerAction(.continueTask) }
+                }
+                HStack {
+                    compactButton("Continue current") { _ = onTimerAction(.continueTask) }
+                    compactButton("End session") { perform(.finish) }
+                }
+            }
+        }
+    }
+
+    private var settings: some View {
+        VStack(spacing: 10) {
+            modePicker
+            if model.timerSettings.mode == .pomodoro {
+            if preciseEditing {
+                HStack {
+                    Text("Work")
+                    TextField("Minutes", value: $exactWork, format: .number).accessibilityLabel("Exact work minutes")
+                    Text("Break")
+                    TextField("Minutes", value: $exactBreak, format: .number).accessibilityLabel("Exact break minutes")
+                }.textFieldStyle(.roundedBorder)
+            } else { durations }
+            Picker("Task", selection: Binding(get: { model.timerSettings.cyclesBeforeSwitch != nil }, set: { rotate in
+                guard rotate != (model.timerSettings.cyclesBeforeSwitch != nil) else { return }
+                changeSettings { $0.cyclesBeforeSwitch = rotate ? 2 : nil }
+            })) {
+                Text("Stay until complete").tag(false)
+                Text("Rotate tasks").tag(true)
+            }.pickerStyle(.menu)
+            if let cycles = model.timerSettings.cyclesBeforeSwitch {
+                HStack {
+                    Text("After")
+                    if preciseEditing {
+                        TextField("Cycles", value: $exactCycles, format: .number).accessibilityLabel("Exact cycles before switching")
+                    } else {
+                        CompactHoverWheelPicker(selection: Binding(get: { cycles }, set: { count in
+                            changeSettings { $0.cyclesBeforeSwitch = count }
+                        }), options: (1...99).map { HoverWheelOption(value: $0, title: "\($0) ×") },
+                        compactWidth: 86, accessibilityLabel: "Cycles before switching", panelAlignment: .trailing)
+                    }
+                }.zIndex(100)
+            }
+            Text("One cycle = work + break.\nDuration changes apply to the next phase.")
+                .font(.system(size: 11)).foregroundColor(.textSecondary)
+            } else {
+                Text("Tracks elapsed work time. Pause or finish any time.")
+                    .font(.system(size: 11)).foregroundColor(.textSecondary)
+            }
+            if let exactError { Text(exactError).font(.caption).foregroundColor(.primaryRed) }
+            Spacer(minLength: 0)
+            compactButton(preciseEditing ? "Apply" : "Back", primary: true) {
+                if preciseEditing {
+                    guard (1...180).contains(exactWork), (1...60).contains(exactBreak),
+                          (1...99).contains(exactCycles) else { exactError = "Enter valid whole minutes and cycles."; return }
+                    var value = model.timerSettings
+                    value.workMinutes = exactWork; value.breakMinutes = exactBreak
+                    if value.cyclesBeforeSwitch != nil { value.cyclesBeforeSwitch = exactCycles }
+                    guard onTimerSettings(value) else { return }
+                }
+                exactError = nil; preciseEditing = false; settingsShown = false
+            }
+        }.font(.system(size: 12))
+    }
+
+    private var nextTaskSelection: some View {
+        let tasks = nextTasks()
+        let selected = selectedNextID ?? tasks.first?.id
+        return VStack(spacing: 6) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Next task").font(.system(size: 14, weight: .semibold))
+                    Text("5-day deadlines · Importance + urgency").font(.system(size: 10)).foregroundColor(.textSecondary)
+                }
+                Spacer()
+                Button("Back") { choosingNext = false }.buttonStyle(.plain)
+            }
+            if tasks.isEmpty {
+                Spacer()
+                Text("No other tasks due in the next 5 days.").font(.caption).foregroundColor(.textSecondary)
+                Spacer()
+            } else {
+                ScrollView {
+                    VStack(spacing: 4) {
+                        ForEach(Array(tasks.enumerated()), id: \.element.id) { index, task in
+                            Button { selectedNextID = task.id } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack {
+                                        Text(task.title).font(.system(size: 12, weight: .medium)).lineLimit(2)
+                                        Spacer(minLength: 2)
+                                        if index == 0 { Text("Recommended").font(.system(size: 9)).foregroundColor(.primaryBlue) }
+                                        if selected == task.id { Image(systemName: "checkmark").foregroundColor(.primaryBlue) }
+                                    }
+                                    Text(task.dueDate.map { $0.formatted(date: .abbreviated, time: task.dueDateHasTime ? .shortened : .omitted) } ?? "")
+                                        .font(.system(size: 10)).foregroundColor(.textSecondary)
+                                    Text(recommendationReason(task))
+                                        .font(.system(size: 10)).foregroundColor(.textSecondary)
+                                }
+                                .padding(7).frame(maxWidth: .infinity, alignment: .leading)
+                                .background(selected == task.id ? Color.primaryBlue.opacity(0.12) : Color.clear)
+                                .cornerRadius(7).contentShape(Rectangle())
+                            }.buttonStyle(.plain).help(task.title)
+                        }
+                    }
+                }
+            }
+            HStack {
+                compactButton("Continue current") { choosingNext = false; _ = onTimerAction(.continueTask) }
+                if tasks.isEmpty { compactButton("End session") { perform(.finish) } }
+                else {
+                    compactButton(model.saveError == nil ? "Start focus" : "Retry & start", primary: true) {
+                        if let selected { _ = onNextTask(selected) }
+                    }.disabled(!tasks.contains { $0.id == selected })
+                }
+            }
+        }
+    }
+
+    private var history: some View {
+        VStack {
+            ScrollView {
+                ForEach(item.sessions) { session in
+                    HStack(alignment: .top) {
+                        Text(session.startTime, style: .time)
+                        Text(session.note).frame(maxWidth: .infinity, alignment: .leading)
+                    }.font(.system(size: 11)).padding(.vertical, 3)
+                }
+            }
+            compactButton("Back") { historyShown = false }
+        }
+    }
+
+    @ViewBuilder private var errorNotice: some View {
+        if let error = model.saveError {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(error).font(.system(size: 11)).lineLimit(3)
+                if let failedAction { Button("Retry") { perform(failedAction) } }
+            }.foregroundColor(.primaryRed).padding(8).background(Color.cardBackground).cornerRadius(8)
+        }
+    }
+
+    private func compactButton(_ title: String, primary: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Text(title).font(.system(size: 11, weight: .medium)).frame(maxWidth: .infinity, minHeight: 27) }
+            .buttonStyle(.plain)
+            .foregroundColor(primary ? .white : .textPrimary)
+            .background(primary ? Color.primaryBlue : Color.textSecondary.opacity(0.12))
+            .cornerRadius(6)
+    }
+
+    private func recommendationReason(_ task: TaskItem) -> String {
+        guard let assessment = task.priorityAssessment else { return "Not rated · \(task.priority.displayName) priority" }
+        return PriorityAssessment(importance: assessment.importance,
+                                  urgency: TaskRanker.shared.effectiveUrgency(for: task)).summary
+    }
+
+    private func settingBinding(_ key: WritableKeyPath<FocusTimerSettings, Int>) -> Binding<Int> {
+        Binding(get: { model.timerSettings[keyPath: key] }, set: { value in changeSettings { $0[keyPath: key] = value } })
+    }
+
+    private func changeSettings(_ mutation: (inout FocusTimerSettings) -> Void) {
+        var settings = model.timerSettings
+        mutation(&settings)
+        // Native Pickers can write their current selection back while updating the view.
+        // A refresh must not become a durable timer edit and publish another refresh.
+        let normalized = settings.normalized
+        guard normalized != model.timerSettings.normalized else { return }
+        _ = onTimerSettings(normalized)
+    }
+
     private func commitDraftNote() -> Bool {
-        let trimmed = noteText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return true }
-        guard onAddNote(trimmed, currentProgress) else { return false }
-        noteText = ""
+        let note = model.draftNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !note.isEmpty else { return true }
+        guard onAddNote(note, currentProgress) else { return false }
+        model.draftNote = ""
         return true
     }
 
-    private func finishForNow() {
-        guard commitDraftNote() else { return }
-        _ = onFinishSession(currentProgress)
+    private func perform(_ action: Action) {
+        let saved: Bool
+        switch action {
+        case .note: saved = commitDraftNote()
+        case .pauseResume: saved = onPauseResume()
+        case .update:
+            saved = commitDraftNote() && onUpdateProgress(currentProgress)
+            if saved { model.draftProgress = nil }
+        case .finish: saved = commitDraftNote() && onFinishSession(currentProgress)
+        }
+        failedAction = saved ? nil : action
     }
-    
-    func formatTime(_ t: TimeInterval) -> String {
-        let h = Int(t) / 3600
-        let m = (Int(t) % 3600) / 60
-        let s = Int(t) % 60
-        if h > 0 { return String(format: "%d:%02d:%02d", h, m, s) }
-        return String(format: "%02d:%02d", m, s)
-    }
-    
-    var isOvertime: Bool {
-        item.elapsedTime > TimeInterval(item.estimatedMinutes * 60)
-    }
+
+    func formatTime(_ time: TimeInterval) -> String { MiniProgressPetState.formatTime(time) }
+    var isOvertime: Bool { item.elapsedTime > TimeInterval(item.estimatedMinutes * 60) }
 }
 
 extension ProgressSession: Identifiable {

@@ -22,15 +22,16 @@ struct ScheduleSettingsView: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: Spacing.lg) {
-                Text("Active Hours").subtitleStyle()
+                Text("Automatic Reminder Hours").subtitleStyle()
+                Text("Plan Today reminds you at your chosen time, even outside these hours. Do Not Disturb silences all reminders.").captionStyle()
                 
                 HStack(spacing: Spacing.lg) {
                     timeRow("From", minutes: Binding(
-                        get: { settings.activeTimeStartMinutes ?? 540 },
+                        get: { settings.activeTimeStartMinutes ?? 0 },
                         set: { settings.activeTimeStartMinutes = $0 }
                     ))
                     timeRow("To", minutes: Binding(
-                        get: { settings.activeTimeEndMinutes ?? 1320 },
+                        get: { settings.activeTimeEndMinutes ?? 1439 },
                         set: { settings.activeTimeEndMinutes = $0 }
                     ))
                 }

@@ -13,7 +13,11 @@ enum WindowPresenter {
             return
         }
 
-        NSApp.activate(ignoringOtherApps: true)
+        // Nonactivating panels take keyboard focus without raising the dashboard.
+        let activatesApplication = !(window is NSPanel && window.styleMask.contains(.nonactivatingPanel))
+        if activatesApplication {
+            NSApp.activate(ignoringOtherApps: true)
+        }
         if window.isMiniaturized {
             window.deminiaturize(nil)
         }
@@ -25,7 +29,11 @@ enum WindowPresenter {
         }
 
         DispatchQueue.main.async {
-            NSApp.activate(ignoringOtherApps: true)
+            // A collapse/close after this request owns the latest visibility decision.
+            guard window.isVisible else { return }
+            if activatesApplication {
+                NSApp.activate(ignoringOtherApps: true)
+            }
             window.makeKeyAndOrderFront(nil)
             window.orderFrontRegardless()
             if makeMain && window.canBecomeMain {

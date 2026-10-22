@@ -112,6 +112,7 @@ struct ReminderSnapshot: Equatable, Sendable {
     let completionDate: Date?
     let listIdentifier: String?
     let listName: String?
+    let hierarchy: TaskHierarchyMetadata?
 
     init(
         id: String,
@@ -122,7 +123,8 @@ struct ReminderSnapshot: Equatable, Sendable {
         isCompleted: Bool,
         completionDate: Date?,
         listIdentifier: String?,
-        listName: String?
+        listName: String?,
+        hierarchy: TaskHierarchyMetadata? = nil
     ) {
         self.id = id
         self.title = title
@@ -136,6 +138,7 @@ struct ReminderSnapshot: Equatable, Sendable {
         self.completionDate = completionDate
         self.listIdentifier = listIdentifier
         self.listName = listName
+        self.hierarchy = hierarchy
     }
 }
 
@@ -200,6 +203,11 @@ protocol ReminderStateApplying: Sendable {
     func applyReminderState(_ payload: ReminderStateSyncPayload) async throws -> ReminderSnapshot
 }
 
+protocol ReminderHierarchyServicing: Sendable {
+    func createReminder(title: String, dueDate: Date?, notes: String?, calendarIdentifier: String?) async throws -> ReminderSnapshot
+    func fetchCompletedHierarchyReminders() async throws -> [ReminderSnapshot]
+}
+
 enum ReminderStoreError: LocalizedError {
     case accessDenied
     case listNotFound
@@ -221,7 +229,7 @@ enum ReminderStoreError: LocalizedError {
 /// EventKit's callback APIs are converted to immutable snapshots before their results leave this
 /// actor. The synchronous observation methods enqueue their work back onto this actor so existing
 /// app lifecycle call sites can remain synchronous.
-actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppearanceServicing {
+actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppearanceServicing, ReminderHierarchyServicing {
     static let shared = ReminderStore()
 
     private let eventStore: EKEventStore
@@ -374,6 +382,12 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
         calendarIdentifier: String? = nil
     ) async throws -> ReminderSnapshot {
         try await eventKitGate.run { [self] in
+            guard try await requestAccessInsideTransaction() else { throw ReminderStoreError.accessDenied }
+            if let identity = TaskHierarchyNotes.read(notes)?.id {
+                let predicate = eventStore.predicateForReminders(in: nil)
+                if let existing = await fetchSnapshotsInsideTransaction(matching: predicate)
+                    .first(where: { $0.hierarchy?.id == identity }) { return existing }
+            }
             let reminder = EKReminder(eventStore: eventStore)
             reminder.title = title
             if let dueDate {
@@ -383,10 +397,23 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
                 )
             }
             reminder.notes = notes
-            reminder.calendar = calendarIdentifier.flatMap(eventStore.calendar(withIdentifier:))
-                ?? eventStore.defaultCalendarForNewReminders()
+            if let calendarIdentifier {
+                guard let calendar = eventStore.calendar(withIdentifier: calendarIdentifier),
+                      calendar.allowsContentModifications else { throw ReminderStoreError.listNotFound }
+                reminder.calendar = calendar
+            } else { reminder.calendar = eventStore.defaultCalendarForNewReminders() }
             try eventStore.save(reminder, commit: true)
             return Self.makeSnapshot(from: reminder)
+        }
+    }
+
+    func fetchCompletedHierarchyReminders() async throws -> [ReminderSnapshot] {
+        try await eventKitGate.run { [self] in
+            // Completed steps must remain in their project after the analytics history window.
+            // ponytail: EventKit cannot predicate on our notes; scan completed reminders once
+            // per pull, replacing this with an indexed cache only if real stores make it costly.
+            let predicate = eventStore.predicateForCompletedReminders(withCompletionDateStarting: nil, ending: nil, calendars: nil)
+            return await fetchSnapshotsInsideTransaction(matching: predicate).filter { $0.hierarchy != nil }
         }
     }
 
@@ -434,6 +461,10 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
 
             if let alarm = payload.alarm {
                 Self.applyAlarmIntent(alarm, to: reminder)
+            }
+
+            if let hierarchy = payload.hierarchy {
+                reminder.notes = try TaskHierarchyNotes.writing(hierarchy, into: reminder.notes)
             }
 
             switch payload.completion {
@@ -596,7 +627,8 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
             isCompleted: reminder.isCompleted,
             completionDate: reminder.completionDate,
             listIdentifier: reminder.calendar?.calendarIdentifier,
-            listName: reminder.calendar?.title
+            listName: reminder.calendar?.title,
+            hierarchy: TaskHierarchyNotes.read(reminder.notes)
         )
     }
 

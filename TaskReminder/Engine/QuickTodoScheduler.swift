@@ -193,7 +193,8 @@ final class QuickTodoScheduler: ObservableObject {
             return
         }
 
-        guard automaticPresentationAllowed else { return }
+        guard automaticPresentationAllowed,
+              !DailyPlanManager.shared.hasActiveCalendarBlock(at: now) else { return }
 
         let shouldPresent = policy.shouldPresent(
             now: now,

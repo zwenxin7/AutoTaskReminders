@@ -16,7 +16,11 @@ struct HoverWheelPosition: Equatable {
 enum HoverWheelRules {
     static let expansionDelay: TimeInterval = 0.3
     static let collapseDelay: TimeInterval = 0.18
-    static let rowHeight: CGFloat = 28
+    static let rowHeight: CGFloat = 26
+    static let fieldHeight: CGFloat = 28
+    static let panelHeight: CGFloat = 88
+    static let contentHeight: CGFloat = 78
+    // Buffer offscreen rows so continuous scrolling never exposes an empty edge.
     static let visibleRowOffsets = Array(-2...2)
 
     static func wrappedIndex(_ index: Int, count: Int) -> Int {
@@ -86,6 +90,40 @@ enum HoverWheelRules {
         )) ?? date
     }
 
+    static func exactTimeMinutes(_ text: String) -> Int? {
+        let parts = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 2,
+              parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }),
+              let hour = Int(parts[0]), (0...23).contains(hour),
+              let minute = Int(parts[1]), (0...59).contains(minute) else { return nil }
+        return hour * 60 + minute
+    }
+
+    static func exactDateTitle(_ date: Date, calendar: Calendar) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 2001, parts.month ?? 1, parts.day ?? 1)
+    }
+
+    static func exactDate(_ text: String, preserving date: Date, calendar: Calendar) -> Date? {
+        let parts = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 3,
+              parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }),
+              let year = Int(parts[0]), (1...9999).contains(year),
+              let month = Int(parts[1]), (1...12).contains(month),
+              let day = Int(parts[2]), (1...31).contains(day) else { return nil }
+        let result = replacingDateComponents(in: date, year: year, month: month, day: day, calendar: calendar)
+        let actual = calendar.dateComponents([.year, .month, .day], from: result)
+        guard actual.year == year, actual.month == month, actual.day == day else { return nil }
+        return result
+    }
+
+    static func exactOption<Value>(_ text: String, options: [HoverWheelOption<Value>]) -> Value? {
+        let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return options.first { $0.title == input || String(describing: $0.value) == input }?.value
+    }
+
     static func continuousPosition(
         currentIndex: Int,
         currentOffset: CGFloat,
@@ -147,822 +185,451 @@ enum HoverWheelRules {
     }
 }
 
-/// A compact value field that opens into an Apple Clock-style wheel after a
-/// deliberate hover. Scrolling works immediately once the wheel is visible;
-/// clicking remains available as a keyboard/accessibility-friendly fallback.
-struct CompactHoverWheelPicker<Value: Hashable>: View {
-    @Binding private var selection: Value
-
-    private let options: [HoverWheelOption<Value>]
-    private let compactWidth: CGFloat
-    private let panelWidth: CGFloat
-    private let accessibilityLabel: String
+/// Shared field/overlay lifecycle keeps every picker equally compact and editable.
+private struct HoverWheelField<Content: View>: View {
+    let title: String
+    let compactWidth: CGFloat
+    let panelWidth: CGFloat
+    var panelAlignment: Alignment = .center
+    let accessibilityLabel: String
+    let exactValue: () -> String
+    let exactHint: String
+    let onExactSubmit: (String) -> Bool
+    let onStep: (Int) -> Void
+    @ViewBuilder let wheel: (@escaping () -> Void, @escaping () -> Void, @escaping (Bool) -> Void) -> Content
 
     @State private var isExpanded = false
+    @State private var isEditing = false
+    @State private var draft = ""
+    @State private var invalidInput = false
     @State private var expansionWorkItem: DispatchWorkItem?
     @State private var collapseWorkItem: DispatchWorkItem?
-    @State private var wheelOffset: CGFloat = 0
-
-    init(
-        selection: Binding<Value>,
-        options: [HoverWheelOption<Value>],
-        compactWidth: CGFloat = 126,
-        panelWidth: CGFloat? = nil,
-        accessibilityLabel: String
-    ) {
-        self._selection = selection
-        self.options = options
-        self.compactWidth = compactWidth
-        self.panelWidth = panelWidth ?? max(compactWidth, 148)
-        self.accessibilityLabel = accessibilityLabel
-    }
+    @State private var compactScrollOffset: CGFloat = 0
+    @State private var fieldHovered = false
+    @State private var panelHovered = false
+    @State private var isInteracting = false
+    @FocusState private var editorFocused: Bool
 
     var body: some View {
-        Button {
-            setExpanded(!isExpanded)
-        } label: {
-            HStack(spacing: 6) {
-                Text(selectedTitle)
-                    .lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundColor(.textSecondary)
-            }
-            .font(.system(size: 13, weight: .medium, design: .rounded))
-            .monospacedDigit()
-            .foregroundColor(.textPrimary)
-            .frame(width: compactWidth, height: 30)
-            .background(Color.textSecondary.opacity(0.10))
-            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(Color.borderColor, lineWidth: 1)
-            )
-        }
-        .buttonStyle(.plain)
-        .overlay {
-            if isExpanded {
-                wheelPanel
-                    .transition(
-                        .opacity.combined(
-                            with: .scale(scale: 0.88, anchor: .center)
-                        )
+        Group {
+            if isEditing {
+                TextField(exactHint, text: $draft)
+                    .textFieldStyle(.plain)
+                    .padding(.horizontal, 6)
+                    .focused($editorFocused)
+                    .onSubmit { finishEditing() }
+                    .onExitCommand { cancelEditing() }
+                    .onChange(of: editorFocused) { focused in
+                        if !focused && isEditing { finishEditing(cancelInvalid: true) }
+                    }
+                    .help(exactHint + ". Return to save; Escape to cancel.")
+                    .accessibilityLabel("Exact \(accessibilityLabel)")
+                    .accessibilityHint(invalidInput ? "Invalid value. \(exactHint)" : exactHint)
+            } else {
+                Button(action: beginEditing) {
+                    HStack(spacing: 5) {
+                        Text(title).lineLimit(1).monospacedDigit()
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundColor(.textSecondary)
+                    }
+                    .frame(width: compactWidth, height: HoverWheelRules.fieldHeight)
+                }
+                .buttonStyle(.plain)
+                .overlay {
+                    ContinuousScrollWheelCaptureView(
+                        onScroll: scrollCompactField,
+                        onScrollEnded: finishCompactScroll,
+                        onClick: beginEditing,
+                        onStep: onStep, onCancel: { setExpanded(false) }
                     )
+                    .accessibilityHidden(true)
+                }
+                .help("Hover and scroll to adjust. Click to enter an exact value.")
+                .accessibilityLabel(accessibilityLabel)
+                .accessibilityValue(title)
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: onStep(1)
+                    case .decrement: onStep(-1)
+                    @unknown default: break
+                    }
+                }
+            }
+        }
+        .font(.system(size: 12, weight: .medium, design: .rounded))
+        .monospacedDigit()
+        .foregroundColor(.textPrimary)
+        .frame(width: compactWidth, height: HoverWheelRules.fieldHeight)
+        .background(Color.textSecondary.opacity(0.10))
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .stroke(invalidInput ? Color.primaryRed : Color.borderColor, lineWidth: 1)
+        )
+        .overlay(alignment: panelAlignment) {
+            if isExpanded && !isEditing {
+                wheel(beginEditing, { setExpanded(false) }, setInteracting)
+                    .frame(width: panelWidth, height: HoverWheelRules.panelHeight)
+                    .background(alignment: .center) {
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(Color.textSecondary.opacity(0.13))
+                            .frame(height: HoverWheelRules.fieldHeight)
+                            .padding(.horizontal, 5)
+                    }
+                    .background(Color.cardBackground)
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .stroke(Color.borderColor, lineWidth: 1)
+                    )
+                    .shadow(color: .black.opacity(0.24), radius: 8, x: 0, y: 4)
+                    .onHover { handleHover($0, panel: true) }
+                    .onExitCommand { setExpanded(false) }
+                    .transition(.opacity)
                     .zIndex(200)
             }
         }
-        .frame(width: compactWidth, height: 30)
-        .zIndex(isExpanded ? 200 : 0)
-        .onHover(perform: handleHover)
-        .onDisappear(perform: cancelScheduledChanges)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityLabel)
-        .accessibilityValue(selectedTitle)
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: step(1)
-            case .decrement: step(-1)
-            @unknown default: break
-            }
+        .zIndex(isExpanded || isEditing ? 200 : 0)
+        .onHover { handleHover($0, panel: false) }
+        .onDisappear {
+            cancelScheduledChanges()
+            isExpanded = false
+            compactScrollOffset = 0
         }
     }
 
-    private var wheelPanel: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.textSecondary.opacity(0.13))
-                .frame(height: 30)
-                .padding(.horizontal, 8)
-
-            VStack(spacing: 0) {
-                ForEach(HoverWheelRules.visibleRowOffsets, id: \.self) { offset in
-                    Text(title(at: offset))
-                        .font(.system(size: 16, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundColor(.textPrimary)
-                        .opacity(opacity(for: offset))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: HoverWheelRules.rowHeight)
-                }
-            }
-            .offset(y: wheelOffset)
-
-            ContinuousScrollWheelCaptureView(
-                onScroll: scrollContinuously,
-                onScrollEnded: finishContinuousScroll
-            )
-                .contentShape(Rectangle())
-        }
-        .frame(width: panelWidth, height: 148)
-        .background(Color.cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.borderColor, lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.28), radius: 14, x: 0, y: 8)
-        .mask(
-            LinearGradient(
-                colors: [.clear, .black, .black, .black, .clear],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
-        .onHover(perform: handleHover)
+    private func beginEditing() {
+        cancelScheduledChanges()
+        setExpanded(false)
+        compactScrollOffset = 0
+        draft = exactValue()
+        invalidInput = false
+        isEditing = true
+        editorFocused = true
     }
 
-    private var selectedIndex: Int {
-        options.firstIndex(where: { $0.value == selection }) ?? 0
+    private func finishEditing(cancelInvalid: Bool = false) {
+        guard isEditing else { return }
+        if onExactSubmit(draft) { cancelEditing() }
+        else if cancelInvalid { cancelEditing() }
+        else { invalidInput = true; editorFocused = true }
     }
 
-    private var selectedTitle: String {
-        options.first(where: { $0.value == selection })?.title
-            ?? options.first?.title
-            ?? "—"
+    private func cancelEditing() {
+        isEditing = false
+        invalidInput = false
+        editorFocused = false
     }
 
-    private func title(at offset: Int) -> String {
-        guard !options.isEmpty else { return "—" }
-        let index = selectedIndex + offset
-        guard options.indices.contains(index) else { return "" }
-        return options[index].title
-    }
-
-    private func opacity(for offset: Int) -> Double {
-        let position = CGFloat(offset) + wheelOffset / HoverWheelRules.rowHeight
-        let distance = abs(position)
-        if distance <= 1 {
-            return 1 - Double(distance) * 0.42
-        }
-        return max(0.16, 0.58 - Double(distance - 1) * 0.34)
-    }
-
-    private func step(_ delta: Int) {
-        guard !options.isEmpty, delta != 0 else { return }
-        let nextIndex = min(max(selectedIndex + delta, 0), options.count - 1)
-        guard nextIndex != selectedIndex else { return }
-        var transaction = Transaction()
-        transaction.animation = nil
-        withTransaction(transaction) {
-            selection = options[nextIndex].value
-            wheelOffset = delta > 0
-                ? -HoverWheelRules.rowHeight
-                : HoverWheelRules.rowHeight
-        }
-        withAnimation(.interactiveSpring(response: 0.24, dampingFraction: 0.86)) {
-            wheelOffset = 0
+    private func scrollCompactField(_ delta: CGFloat) {
+        guard !isEditing else { return }
+        setExpanded(true)
+        compactScrollOffset += delta
+        while abs(compactScrollOffset) >= HoverWheelRules.rowHeight {
+            let direction = compactScrollOffset > 0 ? -1 : 1
+            onStep(direction)
+            compactScrollOffset += CGFloat(direction) * HoverWheelRules.rowHeight
         }
     }
 
-    private func scrollContinuously(_ delta: CGFloat) {
-        guard !options.isEmpty, delta != 0 else { return }
-        let position = HoverWheelRules.continuousPosition(
-            currentIndex: selectedIndex,
-            currentOffset: wheelOffset,
-            delta: delta,
-            count: options.count,
-            wraps: false
-        )
-
-        var transaction = Transaction()
-        transaction.animation = nil
-        withTransaction(transaction) {
-            selection = options[position.index].value
-            wheelOffset = position.offset
+    private func finishCompactScroll() {
+        if abs(compactScrollOffset) > HoverWheelRules.rowHeight / 2 {
+            onStep(compactScrollOffset > 0 ? -1 : 1)
         }
+        compactScrollOffset = 0
     }
 
-    private func finishContinuousScroll() {
-        guard !options.isEmpty else { return }
-        let position = HoverWheelRules.snappedPosition(
-            currentIndex: selectedIndex,
-            currentOffset: wheelOffset,
-            count: options.count,
-            wraps: false
-        )
-        selection = options[position.index].value
-        wheelOffset = position.offset
-        withAnimation(.interactiveSpring(response: 0.26, dampingFraction: 0.88)) {
-            wheelOffset = 0
-        }
+    private func handleHover(_ hovering: Bool, panel: Bool) {
+        if panel { panelHovered = hovering } else { fieldHovered = hovering }
+        scheduleHoverChange()
     }
 
-    private func handleHover(_ hovering: Bool) {
-        if hovering {
-            collapseWorkItem?.cancel()
+    private func setInteracting(_ interacting: Bool) {
+        isInteracting = interacting
+        scheduleHoverChange()
+    }
+
+    private func scheduleHoverChange() {
+        cancelScheduledChanges()
+        // A drag can leave the small popup; keep it mounted until release/cancellation.
+        guard !isEditing, !isInteracting else { return }
+        if fieldHovered || panelHovered {
             guard !isExpanded else { return }
-            expansionWorkItem?.cancel()
-            let workItem = DispatchWorkItem { setExpanded(true) }
-            expansionWorkItem = workItem
-            DispatchQueue.main.asyncAfter(
-                deadline: .now() + HoverWheelRules.expansionDelay,
-                execute: workItem
-            )
+            let work = DispatchWorkItem { setExpanded(true) }
+            expansionWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + HoverWheelRules.expansionDelay, execute: work)
         } else {
-            expansionWorkItem?.cancel()
-            guard isExpanded else { return }
-            collapseWorkItem?.cancel()
-            let workItem = DispatchWorkItem { setExpanded(false) }
-            collapseWorkItem = workItem
-            DispatchQueue.main.asyncAfter(
-                deadline: .now() + HoverWheelRules.collapseDelay,
-                execute: workItem
-            )
+            let work = DispatchWorkItem { setExpanded(false) }
+            collapseWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + HoverWheelRules.collapseDelay, execute: work)
         }
     }
 
     private func setExpanded(_ expanded: Bool) {
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
-            isExpanded = expanded
-        }
+        guard !isEditing || !expanded else { return }
+        cancelScheduledChanges()
+        withAnimation(.easeOut(duration: 0.12)) { isExpanded = expanded }
     }
 
     private func cancelScheduledChanges() {
         expansionWorkItem?.cancel()
         collapseWorkItem?.cancel()
+    }
+}
+
+struct CompactHoverWheelPicker<Value: Hashable>: View {
+    @Binding private var selection: Value
+    private let options: [HoverWheelOption<Value>]
+    private let compactWidth: CGFloat
+    private let accessibilityLabel: String
+    private let compactTitle: String?
+    private let panelAlignment: Alignment
+    private let onSelectionChange: () -> Void
+
+    init(selection: Binding<Value>, options: [HoverWheelOption<Value>], compactWidth: CGFloat = 126,
+         accessibilityLabel: String, compactTitle: String? = nil, panelAlignment: Alignment = .center,
+         onSelectionChange: @escaping () -> Void = {}) {
+        self._selection = selection
+        self.options = options
+        self.compactWidth = compactWidth
+        self.accessibilityLabel = accessibilityLabel
+        self.compactTitle = compactTitle
+        self.panelAlignment = panelAlignment
+        self.onSelectionChange = onSelectionChange
+    }
+
+    var body: some View {
+        HoverWheelField(
+            title: compactTitle ?? selectedTitle, compactWidth: compactWidth,
+            panelWidth: panelWidth, panelAlignment: panelAlignment, accessibilityLabel: accessibilityLabel,
+            exactValue: { (selection as? Int).map(String.init) ?? selectedTitle }, exactHint: "Enter a listed value",
+            onExactSubmit: { text in
+                guard let value = HoverWheelRules.exactOption(text, options: options) else { return false }
+                // The custom-deadline picker also selects its range when edited precisely.
+                onSelectionChange()
+                selection = value
+                return true
+            },
+            onStep: step
+        ) { edit, dismiss, interacting in
+            ContinuousIntegerWheelColumn(
+                value: Binding(get: { selectedIndex }, set: { if options.indices.contains($0) { select(options[$0].value) } }),
+                range: 0...max(options.count - 1, 0), wraps: false, width: panelWidth - 16,
+                accessibilityLabel: accessibilityLabel, title: { options.indices.contains($0) ? options[$0].title : "—" },
+                onPreciseEdit: edit, onDismiss: dismiss, onInteractionChange: interacting
+            )
+        }
+    }
+
+    private var selectedIndex: Int { options.firstIndex { $0.value == selection } ?? 0 }
+    private var selectedTitle: String { options.first { $0.value == selection }?.title ?? options.first?.title ?? "—" }
+    private var panelWidth: CGFloat {
+        // Single-value counters stay small; longer labels retain their full text.
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
+        return max(86, ceil(options.map { ($0.title as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0) + 20)
+    }
+    private func select(_ value: Value) {
+        guard selection != value else { return }
+        onSelectionChange()
+        selection = value
+    }
+    private func step(_ delta: Int) {
+        guard !options.isEmpty else { return }
+        select(options[min(max(selectedIndex + delta, 0), options.count - 1)].value)
     }
 }
 
 struct CompactHoverTimeWheel: View {
     @Binding private var minutesSinceMidnight: Int
-
     private let compactWidth: CGFloat
     private let accessibilityLabel: String
 
-    @State private var isExpanded = false
-    @State private var expansionWorkItem: DispatchWorkItem?
-    @State private var collapseWorkItem: DispatchWorkItem?
-
-    init(
-        minutesSinceMidnight: Binding<Int>,
-        compactWidth: CGFloat = 96,
-        accessibilityLabel: String
-    ) {
+    init(minutesSinceMidnight: Binding<Int>, compactWidth: CGFloat = 96, accessibilityLabel: String) {
         self._minutesSinceMidnight = minutesSinceMidnight
         self.compactWidth = compactWidth
         self.accessibilityLabel = accessibilityLabel
     }
 
+    init(date: Binding<Date>, calendar: Calendar = .autoupdatingCurrent,
+         compactWidth: CGFloat = 96, accessibilityLabel: String) {
+        self.init(minutesSinceMidnight: Binding(
+            get: { calendar.component(.hour, from: date.wrappedValue) * 60 + calendar.component(.minute, from: date.wrappedValue) },
+            set: { minutes in
+                let normalized = HoverWheelRules.normalizedMinutesSinceMidnight(minutes)
+                if let value = calendar.date(bySettingHour: normalized / 60, minute: normalized % 60,
+                    second: calendar.component(.second, from: date.wrappedValue), of: date.wrappedValue) {
+                    date.wrappedValue = value
+                }
+            }
+        ), compactWidth: compactWidth, accessibilityLabel: accessibilityLabel)
+    }
+
     var body: some View {
-        Button {
-            setExpanded(!isExpanded)
-        } label: {
-            HStack(spacing: 6) {
-                Text(formattedTime)
-                    .monospacedDigit()
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundColor(.textSecondary)
-            }
-            .font(.system(size: 14, weight: .medium, design: .rounded))
-            .foregroundColor(.textPrimary)
-            .frame(width: compactWidth, height: 30)
-            .background(Color.textSecondary.opacity(0.10))
-            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(Color.borderColor, lineWidth: 1)
-            )
-        }
-        .buttonStyle(.plain)
-        .overlay {
-            if isExpanded {
-                timePanel
-                    .transition(
-                        .opacity.combined(
-                            with: .scale(scale: 0.88, anchor: .center)
-                        )
-                    )
-                    .zIndex(200)
+        HoverWheelField(
+            title: formattedTime, compactWidth: compactWidth, panelWidth: 108,
+            accessibilityLabel: accessibilityLabel, exactValue: { formattedTime }, exactHint: "HH:mm (24-hour time)",
+            onExactSubmit: { text in
+                guard let value = HoverWheelRules.exactTimeMinutes(text) else { return false }
+                minutesSinceMidnight = value
+                return true
+            },
+            onStep: { minutesSinceMidnight = HoverWheelRules.normalizedMinutesSinceMidnight(normalizedMinutes + $0) }
+        ) { edit, dismiss, interacting in
+            HStack(spacing: 2) {
+                ContinuousIntegerWheelColumn(value: hourBinding, range: 0...23, wraps: true, width: 34,
+                    accessibilityLabel: "\(accessibilityLabel) hours", title: { String(format: "%02d", $0) }, onPreciseEdit: edit, onDismiss: dismiss, onInteractionChange: interacting)
+                Text(":").font(.system(size: 11, weight: .semibold)).frame(width: 8)
+                ContinuousIntegerWheelColumn(value: minuteBinding, range: 0...59, wraps: true, width: 34,
+                    accessibilityLabel: "\(accessibilityLabel) minutes", title: { String(format: "%02d", $0) }, onPreciseEdit: edit, onDismiss: dismiss, onInteractionChange: interacting)
             }
         }
-        .frame(width: compactWidth, height: 30)
-        .zIndex(isExpanded ? 200 : 0)
-        .onHover(perform: handleHover)
-        .onDisappear(perform: cancelScheduledChanges)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityLabel)
-        .accessibilityValue(formattedTime)
     }
 
-    private var timePanel: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.textSecondary.opacity(0.13))
-                .frame(height: 30)
-                .padding(.horizontal, 8)
-
-            HStack(spacing: 0) {
-                ContinuousIntegerWheelColumn(
-                    value: hourBinding,
-                    range: 0...23,
-                    wraps: true,
-                    width: 67,
-                    title: { String(format: "%02d", $0) }
-                )
-                Text(":")
-                    .font(.system(size: 16, weight: .bold, design: .rounded))
-                    .foregroundColor(.textPrimary)
-                    .frame(width: 14)
-                ContinuousIntegerWheelColumn(
-                    value: minuteBinding,
-                    range: 0...59,
-                    wraps: true,
-                    width: 67,
-                    title: { String(format: "%02d", $0) }
-                )
-            }
-        }
-        .frame(width: 164, height: 148)
-        .background(Color.cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.borderColor, lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.28), radius: 14, x: 0, y: 8)
-        .mask(
-            LinearGradient(
-                colors: [.clear, .black, .black, .black, .clear],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
-        .onHover(perform: handleHover)
-    }
-
-    private var normalizedMinutes: Int {
-        HoverWheelRules.normalizedMinutesSinceMidnight(minutesSinceMidnight)
-    }
-
-    private var hour: Int { normalizedMinutes / 60 }
-    private var minute: Int { normalizedMinutes % 60 }
-    private var formattedTime: String { String(format: "%02d:%02d", hour, minute) }
-
+    private var normalizedMinutes: Int { HoverWheelRules.normalizedMinutesSinceMidnight(minutesSinceMidnight) }
+    private var formattedTime: String { String(format: "%02d:%02d", normalizedMinutes / 60, normalizedMinutes % 60) }
     private var hourBinding: Binding<Int> {
-        Binding(
-            get: { hour },
-            set: { minutesSinceMidnight = $0 * 60 + minute }
-        )
+        Binding(get: { normalizedMinutes / 60 }, set: { minutesSinceMidnight = $0 * 60 + normalizedMinutes % 60 })
     }
-
     private var minuteBinding: Binding<Int> {
-        Binding(
-            get: { minute },
-            set: { minutesSinceMidnight = hour * 60 + $0 }
-        )
-    }
-
-    private func handleHover(_ hovering: Bool) {
-        if hovering {
-            collapseWorkItem?.cancel()
-            guard !isExpanded else { return }
-            expansionWorkItem?.cancel()
-            let workItem = DispatchWorkItem { setExpanded(true) }
-            expansionWorkItem = workItem
-            DispatchQueue.main.asyncAfter(
-                deadline: .now() + HoverWheelRules.expansionDelay,
-                execute: workItem
-            )
-        } else {
-            expansionWorkItem?.cancel()
-            guard isExpanded else { return }
-            collapseWorkItem?.cancel()
-            let workItem = DispatchWorkItem { setExpanded(false) }
-            collapseWorkItem = workItem
-            DispatchQueue.main.asyncAfter(
-                deadline: .now() + HoverWheelRules.collapseDelay,
-                execute: workItem
-            )
-        }
-    }
-
-    private func setExpanded(_ expanded: Bool) {
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
-            isExpanded = expanded
-        }
-    }
-
-    private func cancelScheduledChanges() {
-        expansionWorkItem?.cancel()
-        collapseWorkItem?.cancel()
+        Binding(get: { normalizedMinutes % 60 }, set: { minutesSinceMidnight = normalizedMinutes / 60 * 60 + $0 })
     }
 }
 
 struct CompactHoverDateWheel: View {
     @Binding private var date: Date
-
     private let calendar: Calendar
     private let yearRange: ClosedRange<Int>
+    private let minimumDate: Date?
     private let compactWidth: CGFloat
     private let accessibilityLabel: String
+    private let compactTitle: String?
+    private let panelAlignment: Alignment
 
-    @State private var isExpanded = false
-    @State private var expansionWorkItem: DispatchWorkItem?
-    @State private var collapseWorkItem: DispatchWorkItem?
-
-    init(
-        date: Binding<Date>,
-        calendar: Calendar = .autoupdatingCurrent,
-        compactWidth: CGFloat = 132,
-        accessibilityLabel: String
-    ) {
+    init(date: Binding<Date>, calendar: Calendar = .autoupdatingCurrent, minimumDate: Date? = nil,
+         compactWidth: CGFloat = 132, accessibilityLabel: String, compactTitle: String? = nil, panelAlignment: Alignment = .trailing) {
         self._date = date
         self.calendar = calendar
+        self.minimumDate = minimumDate.map { calendar.startOfDay(for: $0) }
         let currentYear = calendar.component(.year, from: Date())
         let selectedYear = calendar.component(.year, from: date.wrappedValue)
         self.yearRange = min(currentYear, selectedYear)...max(currentYear + 20, selectedYear)
         self.compactWidth = compactWidth
         self.accessibilityLabel = accessibilityLabel
+        self.compactTitle = compactTitle
+        self.panelAlignment = panelAlignment
     }
 
     var body: some View {
-        Button {
-            setExpanded(!isExpanded)
-        } label: {
-            HStack(spacing: 6) {
-                Text(date.formatted(date: .numeric, time: .omitted))
-                    .lineLimit(1)
-                    .monospacedDigit()
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundColor(.textSecondary)
+        HoverWheelField(
+            title: compactTitle ?? date.formatted(date: .numeric, time: .omitted), compactWidth: compactWidth,
+            panelWidth: panelWidth, panelAlignment: panelAlignment, accessibilityLabel: accessibilityLabel,
+            exactValue: { HoverWheelRules.exactDateTitle(date, calendar: calendar) }, exactHint: "YYYY-MM-DD",
+            onExactSubmit: { text in
+                guard let value = HoverWheelRules.exactDate(text, preserving: date, calendar: calendar),
+                      minimumDate.map({ value >= $0 }) ?? true else { return false }
+                date = value
+                return true
+            },
+            onStep: { delta in
+                if let next = calendar.date(byAdding: .day, value: delta, to: date) { updateDate(next) }
             }
-            .font(.system(size: 13, weight: .medium, design: .rounded))
-            .foregroundColor(.textPrimary)
-            .frame(width: compactWidth, height: 30)
-            .background(Color.textSecondary.opacity(0.10))
-            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(Color.borderColor, lineWidth: 1)
-            )
-        }
-        .buttonStyle(.plain)
-        .overlay {
-            if isExpanded {
-                datePanel
-                    .transition(
-                        .opacity.combined(
-                            with: .scale(scale: 0.88, anchor: .center)
-                        )
-                    )
-                    .zIndex(200)
+        ) { edit, dismiss, interacting in
+            HStack(spacing: 4) {
+                ContinuousIntegerWheelColumn(value: monthBinding, range: 1...12, wraps: false, width: monthWidth,
+                    accessibilityLabel: "\(accessibilityLabel) month", title: { calendar.shortMonthSymbols[$0 - 1] }, onPreciseEdit: edit, onDismiss: dismiss, onInteractionChange: interacting)
+                ContinuousIntegerWheelColumn(value: dayBinding, range: dayRange, wraps: false, width: 34,
+                    accessibilityLabel: "\(accessibilityLabel) day", title: { "\($0)" }, onPreciseEdit: edit, onDismiss: dismiss, onInteractionChange: interacting)
+                ContinuousIntegerWheelColumn(value: yearBinding, range: yearRange, wraps: false, width: 49,
+                    accessibilityLabel: "\(accessibilityLabel) year", title: { "\($0)" }, onPreciseEdit: edit, onDismiss: dismiss, onInteractionChange: interacting)
             }
         }
-        .frame(width: compactWidth, height: 30)
-        .zIndex(isExpanded ? 200 : 0)
-        .onHover(perform: handleHover)
-        .onDisappear(perform: cancelScheduledChanges)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityLabel)
-        .accessibilityValue(date.formatted(date: .long, time: .omitted))
     }
 
-    private var datePanel: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.textSecondary.opacity(0.13))
-                .frame(height: 30)
-                .padding(.horizontal, 8)
-
-            HStack(spacing: 2) {
-                ContinuousIntegerWheelColumn(
-                    value: monthBinding,
-                    range: 1...12,
-                    wraps: false,
-                    width: 54,
-                    title: { String(format: "%02d", $0) }
-                )
-                Text("/")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(.textSecondary)
-                ContinuousIntegerWheelColumn(
-                    value: dayBinding,
-                    range: dayRange,
-                    wraps: false,
-                    width: 54,
-                    title: { String(format: "%02d", $0) }
-                )
-                Text("/")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(.textSecondary)
-                ContinuousIntegerWheelColumn(
-                    value: yearBinding,
-                    range: yearRange,
-                    wraps: false,
-                    width: 76,
-                    title: { "\($0)" }
-                )
-            }
-        }
-        .frame(width: 250, height: 148)
-        .background(Color.cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.borderColor, lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.28), radius: 14, x: 0, y: 8)
-        .mask(
-            LinearGradient(
-                colors: [.clear, .black, .black, .black, .clear],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
-        .onHover(perform: handleHover)
+    private var monthWidth: CGFloat {
+        let font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+        return max(45, ceil(calendar.shortMonthSymbols.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0) + 4)
     }
-
-    private var components: DateComponents {
-        calendar.dateComponents([.year, .month, .day], from: date)
-    }
-
-    private var dayRange: ClosedRange<Int> {
-        1...(calendar.range(of: .day, in: .month, for: date)?.count ?? 28)
-    }
-
+    private var panelWidth: CGFloat { 184 + max(0, monthWidth - 45) }
+    private var components: DateComponents { calendar.dateComponents([.year, .month, .day], from: date) }
+    private var dayRange: ClosedRange<Int> { 1...(calendar.range(of: .day, in: .month, for: date)?.count ?? 28) }
+    private func updateDate(_ value: Date) { date = minimumDate.map { max(value, $0) } ?? value }
     private var monthBinding: Binding<Int> {
-        Binding(
-            get: { components.month ?? 1 },
-            set: {
-                date = HoverWheelRules.replacingDateComponents(
-                    in: date,
-                    month: $0,
-                    calendar: calendar
-                )
-            }
-        )
+        Binding(get: { components.month ?? 1 }, set: { updateDate(HoverWheelRules.replacingDateComponents(in: date, month: $0, calendar: calendar)) })
     }
-
     private var dayBinding: Binding<Int> {
-        Binding(
-            get: { components.day ?? 1 },
-            set: {
-                date = HoverWheelRules.replacingDateComponents(
-                    in: date,
-                    day: $0,
-                    calendar: calendar
-                )
-            }
-        )
+        Binding(get: { components.day ?? 1 }, set: { updateDate(HoverWheelRules.replacingDateComponents(in: date, day: $0, calendar: calendar)) })
     }
-
     private var yearBinding: Binding<Int> {
-        Binding(
-            get: { components.year ?? yearRange.lowerBound },
-            set: {
-                date = HoverWheelRules.replacingDateComponents(
-                    in: date,
-                    year: $0,
-                    calendar: calendar
-                )
-            }
-        )
-    }
-
-    private func handleHover(_ hovering: Bool) {
-        if hovering {
-            collapseWorkItem?.cancel()
-            guard !isExpanded else { return }
-            expansionWorkItem?.cancel()
-            let workItem = DispatchWorkItem { setExpanded(true) }
-            expansionWorkItem = workItem
-            DispatchQueue.main.asyncAfter(
-                deadline: .now() + HoverWheelRules.expansionDelay,
-                execute: workItem
-            )
-        } else {
-            expansionWorkItem?.cancel()
-            guard isExpanded else { return }
-            collapseWorkItem?.cancel()
-            let workItem = DispatchWorkItem { setExpanded(false) }
-            collapseWorkItem = workItem
-            DispatchQueue.main.asyncAfter(
-                deadline: .now() + HoverWheelRules.collapseDelay,
-                execute: workItem
-            )
-        }
-    }
-
-    private func setExpanded(_ expanded: Bool) {
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
-            isExpanded = expanded
-        }
-    }
-
-    private func cancelScheduledChanges() {
-        expansionWorkItem?.cancel()
-        collapseWorkItem?.cancel()
+        Binding(get: { components.year ?? yearRange.lowerBound }, set: { updateDate(HoverWheelRules.replacingDateComponents(in: date, year: $0, calendar: calendar)) })
     }
 }
 
 struct CompactHoverDurationWheel: View {
     @Binding private var totalMinutes: Int
-
-    enum LabelStyle {
-        case leadTime
-        case duration
-    }
-
+    enum LabelStyle { case leadTime, duration }
     private let minimumMinutes: Int
     private let maximumMinutes: Int
     private let compactWidth: CGFloat
     private let accessibilityLabel: String
+    private let panelAlignment: Alignment
     private let labelStyle: LabelStyle
 
-    @State private var isExpanded = false
-    @State private var expansionWorkItem: DispatchWorkItem?
-    @State private var collapseWorkItem: DispatchWorkItem?
-
-    init(
-        totalMinutes: Binding<Int>,
-        minimumMinutes: Int = 0,
-        maximumMinutes: Int = 10_080,
-        compactWidth: CGFloat = 164,
-        labelStyle: LabelStyle = .leadTime,
-        accessibilityLabel: String
-    ) {
+    init(totalMinutes: Binding<Int>, minimumMinutes: Int = 0, maximumMinutes: Int = 10_080,
+         compactWidth: CGFloat = 164, labelStyle: LabelStyle = .leadTime,
+         accessibilityLabel: String, panelAlignment: Alignment = .center) {
         self._totalMinutes = totalMinutes
-        let normalizedMinimum = max(minimumMinutes, 0)
-        self.minimumMinutes = normalizedMinimum
-        self.maximumMinutes = max(maximumMinutes, normalizedMinimum)
+        self.minimumMinutes = max(minimumMinutes, 0)
+        self.maximumMinutes = max(maximumMinutes, max(minimumMinutes, 0))
         self.compactWidth = compactWidth
         self.labelStyle = labelStyle
         self.accessibilityLabel = accessibilityLabel
+        self.panelAlignment = panelAlignment
     }
 
     var body: some View {
-        Button {
-            setExpanded(!isExpanded)
-        } label: {
-            HStack(spacing: 6) {
-                Text(compactTitle)
-                    .lineLimit(1)
-                    .monospacedDigit()
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundColor(.textSecondary)
-            }
-            .font(.system(size: 13, weight: .medium, design: .rounded))
-            .foregroundColor(.textPrimary)
-            .frame(width: compactWidth, height: 30)
-            .background(Color.textSecondary.opacity(0.10))
-            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(Color.borderColor, lineWidth: 1)
-            )
-        }
-        .buttonStyle(.plain)
-        .overlay {
-            if isExpanded {
-                durationPanel
-                    .transition(
-                        .opacity.combined(
-                            with: .scale(scale: 0.88, anchor: .center)
-                        )
-                    )
-                    .zIndex(200)
+        HoverWheelField(
+            title: compactTitle, compactWidth: compactWidth, panelWidth: 144,
+            panelAlignment: panelAlignment, accessibilityLabel: accessibilityLabel,
+            exactValue: { "\(boundedMinutes)" }, exactHint: "Whole minutes: \(minimumMinutes)–\(maximumMinutes)",
+            onExactSubmit: { text in
+                guard let value = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+                      (minimumMinutes...maximumMinutes).contains(value) else { return false }
+                totalMinutes = value
+                return true
+            },
+            onStep: { totalMinutes = min(max(boundedMinutes + $0, minimumMinutes), maximumMinutes) }
+        ) { edit, dismiss, interacting in
+            HStack(spacing: 2) {
+                ContinuousIntegerWheelColumn(value: hoursBinding, range: (minimumMinutes / 60)...(maximumMinutes / 60),
+                    wraps: false, width: 34, accessibilityLabel: "\(accessibilityLabel) hours", title: { "\($0)" }, onPreciseEdit: edit, onDismiss: dismiss, onInteractionChange: interacting)
+                Text("hr").font(.system(size: 11, weight: .semibold)).frame(width: 16)
+                ContinuousIntegerWheelColumn(value: minutesBinding, range: minuteRange, wraps: false, width: 34,
+                    accessibilityLabel: "\(accessibilityLabel) minutes", title: { String(format: "%02d", $0) }, onPreciseEdit: edit, onDismiss: dismiss, onInteractionChange: interacting)
+                Text("min").font(.system(size: 11, weight: .semibold)).frame(width: 22)
             }
         }
-        .frame(width: compactWidth, height: 30)
-        .zIndex(isExpanded ? 200 : 0)
-        .onHover(perform: handleHover)
-        .onDisappear(perform: cancelScheduledChanges)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityLabel)
-        .accessibilityValue(compactTitle)
     }
 
-    private var durationPanel: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.textSecondary.opacity(0.13))
-                .frame(height: 30)
-                .padding(.horizontal, 8)
-
-            HStack(spacing: 4) {
-                ContinuousIntegerWheelColumn(
-                    value: hoursBinding,
-                    range: (minimumMinutes / 60)...(maximumMinutes / 60),
-                    wraps: false,
-                    width: 58,
-                    title: { "\($0)" }
-                )
-                Text("hr")
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .foregroundColor(.textPrimary)
-                    .frame(width: 20)
-
-                ContinuousIntegerWheelColumn(
-                    value: minutesBinding,
-                    range: minuteRange,
-                    wraps: false,
-                    width: 52,
-                    title: { String(format: "%02d", $0) }
-                )
-                Text("min")
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .foregroundColor(.textPrimary)
-                    .frame(width: 26)
-            }
-        }
-        .frame(width: 214, height: 148)
-        .background(Color.cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.borderColor, lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.28), radius: 14, x: 0, y: 8)
-        .mask(
-            LinearGradient(
-                colors: [.clear, .black, .black, .black, .clear],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
-        .onHover(perform: handleHover)
-    }
-
-    private var boundedMinutes: Int {
-        min(max(totalMinutes, minimumMinutes), maximumMinutes)
-    }
-
+    private var boundedMinutes: Int { min(max(totalMinutes, minimumMinutes), maximumMinutes) }
     private var hours: Int { boundedMinutes / 60 }
     private var minutes: Int { boundedMinutes % 60 }
     private var compactTitle: String {
         switch labelStyle {
-        case .leadTime:
-            return HoverWheelRules.leadTimeTitle(minutes: boundedMinutes)
-        case .duration:
-            return HoverWheelRules.durationTitle(minutes: boundedMinutes)
+        case .leadTime: return HoverWheelRules.leadTimeTitle(minutes: boundedMinutes)
+        case .duration: return HoverWheelRules.durationTitle(minutes: boundedMinutes)
         }
     }
     private var minuteRange: ClosedRange<Int> {
-        let lowerBound = hours == minimumMinutes / 60 ? minimumMinutes % 60 : 0
-        let upperBound = hours == maximumMinutes / 60 ? maximumMinutes % 60 : 59
-        return lowerBound...max(lowerBound, upperBound)
+        let lower = hours == minimumMinutes / 60 ? minimumMinutes % 60 : 0
+        let upper = hours == maximumMinutes / 60 ? maximumMinutes % 60 : 59
+        return lower...max(lower, upper)
     }
-
     private var hoursBinding: Binding<Int> {
-        Binding(
-            get: { hours },
-            set: { newHours in
-                totalMinutes = min(
-                    max(newHours * 60 + minutes, minimumMinutes),
-                    maximumMinutes
-                )
-            }
-        )
+        Binding(get: { hours }, set: { totalMinutes = min(max($0 * 60 + minutes, minimumMinutes), maximumMinutes) })
     }
-
     private var minutesBinding: Binding<Int> {
-        Binding(
-            get: { minutes },
-            set: { newMinutes in
-                totalMinutes = min(
-                    max(hours * 60 + newMinutes, minimumMinutes),
-                    maximumMinutes
-                )
-            }
-        )
-    }
-
-    private func handleHover(_ hovering: Bool) {
-        if hovering {
-            collapseWorkItem?.cancel()
-            guard !isExpanded else { return }
-            expansionWorkItem?.cancel()
-            let workItem = DispatchWorkItem { setExpanded(true) }
-            expansionWorkItem = workItem
-            DispatchQueue.main.asyncAfter(
-                deadline: .now() + HoverWheelRules.expansionDelay,
-                execute: workItem
-            )
-        } else {
-            expansionWorkItem?.cancel()
-            guard isExpanded else { return }
-            collapseWorkItem?.cancel()
-            let workItem = DispatchWorkItem { setExpanded(false) }
-            collapseWorkItem = workItem
-            DispatchQueue.main.asyncAfter(
-                deadline: .now() + HoverWheelRules.collapseDelay,
-                execute: workItem
-            )
-        }
-    }
-
-    private func setExpanded(_ expanded: Bool) {
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
-            isExpanded = expanded
-        }
-    }
-
-    private func cancelScheduledChanges() {
-        expansionWorkItem?.cancel()
-        collapseWorkItem?.cancel()
+        Binding(get: { minutes }, set: { totalMinutes = min(max(hours * 60 + $0, minimumMinutes), maximumMinutes) })
     }
 }
 
@@ -971,16 +638,21 @@ private struct ContinuousIntegerWheelColumn: View {
     let range: ClosedRange<Int>
     let wraps: Bool
     let width: CGFloat
+    let accessibilityLabel: String
     let title: (Int) -> String
-
+    let onPreciseEdit: () -> Void
+    let onDismiss: () -> Void
+    let onInteractionChange: (Bool) -> Void
     @State private var wheelOffset: CGFloat = 0
+    @State private var dragStart: Int?
+    @State private var dragPosition: HoverWheelPosition?
 
     var body: some View {
         ZStack {
             VStack(spacing: 0) {
                 ForEach(HoverWheelRules.visibleRowOffsets, id: \.self) { rowOffset in
                     Text(titleForRow(rowOffset))
-                        .font(.system(size: 17, weight: .semibold, design: .rounded))
+                        .font(.system(size: 15, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .foregroundColor(.textPrimary)
                         .opacity(opacity(for: rowOffset))
@@ -988,118 +660,181 @@ private struct ContinuousIntegerWheelColumn: View {
                         .frame(height: HoverWheelRules.rowHeight)
                 }
             }
-            .offset(y: wheelOffset)
+            .offset(y: dragPosition?.offset ?? wheelOffset)
+            .frame(height: HoverWheelRules.contentHeight)
+            .clipped()
+            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.12),
+                .init(color: .black, location: 0.88), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
 
             ContinuousScrollWheelCaptureView(
-                onScroll: scrollContinuously,
-                onScrollEnded: finishContinuousScroll
+                onScroll: scrollContinuously, onScrollEnded: finishContinuousScroll,
+                onClick: onPreciseEdit, onStep: step, onCancel: onDismiss,
+                onDrag: previewDrag, onDragEnded: finishDrag, onDragCancelled: cancelDrag
             )
-            .contentShape(Rectangle())
+            .accessibilityHidden(true)
         }
-        .frame(width: width, height: 148)
+        .frame(width: width, height: HoverWheelRules.contentHeight)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue(title(value))
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: step(1)
+            case .decrement: step(-1)
+            @unknown default: break
+            }
+        }
+        .accessibilityAction(named: Text("Edit exact value"), onPreciseEdit)
+        .onDisappear { cancelDrag(); wheelOffset = 0 }
     }
 
     private var count: Int { range.upperBound - range.lowerBound + 1 }
-    private var selectedIndex: Int {
-        min(max(value - range.lowerBound, 0), count - 1)
-    }
-
+    private var selectedIndex: Int { min(max(value - range.lowerBound, 0), count - 1) }
     private func titleForRow(_ offset: Int) -> String {
-        let rawIndex = selectedIndex + offset
-        let index: Int
-        if wraps {
-            index = HoverWheelRules.wrappedIndex(rawIndex, count: count)
-        } else {
-            guard (0..<count).contains(rawIndex) else { return "" }
-            index = rawIndex
-        }
-        return title(range.lowerBound + index)
+        let raw = (dragPosition?.index ?? selectedIndex) + offset
+        guard wraps || (0..<count).contains(raw) else { return "" }
+        return title(range.lowerBound + (wraps ? HoverWheelRules.wrappedIndex(raw, count: count) : raw))
     }
-
     private func opacity(for offset: Int) -> Double {
-        let position = CGFloat(offset) + wheelOffset / HoverWheelRules.rowHeight
-        let distance = abs(position)
-        if distance <= 1 {
-            return 1 - Double(distance) * 0.42
-        }
-        return max(0.16, 0.58 - Double(distance - 1) * 0.34)
+        let distance = abs(CGFloat(offset) + (dragPosition?.offset ?? wheelOffset) / HoverWheelRules.rowHeight)
+        return max(0.16, 1 - Double(distance) * 0.48)
     }
-
+    private func step(_ delta: Int) {
+        let index = wraps ? HoverWheelRules.wrappedIndex(selectedIndex + delta, count: count) : min(max(selectedIndex + delta, 0), count - 1)
+        value = range.lowerBound + index
+        wheelOffset = 0
+    }
     private func scrollContinuously(_ delta: CGFloat) {
-        guard delta != 0 else { return }
-        let position = HoverWheelRules.continuousPosition(
-            currentIndex: selectedIndex,
-            currentOffset: wheelOffset,
-            delta: delta,
-            count: count,
-            wraps: wraps
-        )
+        guard delta != 0, dragStart == nil else { return }
+        let position = HoverWheelRules.continuousPosition(currentIndex: selectedIndex, currentOffset: wheelOffset,
+            delta: delta, count: count, wraps: wraps)
         var transaction = Transaction()
         transaction.animation = nil
-        withTransaction(transaction) {
-            value = range.lowerBound + position.index
-            wheelOffset = position.offset
-        }
+        withTransaction(transaction) { value = range.lowerBound + position.index; wheelOffset = position.offset }
     }
-
     private func finishContinuousScroll() {
-        let position = HoverWheelRules.snappedPosition(
-            currentIndex: selectedIndex,
-            currentOffset: wheelOffset,
-            count: count,
-            wraps: wraps
-        )
+        guard dragStart == nil else { return }
+        let position = HoverWheelRules.snappedPosition(currentIndex: selectedIndex, currentOffset: wheelOffset, count: count, wraps: wraps)
+        value = range.lowerBound + position.index
+        wheelOffset = position.offset
+        withAnimation(.interactiveSpring(response: 0.22, dampingFraction: 0.88)) { wheelOffset = 0 }
+    }
+    private func previewDrag(_ translation: CGFloat) {
+        if dragStart == nil { dragStart = selectedIndex; wheelOffset = 0; onInteractionChange(true) }
+        let position = HoverWheelRules.continuousPosition(currentIndex: dragStart ?? selectedIndex, currentOffset: 0,
+            delta: translation, count: count, wraps: wraps)
         var transaction = Transaction()
         transaction.animation = nil
-        withTransaction(transaction) {
-            value = range.lowerBound + position.index
-            wheelOffset = position.offset
-        }
-        withAnimation(.interactiveSpring(response: 0.26, dampingFraction: 0.88)) {
-            wheelOffset = 0
-        }
+        withTransaction(transaction) { dragPosition = position }
+    }
+    private func finishDrag() {
+        guard let position = dragPosition else { return }
+        let snapped = HoverWheelRules.snappedPosition(currentIndex: position.index, currentOffset: position.offset, count: count, wraps: wraps)
+        value = range.lowerBound + snapped.index
+        dragStart = nil
+        dragPosition = nil
+        onInteractionChange(false)
+        wheelOffset = snapped.offset
+        withAnimation(.interactiveSpring(response: 0.22, dampingFraction: 0.88)) { wheelOffset = 0 }
+    }
+    private func cancelDrag() {
+        let wasDragging = dragStart != nil
+        dragStart = nil
+        dragPosition = nil
+        if wasDragging { onInteractionChange(false) }
     }
 }
 
 private struct ContinuousScrollWheelCaptureView: NSViewRepresentable {
     let onScroll: (CGFloat) -> Void
     let onScrollEnded: () -> Void
+    var onClick: () -> Void = {}
+    var onStep: (Int) -> Void = { _ in }
+    var onCancel: () -> Void = {}
+    var onDrag: ((CGFloat) -> Void)?
+    var onDragEnded: () -> Void = {}
+    var onDragCancelled: () -> Void = {}
 
     func makeNSView(context: Context) -> ContinuousScrollWheelCaptureNSView {
         let view = ContinuousScrollWheelCaptureNSView()
-        view.onScroll = onScroll
-        view.onScrollEnded = onScrollEnded
+        updateNSView(view, context: context)
         return view
     }
-
-    func updateNSView(_ nsView: ContinuousScrollWheelCaptureNSView, context: Context) {
-        nsView.onScroll = onScroll
-        nsView.onScrollEnded = onScrollEnded
+    func updateNSView(_ view: ContinuousScrollWheelCaptureNSView, context: Context) {
+        view.onScroll = onScroll
+        view.onScrollEnded = onScrollEnded
+        view.onClick = onClick
+        view.onStep = onStep
+        view.onCancel = onCancel
+        view.onDrag = onDrag
+        view.onDragEnded = onDragEnded
+        view.onDragCancelled = onDragCancelled
     }
+    static func dismantleNSView(_ view: ContinuousScrollWheelCaptureNSView, coordinator: ()) { view.cancelInteraction() }
 }
 
 private final class ContinuousScrollWheelCaptureNSView: NSView {
     var onScroll: ((CGFloat) -> Void)?
     var onScrollEnded: (() -> Void)?
+    var onClick: (() -> Void)?
+    var onStep: ((Int) -> Void)?
+    var onCancel: (() -> Void)?
+    var onDrag: ((CGFloat) -> Void)?
+    var onDragEnded: (() -> Void)?
+    var onDragCancelled: (() -> Void)?
     private var scrollEndWorkItem: DispatchWorkItem?
+    private var dragOrigin: NSPoint?
+    private var isDragging = false
 
     override var acceptsFirstResponder: Bool { true }
-
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        dragOrigin = event.locationInWindow
+        isDragging = false
+    }
+    override func mouseDragged(with event: NSEvent) {
+        guard let origin = dragOrigin, onDrag != nil else { return }
+        let delta = origin.y - event.locationInWindow.y
+        guard isDragging || abs(delta) >= 3 else { return }
+        isDragging = true
+        onDrag?(delta)
+    }
+    override func mouseUp(with event: NSEvent) {
+        guard dragOrigin != nil else { return }
+        let didDrag = isDragging
+        dragOrigin = nil
+        isDragging = false
+        if didDrag { onDragEnded?() } else { onClick?() }
+    }
+    override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 126: onStep?(1)
+        case 125: onStep?(-1)
+        case 36, 76, 49: onClick?()
+        case 53: cancelInteraction(); onCancel?(); window?.makeFirstResponder(nil)
+        default: super.keyDown(with: event)
+        }
+    }
+    override func resignFirstResponder() -> Bool { cancelInteraction(); return super.resignFirstResponder() }
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { cancelInteraction() }
+        super.viewWillMove(toWindow: newWindow)
+    }
     override func scrollWheel(with event: NSEvent) {
-        let multiplier: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 10
-        let delta = event.scrollingDeltaY * multiplier
+        let delta = event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : 10)
         guard delta != 0 else { return }
-
         onScroll?(delta)
         scrollEndWorkItem?.cancel()
-        let workItem = DispatchWorkItem { [weak self] in
-            self?.onScrollEnded?()
-        }
-        scrollEndWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.11, execute: workItem)
+        let work = DispatchWorkItem { [weak self] in self?.onScrollEnded?() }
+        scrollEndWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.11, execute: work)
     }
-
-    deinit {
+    func cancelInteraction() {
         scrollEndWorkItem?.cancel()
+        if isDragging { onDragCancelled?() }
+        dragOrigin = nil
+        isDragging = false
     }
+    deinit { scrollEndWorkItem?.cancel() }
 }

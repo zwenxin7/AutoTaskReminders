@@ -37,15 +37,17 @@ struct SchedulerSnapshot: Codable, Equatable {
         self.habitSkippedTodayIDs = habitSkippedTodayIDs
     }
 
-    /// Applies forward-compatible hygiene and clears only state whose meaning is limited
-    /// to a local calendar day. Interval throttles and the classification queue survive a
-    /// date rollover because they are based on absolute timestamps or durable work intent.
+/// Applies forward-compatible hygiene and clears only state whose meaning is limited
+/// to a local calendar day. Task snoozes, interval throttles, and the classification
+/// queue survive a date rollover because they use absolute timestamps.
     mutating func normalize(for now: Date, calendar: Calendar) {
         pendingClassificationTaskIDs = Self.uniqueNonEmptyStrings(
             pendingClassificationTaskIDs
         )
         habitSkippedTodayIDs = Self.uniqueUUIDStrings(habitSkippedTodayIDs)
-        taskSnoozeDeadlines = taskSnoozeDeadlines.filter { !$0.key.isEmpty }
+        taskSnoozeDeadlines = taskSnoozeDeadlines.filter {
+            !$0.key.isEmpty && $0.value > now
+        }
         taskLastPopupTimes = taskLastPopupTimes.filter { !$0.key.isEmpty }
         classificationSnoozeDeadlines = classificationSnoozeDeadlines.filter {
             !$0.key.isEmpty && $0.value > now
@@ -57,7 +59,6 @@ struct SchedulerSnapshot: Codable, Equatable {
 
         guard !calendar.isDate(dailyStateDate, inSameDayAs: now) else { return }
         dailyStateDate = now
-        taskSnoozeDeadlines.removeAll()
         habitSkippedTodayIDs.removeAll()
     }
 

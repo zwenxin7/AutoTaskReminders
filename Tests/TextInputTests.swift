@@ -31,7 +31,7 @@ struct TextInputTests {
 
         let panel = InteractivePanel(
             contentRect: NSRect(x: 0, y: 0, width: 360, height: 220),
-            styleMask: [.titled],
+            styleMask: [.titled, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
@@ -50,7 +50,7 @@ struct TextInputTests {
             fields[identifier] = field
         }
         panel.contentView = stack
-        panel.makeKeyAndOrderFront(nil)
+        WindowPresenter.bringToFront(panel, level: .modalPanel)
 
         assert(panel.canBecomeKey, "Text input panels should be able to become key windows")
 

@@ -26,7 +26,6 @@ struct GeneralSettingsView: View {
                             HoverWheelOption(value: $0, title: "\($0)")
                         },
                         compactWidth: 64,
-                        panelWidth: 92,
                         accessibilityLabel: "Days before deadline"
                     )
                         .accessibilityIdentifier(TextInputIdentifier.reminderDaysBeforeDeadline.rawValue)
@@ -46,13 +45,12 @@ struct GeneralSettingsView: View {
                             HoverWheelOption(value: 240, title: "Every 4 hours")
                         ],
                         compactWidth: 132,
-                        panelWidth: 156,
                         accessibilityLabel: "Reminder interval"
                     )
                 }
                 
                 HStack {
-                    Text("Snooze delay:")
+                    Text("Default snooze duration:")
                     Spacer()
                     CompactHoverWheelPicker(
                         selection: $settings.snoozeDelayMinutes,
@@ -63,7 +61,6 @@ struct GeneralSettingsView: View {
                             HoverWheelOption(value: 120, title: "2 hours")
                         ],
                         compactWidth: 118,
-                        panelWidth: 142,
                         accessibilityLabel: "Snooze delay"
                     )
                 }

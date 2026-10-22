@@ -1,11 +1,15 @@
 import SwiftUI
 
 struct TaskAlertView: View {
-    let task: TaskItem
+    @State private var task: TaskItem
     let onStart: (TaskItem) -> Bool
     let onUpdate: (TaskItem) -> Bool
-    let onSnooze: (TaskItem) -> Bool
+    let onSnooze: (TaskItem, Int) -> Bool
     let onComplete: (TaskItem) -> Bool
+    let plannedBlock: DailyPlanBlock?
+    let onReplan: (() -> Void)?
+    @State private var now = Date()
+    let onShuffle: ((String) -> TaskItem?)?
     
     @State private var priority: TaskPriority
     @State private var category: TaskCategory
@@ -15,15 +19,20 @@ struct TaskAlertView: View {
     @State private var dueDate: Date?
     @State private var dueDateHasTime: Bool
     @State private var reminderMinutesPrior: Int?
+    @State private var snoozeMinutes: Int
     @State private var saveError: String?
+    @State private var shuffleMessage: String?
     
-    init(task: TaskItem, onStart: @escaping (TaskItem) -> Bool, onUpdate: @escaping (TaskItem) -> Bool, onSnooze: @escaping (TaskItem) -> Bool, onComplete: @escaping (TaskItem) -> Bool) {
-        self.task = task
+    init(task: TaskItem, onStart: @escaping (TaskItem) -> Bool, onUpdate: @escaping (TaskItem) -> Bool, onSnooze: @escaping (TaskItem, Int) -> Bool, onComplete: @escaping (TaskItem) -> Bool, onShuffle: ((String) -> TaskItem?)? = nil, plannedBlock: DailyPlanBlock? = nil, onReplan: (() -> Void)? = nil) {
+        _task = State(initialValue: task)
         self.onStart = onStart
         self.onUpdate = onUpdate
         self.onSnooze = onSnooze
         self.onComplete = onComplete
-        let initialPriority: TaskPriority = task.category == .mustDo && task.priority == .low ? .medium : task.priority
+        self.onShuffle = onShuffle
+        self.plannedBlock = plannedBlock
+        self.onReplan = onReplan
+        let initialPriority: TaskPriority = task.priorityAssessment == nil && task.category == .mustDo && task.priority == .low ? .medium : task.priority
         _priority = State(initialValue: initialPriority)
         _category = State(initialValue: task.category)
         _durationMinutes = State(initialValue: task.durationMinutes)
@@ -32,6 +41,7 @@ struct TaskAlertView: View {
         _dueDate = State(initialValue: task.dueDate)
         _dueDateHasTime = State(initialValue: task.dueDateHasTime)
         _reminderMinutesPrior = State(initialValue: task.reminderMinutesPrior)
+        _snoozeMinutes = State(initialValue: SettingsManager.shared.settings.snoozeDelayMinutes)
     }
     
     var body: some View {
@@ -61,10 +71,16 @@ struct TaskAlertView: View {
                             .lineLimit(4)
                         HStack(spacing: Spacing.sm) {
                             Badge(text: priority.displayName, color: priorityColor)
-                            Badge(text: category.displayName, color: categoryColor)
+                            if task.priorityAssessment == nil {
+                                Badge(text: category.displayName, color: categoryColor)
+                            }
                             Badge(text: "Time Duration \(durationMinutes)m", color: .secondary)
                             Badge(text: "Difficulty \(difficulty)/10", color: .primaryOrange)
                             Badge(text: TaskRanker.shared.reminderTier(for: updatedTask()).displayName, color: tierColor)
+                        }
+                        if let plannedBlock {
+                            Label("Planned today · \(plannedBlock.startDate.formatted(date: .omitted, time: .shortened))–\(plannedBlock.endDate.formatted(date: .omitted, time: .shortened)) · \(plannedBlock.durationMinutes) min", systemImage: "calendar.badge.clock")
+                                .font(.system(size: 13, weight: .semibold)).foregroundColor(.primaryBlue)
                         }
                         if let dueDate {
                             Text(deadlineText(dueDate)).captionStyle()
@@ -73,30 +89,40 @@ struct TaskAlertView: View {
                     }
                     .cardStyle()
 
-                    HStack(alignment: .top, spacing: Spacing.xl) {
-                        VStack(alignment: .leading, spacing: Spacing.xs) {
-                            Text("Priority").captionStyle()
-                            Picker("Priority", selection: $priority) {
-                                ForEach(category.allowedPriorities, id: \.self) { value in
-                                    Text(value.displayName).tag(value)
-                                }
+                    if task.priorityAssessment != nil {
+                        PriorityMapView(assessment: $task.priorityAssessment)
+                            .onChange(of: task.priorityAssessment) { value in
+                                if let value { priority = value.priority }
                             }
-                            .labelsHidden()
-                            .pickerStyle(.segmented)
+                        if let message = TaskRanker.shared.deadlineCorrectionMessage(for: updatedTask()) {
+                            Text(message).captionStyle()
                         }
-
-                        VStack(alignment: .leading, spacing: Spacing.xs) {
-                            Text("Type").captionStyle()
-                            Picker("Type", selection: $category) {
-                                ForEach(TaskCategory.allCases, id: \.self) { value in
-                                    Text(value.displayName).tag(value)
+                    } else {
+                        HStack(alignment: .top, spacing: Spacing.xl) {
+                            VStack(alignment: .leading, spacing: Spacing.xs) {
+                                Text("Priority").captionStyle()
+                                Picker("Priority", selection: $priority) {
+                                    ForEach(category.allowedPriorities, id: \.self) { value in
+                                        Text(value.displayName).tag(value)
+                                    }
                                 }
+                                .labelsHidden()
+                                .pickerStyle(.segmented)
                             }
-                            .labelsHidden()
-                            .pickerStyle(.segmented)
-                            .onChange(of: category) { _ in
-                                if !category.allowedPriorities.contains(priority) {
-                                    priority = .medium
+
+                            VStack(alignment: .leading, spacing: Spacing.xs) {
+                                Text("Type").captionStyle()
+                                Picker("Type", selection: $category) {
+                                    ForEach(TaskCategory.allCases, id: \.self) { value in
+                                        Text(value.displayName).tag(value)
+                                    }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.segmented)
+                                .onChange(of: category) { _ in
+                                    if !category.allowedPriorities.contains(priority) {
+                                        priority = .medium
+                                    }
                                 }
                             }
                         }
@@ -107,6 +133,7 @@ struct TaskAlertView: View {
                         dueDateHasTime: $dueDateHasTime,
                         reminderMinutesPrior: $reminderMinutesPrior
                     )
+                    .id(task.id)
 
                     VStack(spacing: Spacing.sm) {
                         Text("Progress")
@@ -182,13 +209,56 @@ struct TaskAlertView: View {
 
             Divider()
 
+            HStack {
+                Picker("Snooze for", selection: $snoozeMinutes) {
+                    ForEach([5, 10, 15, 30, 60, 120, 240, 480, 1_440], id: \.self) { minutes in
+                        Text(HoverWheelRules.durationTitle(minutes: minutes)).tag(minutes)
+                    }
+                }
+                .pickerStyle(.menu)
+                .fixedSize()
+            }
+            .font(.system(size: 13, weight: .medium))
+            .padding(.top, Spacing.sm)
+
+            if let shuffleMessage {
+                Text(shuffleMessage)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(.textSecondary)
+                    .padding(.top, Spacing.sm)
+            }
+
             HStack(spacing: Spacing.lg) {
+                if let onShuffle {
+                    Button("Shuffle") {
+                        guard let nextTask = onShuffle(task.id) else {
+                            shuffleMessage = "No other task is available right now."
+                            return
+                        }
+                        task = nextTask
+                        priority = nextTask.priorityAssessment == nil && nextTask.category == .mustDo && nextTask.priority == .low
+                            ? .medium : nextTask.priority
+                        category = nextTask.category
+                        durationMinutes = nextTask.durationMinutes
+                        progress = nextTask.progress
+                        difficulty = nextTask.difficulty
+                        dueDate = nextTask.dueDate
+                        dueDateHasTime = nextTask.dueDateHasTime
+                        reminderMinutesPrior = nextTask.reminderMinutesPrior
+                        snoozeMinutes = SettingsManager.shared.settings.snoozeDelayMinutes
+                        saveError = nil
+                        shuffleMessage = nil
+                    }.buttonStyle(SecondaryButtonStyle())
+                }
                 Button("Snooze") {
-                    reportAcceptance(onSnooze(updatedTask()))
+                    if let plannedBlock, now.addingTimeInterval(Double(snoozeMinutes) * 60) >= plannedBlock.endDate {
+                        saveError = "That snooze extends past the planned time. Choose a shorter snooze or replan."
+                    } else { reportAcceptance(onSnooze(updatedTask(), snoozeMinutes)) }
                 }.buttonStyle(SecondaryButtonStyle())
+                if let onReplan { Button("Replan", action: onReplan).buttonStyle(SecondaryButtonStyle()) }
                 Button("Start Task") {
                     reportAcceptance(onStart(updatedTask()))
-                }.buttonStyle(PrimaryButtonStyle())
+                }.buttonStyle(PrimaryButtonStyle()).disabled(plannedBlock.map { now >= $0.endDate } ?? false)
                 Button("Update Progress") {
                     let task = updatedTask(progress: progress >= 1.0 ? 1.0 : nil)
                     if task.progress >= 1.0 {
@@ -206,6 +276,7 @@ struct TaskAlertView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .solidPanelStyle(cornerRadius: 18, borderWidth: 2)
         .listTheme(task.reminderListIdentifier)
+        .onReceive(Timer.publish(every: 15, on: .main, in: .common).autoconnect()) { now = $0 }
     }
     
     var priorityColor: Color {
@@ -261,6 +332,8 @@ struct TaskAlertView: View {
     private func reportAcceptance(_ accepted: Bool) {
         saveError = accepted
             ? nil
-            : "The change could not be saved locally. This alert will stay open so you can try again."
+            : plannedBlock == nil
+                ? "The change could not be saved locally. This alert will stay open so you can try again."
+                : "The planned time may have changed or ended, or the update could not be saved. Replan or retry."
     }
 }

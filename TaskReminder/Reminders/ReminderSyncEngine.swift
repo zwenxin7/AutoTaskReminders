@@ -106,6 +106,22 @@ class ReminderSyncEngine: ObservableObject {
     static let shared = ReminderSyncEngine()
     
     @Published var allTasks: [TaskItem] = []
+    /// Read-only history for analytics. Completed reminders never re-enter the active task queue.
+    @Published private(set) var recentlyCompletedTasks: [TaskItem] = []
+    @Published private(set) var completedHierarchyTasks: [TaskItem] = []
+    var topLevelTasks: [TaskItem] { TaskHierarchyRules.grouped(allTasks, completed: completedHierarchyTasks) }
+    var automaticTasks: [TaskItem] { TaskHierarchyRules.automaticRoots(allTasks, completed: completedHierarchyTasks) }
+    var planningTasks: [TaskItem] {
+        topLevelTasks.flatMap { [$0] + $0.steps.filter { !$0.isCompleted } }
+    }
+
+    func task(withID id: String) -> TaskItem? {
+        planningTasks.first { $0.id == id }
+    }
+
+    func groupTask(for task: TaskItem) -> TaskItem {
+        topLevelTasks.first { $0.id == task.id || $0.steps.contains { $0.id == task.id } } ?? task
+    }
     @Published var isSyncing: Bool = false
     @Published private(set) var lastSyncTime: Date?
     @Published private(set) var lastSyncError: String?
@@ -346,6 +362,22 @@ class ReminderSyncEngine: ObservableObject {
             let visibleTaskIDs = Set(tasks.map(\.id))
             newTasks.removeAll { !visibleTaskIDs.contains($0.id) }
             allTasks = tasks
+            if let hierarchyService = reminderService as? any ReminderHierarchyServicing,
+               tasks.contains(where: { $0.hierarchy != nil }) || !completedHierarchyTasks.isEmpty {
+                do {
+                    let completed = try await hierarchyService.fetchCompletedHierarchyReminders()
+                        .map { mapToTaskItem($0) }.filter(\.isCompleted)
+                    let pending = completedHierarchyTasks.filter { task in
+                        guard let record = try? syncOperationStore.fetch(coalescingKey: SyncOperationKey.reminderState(task.reminderID)),
+                              case .reminderState(let payload) = record.payload,
+                              case .set(isCompleted: true, _) = payload.completion else { return false }
+                        return !completed.contains { $0.id == task.id }
+                    }
+                    completedHierarchyTasks = completed + pending
+                } catch {
+                    transferRecoveryErrors.append("Completed steps could not be refreshed: \(error.localizedDescription)")
+                }
+            }
             MiniProgressController.shared.updateListAssociations(from: tasks)
             if try LongTermStore.refreshPlanTaskTypes(
                 in: persistenceContext,
@@ -361,7 +393,7 @@ class ReminderSyncEngine: ObservableObject {
                 await importRecentlyCompletedReminders()
             )
             
-            for newTask in newTasks {
+            for newTask in newTasks where newTask.hierarchy?.parentID == nil {
                 onNewReminderDetected?(newTask)
             }
             
@@ -453,7 +485,9 @@ class ReminderSyncEngine: ObservableObject {
         } else {
             category = .mustDo
         }
-        if category == .mustDo && priority == .low {
+        let assessment = (metadata?.value(forKey: "priorityAssessmentData") as? Data)
+            .flatMap { try? JSONDecoder().decode(PriorityAssessment.self, from: $0) }
+        if assessment == nil && category == .mustDo && priority == .low {
             priority = .medium
             updateTaskMetadata(
                 for: reminder.id,
@@ -489,6 +523,7 @@ class ReminderSyncEngine: ObservableObject {
             isCompleted: reminder.isCompleted,
             priority: priority,
             category: category,
+            priorityAssessment: assessment,
             durationMinutes: duration,
             difficulty: difficulty,
             progress: progress,
@@ -497,7 +532,8 @@ class ReminderSyncEngine: ObservableObject {
             lastModifiedAt: metadata?.value(forKey: "lastModifiedAt") as? Date ?? Date(),
             reminderListIdentifier: reminder.listIdentifier,
             reminderListName: reminder.listName,
-            timeSegments: progressSegments
+            timeSegments: progressSegments,
+            hierarchy: reminder.hierarchy
         )
     }
     
@@ -538,7 +574,9 @@ class ReminderSyncEngine: ObservableObject {
         difficulty: Int?,
         progress: Double?,
         status: TaskStatus?,
-        progressSegments: [ProgressSegment]? = nil
+        progressSegments: [ProgressSegment]? = nil,
+        priorityAssessment: PriorityAssessment? = nil,
+        writesPriorityAssessment: Bool = false
     ) throws {
         let context = persistenceContext
         let fetchRequest: NSFetchRequest<NSManagedObject> = NSFetchRequest(entityName: "ReminderMetadata")
@@ -561,7 +599,9 @@ class ReminderSyncEngine: ObservableObject {
         }
         
         let normalizedPriority: TaskPriority?
-        if category == .mustDo && priority == .low {
+        let hasAssessment = priorityAssessment != nil ||
+            (!writesPriorityAssessment && metadata.value(forKey: "priorityAssessmentData") != nil)
+        if !hasAssessment && category == .mustDo && priority == .low {
             normalizedPriority = .medium
         } else {
             normalizedPriority = priority
@@ -576,6 +616,10 @@ class ReminderSyncEngine: ObservableObject {
             let data = try JSONEncoder().encode(progressSegments)
             metadata.setValue(data, forKey: "progressSegmentsData")
         }
+        if writesPriorityAssessment {
+            let data = try priorityAssessment.map { try JSONEncoder().encode($0) }
+            metadata.setValue(data, forKey: "priorityAssessmentData")
+        }
         if let status = status { metadata.setValue(status.rawValue, forKey: "status") }
         metadata.setValue(Date(), forKey: "lastModifiedAt")
         
@@ -586,7 +630,11 @@ class ReminderSyncEngine: ObservableObject {
         _ task: TaskItem,
         completionCorrelationID: UUID? = nil
     ) -> Bool {
-        acceptTaskMutation(
+        guard self.task(withID: task.id)?.steps.contains(where: { !$0.isCompleted }) != true else {
+            lastSyncError = TaskHierarchyError.unfinishedSteps.localizedDescription
+            return false
+        }
+        return acceptTaskMutation(
             task,
             status: .completed,
             isCompleted: true,
@@ -631,7 +679,10 @@ class ReminderSyncEngine: ObservableObject {
         longTermDraft: LongTermPlanDraft? = nil,
         updatesLongTermClassification: Bool = false
     ) -> Bool {
-        let updatedTask = preparedTask(task, status: status, isCompleted: isCompleted)
+        var current = task
+        // A stale editor or running focus session must never undo a later reparent/reorder.
+        if let latest = allTasks.first(where: { $0.id == task.id }) { current.hierarchy = latest.hierarchy }
+        let updatedTask = preparedTask(current, status: status, isCompleted: isCompleted)
         let operation: SyncOperationRecord
         do {
             try stageTaskMetadata(
@@ -642,7 +693,9 @@ class ReminderSyncEngine: ObservableObject {
                 difficulty: updatedTask.difficulty,
                 progress: updatedTask.progress,
                 status: updatedTask.status,
-                progressSegments: updatedTask.timeSegments
+                progressSegments: updatedTask.timeSegments,
+                priorityAssessment: updatedTask.priorityAssessment,
+                writesPriorityAssessment: true
             )
             if updatesLongTermClassification {
                 _ = try LongTermStore.stagePlan(
@@ -725,7 +778,8 @@ class ReminderSyncEngine: ObservableObject {
             dueDateHasTime: task.dueDate != nil && task.dueDateHasTime,
             alarm: alarm,
             completion: completion,
-            completionCorrelationID: correlationID
+            completionCorrelationID: correlationID,
+            hierarchy: task.hierarchy
         )
         return try syncOperationStore.enqueue(
             coalescingKey: key,
@@ -747,9 +801,12 @@ class ReminderSyncEngine: ObservableObject {
             // shadow write. Never execute that stale intent.
             guard isCurrentShadowOperation(operation) else { return }
             do {
-                try await persistDueDate(for: task)
-                if completesReminder {
-                    try await reminderService.completeReminder(withID: task.reminderID)
+                if case .reminderState(let payload) = operation.payload, payload.hierarchy != nil {
+                    guard let writer = reminderService as? any ReminderStateApplying else { throw TaskHierarchyError.unavailable }
+                    _ = try await writer.applyReminderState(payload)
+                } else {
+                    try await persistDueDate(for: task)
+                    if completesReminder { try await reminderService.completeReminder(withID: task.reminderID) }
                 }
                 await reconcilerProvider().verifyLegacyReminderOperation(operation)
             } catch {
@@ -812,6 +869,8 @@ class ReminderSyncEngine: ObservableObject {
             updatedTasks.append(updatedTask)
         }
         allTasks = updatedTasks
+        completedHierarchyTasks.removeAll { $0.id == updatedTask.id }
+        if updatedTask.isCompleted && updatedTask.hierarchy != nil { completedHierarchyTasks.append(updatedTask) }
     }
 
     private func overlayPendingState(on snapshot: ReminderSnapshot) -> ReminderSnapshot {
@@ -851,7 +910,8 @@ class ReminderSyncEngine: ObservableObject {
             isCompleted: completed,
             completionDate: snapshot.completionDate,
             listIdentifier: snapshot.listIdentifier,
-            listName: snapshot.listName
+            listName: snapshot.listName,
+            hierarchy: payload.hierarchy ?? snapshot.hierarchy
         )
     }
 
@@ -1044,6 +1104,14 @@ class ReminderSyncEngine: ObservableObject {
             ending: end
         ) else { return [] }
 
+        recentlyCompletedTasks = reminders.map {
+            TaskItem(
+                id: $0.id, title: $0.title, reminderID: $0.id, isCompleted: true,
+                reminderListIdentifier: $0.listIdentifier, reminderListName: $0.listName,
+                hierarchy: $0.hierarchy
+            )
+        }
+
         var transferRecoveryErrors: [String] = []
         for reminder in reminders {
             let reminderID = reminder.id
@@ -1089,6 +1157,131 @@ class ReminderSyncEngine: ObservableObject {
 struct CompletedReminderImportDecision: Equatable {
     let shouldImportAnalytics: Bool
     let recoveryErrorMessage: String?
+}
+
+extension ReminderSyncEngine {
+    /// Attaching and reordering enqueue only the linkage field. Existing date/completion intents
+    /// are preserved, and all siblings in a reorder commit in one local transaction.
+    @discardableResult
+    private func saveHierarchy(_ tasks: [TaskItem], reopening: Set<String> = []) -> Bool {
+        var operations: [(TaskItem, SyncOperationRecord)] = []
+        do {
+            for task in tasks {
+                let key = SyncOperationKey.reminderState(task.reminderID)
+                let previous = try syncOperationStore.fetch(coalescingKey: key)
+                var payload = ReminderStateSyncPayload(reminderID: task.reminderID)
+                if let previous, case .reminderState(let pending) = previous.payload { payload = pending }
+                payload.hierarchy = task.hierarchy
+                if reopening.contains(task.id) {
+                    payload.completion = .set(isCompleted: false, completionDate: nil)
+                    try stageTaskMetadata(for: task.reminderID, priority: nil, category: nil,
+                        durationMinutes: nil, difficulty: nil, progress: task.progress, status: .pending)
+                }
+                let operation = try syncOperationStore.enqueue(coalescingKey: key, targetID: task.reminderID, payload: .reminderState(payload))
+                operations.append((task, operation))
+            }
+            try savePersistenceContext()
+        } catch {
+            persistenceContext.rollback()
+            lastSyncError = "Step changes could not be saved: \(error.localizedDescription)"
+            return false
+        }
+        for (task, _) in operations { publishPreparedTask(task) }
+        reconcilerProvider().reminderOperationRecorded()
+        if reminderSyncModeProvider() == .shadow {
+            for (task, operation) in operations { enqueueShadowWrite(operation: operation, task: task, completesReminder: false) }
+        } else { reconcilerProvider().requestReminderReconcile() }
+        return true
+    }
+
+    @discardableResult
+    func reopenStep(_ id: String) -> Bool {
+        guard var step = completedHierarchyTasks.first(where: { $0.id == id }), step.hierarchy?.parentID != nil else { return false }
+        step.isCompleted = false; step.status = .pending; step.progress = 0
+        return saveHierarchy([step], reopening: [id])
+    }
+
+    @discardableResult
+    func attachStep(_ childID: String, to parentID: String) -> Bool {
+        guard childID != parentID,
+              var parent = task(withID: parentID), parent.hierarchy?.parentID == nil,
+              var child = allTasks.first(where: { $0.id == childID }), !child.isCompleted else {
+            lastSyncError = TaskHierarchyError.invalidRelationship.localizedDescription; return false
+        }
+        guard task(withID: childID)?.steps.isEmpty != false,
+              !LongTermStore.shared.plans.contains(where: { $0.reminderID == child.reminderID && $0.state != .completed }) else {
+            lastSyncError = TaskHierarchyError.parentHasSteps.localizedDescription; return false
+        }
+        if child.hierarchy?.parentID == parent.hierarchy?.id, parent.hierarchy != nil { return true }
+        parent.steps = []
+        parent.hierarchy = parent.hierarchy ?? TaskHierarchyMetadata()
+        let siblings = task(withID: parentID)?.steps ?? []
+        var linkage = child.hierarchy ?? TaskHierarchyMetadata()
+        linkage.parentID = parent.hierarchy!.id
+        linkage.parentTitle = parent.title
+        linkage.order = (siblings.map { $0.hierarchy?.order ?? 0 }.max() ?? 0) + 1024
+        child.hierarchy = linkage
+        return saveHierarchy([parent, child])
+    }
+
+    @discardableResult
+    func detachStep(_ id: String) -> Bool {
+        guard var child = allTasks.first(where: { $0.id == id }), child.hierarchy?.parentID != nil else { return false }
+        child.hierarchy?.parentID = nil
+        child.hierarchy?.parentTitle = nil
+        child.hierarchy?.order = 0
+        return saveHierarchy([child])
+    }
+
+    @discardableResult
+    func moveStep(_ id: String, before targetID: String) -> Bool {
+        guard let child = task(withID: id), let parent = topLevelTasks.first(where: { $0.steps.contains { $0.id == id } }),
+              let target = parent.steps.first(where: { $0.id == targetID }), child.id != target.id else { return false }
+        var steps = parent.steps.filter { $0.id != id }
+        guard let index = steps.firstIndex(where: { $0.id == target.id }) else { return false }
+        steps.insert(child, at: index)
+        return saveHierarchy(steps.enumerated().map { index, step in
+            var task = step; task.hierarchy?.order = Double(index + 1) * 1024; return task
+        })
+    }
+
+    @discardableResult
+    func moveStep(_ id: String, by offset: Int) -> Bool {
+        guard let parent = topLevelTasks.first(where: { $0.steps.contains { $0.id == id } }),
+              let index = parent.steps.firstIndex(where: { $0.id == id }),
+              parent.steps.indices.contains(index + offset) else { return false }
+        var steps = parent.steps
+        steps.swapAt(index, index + offset)
+        return saveHierarchy(steps.enumerated().map { index, step in
+            var task = step; task.hierarchy?.order = Double(index + 1) * 1024; return task
+        })
+    }
+
+    /// EventKit saves new reminders to its local store, including while iCloud is offline.
+    /// The caller retains identity on retry so an ambiguous result cannot create a duplicate.
+    func addStep(title: String, to parentID: String, identity: UUID) async throws {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, var parent = task(withID: parentID), parent.hierarchy?.parentID == nil,
+              let service = reminderService as? any ReminderHierarchyServicing else { throw TaskHierarchyError.unavailable }
+        if allTasks.contains(where: { $0.hierarchy?.id == identity }) { return }
+        if parent.hierarchy == nil {
+            parent.hierarchy = TaskHierarchyMetadata()
+            guard saveHierarchy([parent]) else { throw TaskHierarchyError.unavailable }
+        }
+        let linkage = TaskHierarchyMetadata(id: identity, parentID: parent.hierarchy!.id,
+            order: (parent.steps.map { $0.hierarchy?.order ?? 0 }.max() ?? 0) + 1024, parentTitle: parent.title)
+        let snapshot = try await service.createReminder(title: title, dueDate: nil,
+            notes: TaskHierarchyNotes.writing(linkage, into: nil), calendarIdentifier: parent.reminderListIdentifier)
+        var child = TaskHierarchyRules.inheriting(task: mapToTaskItem(snapshot), from: parent)
+        child.durationMinutes = 15
+        child.steps = []
+        // The Reminder already durably owns its linkage even if optional local metadata fails.
+        publishPreparedTask(child)
+        _ = updateTaskMetadata(for: child.reminderID, priority: child.priority, category: child.category,
+            durationMinutes: child.durationMinutes, difficulty: child.difficulty, progress: nil, status: .pending)
+        knownReminderIDs.insert(child.id)
+        requestSync(reason: .taskMutation)
+    }
 }
 
 enum TransferredReminderRecoveryOutcome: Equatable {

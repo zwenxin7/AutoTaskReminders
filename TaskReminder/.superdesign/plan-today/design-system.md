@@ -1,0 +1,7 @@
+# Plan Today prototype
+
+Native macOS dark panel matching the user's reference: system font, #1e1e1e background, light text, muted secondary labels, blue action text, colored Reminders-list task cards with subtle borders. 32px outer padding; 24px column gaps; 12px card corners; independent column scrolling and a fixed confirmation footer.
+
+Exactly three columns, left to right: Today, Upcoming Deadlines, Overdue Tasks. Today is a wider calendar day column with a 64px/hour grid and 15-minute snapping, styled after WeeklyCalendarView. Show calendar availability in translucent green, calendar events as occupied blocks, one protected long-term anchor, and draggable/resizable short-term task blocks. Keep all-day context above the time grid. Four short-term tasks plus the protected anchor occupy the existing five daily slots. All task content and calendar data is fictional, frozen to October 14, 2026.
+
+Task scheduling is distinct from its deadline. Users drag onto a matching available time, move blocks, resize their bottom edge, or use an accessible Schedule/Edit dialog. Reject overlaps, times outside matching availability, and invalid durations. Confirmation activates a local reminder simulation. Moving a confirmed plan produces unsaved changes and pauses the simulation until confirmation again. Keep reminder controls in a separate prototype dialog so they do not clutter the planning surface.

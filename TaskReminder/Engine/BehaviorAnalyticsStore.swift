@@ -100,7 +100,9 @@ final class BehaviorAnalyticsStore: ObservableObject {
             creditedProgress: credited,
             activeSeconds: activeDelta,
             source: source,
-            dedupeKey: nil
+            dedupeKey: nil,
+            reminderListIdentifier: task.reminderListIdentifier,
+            reminderListName: task.reminderListName ?? "Unassigned"
         )
         return credited
     }
@@ -310,7 +312,9 @@ final class BehaviorAnalyticsStore: ObservableObject {
         activeSeconds: TimeInterval?,
         source: BehaviorEventSource,
         dedupeKey: String?,
-        completionCorrelationID: UUID? = nil
+        completionCorrelationID: UUID? = nil,
+        reminderListIdentifier: String? = nil,
+        reminderListName: String? = nil
     ) {
         let context = CoreDataStack.shared.viewContext
         if let dedupeKey, eventExists(dedupeKey: dedupeKey, context: context) { return }
@@ -333,6 +337,8 @@ final class BehaviorAnalyticsStore: ObservableObject {
         entity.setValue(source.rawValue, forKey: "sourceRaw")
         entity.setValue(dedupeKey, forKey: "dedupeKey")
         entity.setValue(completionCorrelationID, forKey: "completionCorrelationID")
+        entity.setValue(reminderListIdentifier, forKey: "reminderListIdentifier")
+        entity.setValue(reminderListName, forKey: "reminderListName")
         guard CoreDataStack.shared.saveContextReportingFailure() else { return }
         revision += 1
     }
@@ -371,7 +377,9 @@ final class BehaviorAnalyticsStore: ObservableObject {
             activeSeconds: (entity.value(forKey: "activeSeconds") as? NSNumber)?.doubleValue,
             source: source,
             dedupeKey: entity.value(forKey: "dedupeKey") as? String,
-            completionCorrelationID: entity.value(forKey: "completionCorrelationID") as? UUID
+            completionCorrelationID: entity.value(forKey: "completionCorrelationID") as? UUID,
+            reminderListIdentifier: entity.value(forKey: "reminderListIdentifier") as? String,
+            reminderListName: entity.value(forKey: "reminderListName") as? String
         )
     }
 

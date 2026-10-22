@@ -150,6 +150,8 @@ final class LongTermCoordinator: ObservableObject {
 
         guard CalendarDetector.shared.isWithinActiveTime(date: now),
               !CalendarDetector.shared.isInDNDPeriod(date: now),
+              DailyPlanManager.shared.globalSnoozeUntil == nil,
+              !DailyPlanManager.shared.hasActiveCalendarBlock(at: now),
               !AlertWindowController.shared.hasBlockingPopup() else { return }
 
         if shouldShowWeeklyReview(at: now) {
@@ -159,6 +161,24 @@ final class LongTermCoordinator: ObservableObject {
                 onReview: { WeeklyCalendarWindowController.shared.showWindow() },
                 onLater: {}
             )
+            return
+        }
+
+        if let targetReview = dueTargetReview(at: now) {
+            let report = TargetDateReviewReport.make(
+                plan: targetReview.plan,
+                task: targetReview.task,
+                events: BehaviorAnalyticsStore.shared.fetchAllEvents(),
+                now: now,
+                calendar: calendar
+            )
+            UserDefaults.standard.set(
+                targetReview.cycle,
+                forKey: targetReviewKey(for: targetReview.plan)
+            )
+            AlertWindowController.shared.showLongTermTargetReview(report: report) {
+                WeeklyCalendarWindowController.shared.showWindow()
+            }
             return
         }
 
@@ -174,6 +194,9 @@ final class LongTermCoordinator: ObservableObject {
 
         let candidates = store.anchors.filter { anchor in
             guard anchor.state == .planned || anchor.state == .started else { return false }
+            if DailyPlanManager.shared.calendarBlocks(on: now).contains(where: {
+                $0.taskID == anchor.reminderID && [.pending, .started].contains($0.state) && $0.endDate > now
+            }) { return false }
             if weeklyGoalMet(for: anchor) { return false }
             guard anchor.reminderCount < 2, now >= anchor.startDate, now < anchor.endDate else {
                 return false
@@ -195,6 +218,26 @@ final class LongTermCoordinator: ObservableObject {
 
     private func shouldShowDailyCheck(at date: Date) -> Bool {
         UserDefaults.standard.string(forKey: dailyCheckKey) != dayKey(date)
+    }
+
+    private func dueTargetReview(at date: Date) -> (
+        plan: LongTermPlan, task: TaskItem, cycle: Int
+    )? {
+        guard AppHealthState.shared.canPresentAutomatically else { return nil }
+        for plan in store.plans.sorted(by: { $0.createdAt < $1.createdAt }) {
+            guard let cycle = TargetDateReviewRules.dueCycle(
+                for: plan, now: date, calendar: calendar
+            ), UserDefaults.standard.integer(forKey: targetReviewKey(for: plan)) != cycle,
+               let task = ReminderSyncEngine.shared.allTasks.first(where: {
+                   $0.reminderID == plan.reminderID && !$0.isCompleted
+               }) else { continue }
+            return (plan, task, cycle)
+        }
+        return nil
+    }
+
+    private func targetReviewKey(for plan: LongTermPlan) -> String {
+        "longTerm.targetReviewShownCycle.\(plan.id.uuidString)"
     }
 
     private func shouldShowWeeklyReview(at date: Date) -> Bool {
@@ -544,44 +587,17 @@ final class LongTermCoordinator: ObservableObject {
     }
 
     private func localScheduleIntervals(on date: Date) -> [CalendarBusyInterval] {
-        let day = calendar.startOfDay(for: date)
-        let weekday = Weekday(rawValue: calendar.component(.weekday, from: date))
-        return store.scheduleEvents.compactMap { event in
-            let occurs: Bool
-            switch event.recurrence {
-            case .none:
-                occurs = calendar.isDate(event.startDate, inSameDayAs: date)
-            case .weekly:
-                occurs = date >= calendar.startOfDay(for: event.startDate) &&
-                    (event.recurrenceEndDate.map { date <= $0 } ?? true) &&
-                    (event.weekdays.isEmpty
-                        ? calendar.component(.weekday, from: event.startDate) == calendar.component(.weekday, from: date)
-                        : weekday.map(event.weekdays.contains) ?? false)
-            }
-            guard occurs else { return nil }
-            let exception = store.scheduleExceptions.last {
-                $0.scheduleEventID == event.id &&
-                    (calendar.isDate($0.originalStartDate, inSameDayAs: date) ||
-                        ($0.appliesToOccurrenceAndFuture && date >= $0.originalStartDate))
-            }
-            if exception?.cancelsOccurrence == true { return nil }
-            if event.isAllDay {
-                let end = calendar.date(byAdding: .day, value: 1, to: day)
-                    ?? day.addingTimeInterval(24 * 60 * 60)
-                return CalendarBusyInterval(startDate: day, endDate: end, sourceID: event.id.uuidString)
-            }
-            let startComponents = calendar.dateComponents([.hour, .minute], from: event.startDate)
-            let endComponents = calendar.dateComponents([.hour, .minute], from: event.endDate)
-            let start = exception?.replacementStartDate ?? calendar.date(bySettingHour: startComponents.hour ?? 0, minute: startComponents.minute ?? 0, second: 0, of: date) ?? date
-            let end = exception?.replacementEndDate ?? calendar.date(bySettingHour: endComponents.hour ?? 0, minute: endComponents.minute ?? 0, second: 0, of: date) ?? start.addingTimeInterval(60 * 60)
-            return CalendarBusyInterval(startDate: start, endDate: max(end, start.addingTimeInterval(15 * 60)), sourceID: event.id.uuidString)
+        CalendarScheduleRules.occurrences(events: store.scheduleEvents, exceptions: store.scheduleExceptions, on: date, calendar: calendar).map {
+            CalendarBusyInterval(startDate: $0.startDate, endDate: $0.endDate, sourceID: $0.event.id.uuidString)
+        } + DailyPlanManager.shared.calendarBlocks(on: date).filter { $0.state != .completed && $0.state != .needsReplan }.map {
+            CalendarBusyInterval(startDate: $0.startDate, endDate: $0.endDate, sourceID: $0.taskID)
         }
     }
 
     private func activeRange(on date: Date) -> DateInterval? {
         let settings = SettingsManager.shared.settings
-        let startMinutes = settings.activeTimeStartMinutes ?? 9 * 60
-        let endMinutes = settings.activeTimeEndMinutes ?? 22 * 60
+        let startMinutes = settings.activeTimeStartMinutes ?? 0
+        let endMinutes = settings.activeTimeEndMinutes ?? 1439
         guard startMinutes < endMinutes else { return nil }
         let start = calendar.date(
             bySettingHour: startMinutes / 60,

@@ -112,7 +112,7 @@ struct AppLifecycleDependencies {
                 guard case .production = CoreDataStack.shared.configuration.storeLocation else {
                     return
                 }
-                try PersistentStoreBackupManager().createVerifiedPreV4BackupIfNeeded()
+                try PersistentStoreBackupManager().createVerifiedPreV6BackupIfNeeded()
             },
             prepareStorage: {
                 try await CoreDataStack.shared.prepare()
@@ -145,14 +145,36 @@ struct AppLifecycleDependencies {
                     TaskScheduler.shared.enqueueNewTask(task)
                 }
                 ReminderSyncEngine.shared.onSnapshotUpdated = {
+                    MiniProgressController.shared.reconcileSessions(availableTasks: ReminderSyncEngine.shared.allTasks)
                     AppLifecycleCoordinator.shared.reminderSnapshotDidUpdate()
                 }
                 ExternalSyncReconciler.shared.onReminderStateChanged = {
                     ReminderSyncEngine.shared.requestSync(reason: .taskMutation)
                 }
+                MiniProgressController.shared.onSessionReleased = {
+                    Task { @MainActor in TaskScheduler.shared.evaluateNow() }
+                }
+                MiniProgressController.shared.taskSnapshot = { ReminderSyncEngine.shared.allTasks }
+                MiniProgressController.shared.startNextTask = { TaskScheduler.shared.startTask($0) }
+                MiniProgressController.shared.onRecoverySaved = { item in
+                    guard item.type == .task,
+                          var task = ReminderSyncEngine.shared.allTasks.first(where: { $0.id == item.id }),
+                          !task.isCompleted, task.status != .completed else { return false }
+                    task.progress = max(task.progress, item.progress)
+                    task.mergeProgressNotes(item.noteHistory ?? [])
+                    return TaskScheduler.shared.updateTask(task, status: task.status)
+                }
+                MiniProgressController.shared.itemUpdateFailureMessage = { id in
+                    guard ReminderSyncEngine.shared.allTasks.contains(where: { $0.id == id }) else {
+                        return "The task is not currently available. Retry after syncing, or force end this session to keep a local recovery record."
+                    }
+                    return "The task or session could not be saved. Retry, or force end this session to keep a local recovery record."
+                }
                 MiniProgressController.shared.onItemUpdated = { id, item in
                     switch item.type {
                     case .task:
+                        guard let task = ReminderSyncEngine.shared.allTasks.first(where: { $0.id == id }),
+                              !task.isCompleted, task.status != .completed else { return false }
                         guard TaskScheduler.shared.updateFromMiniProgress(for: id, item: item) else {
                             return false
                         }

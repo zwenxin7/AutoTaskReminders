@@ -362,7 +362,8 @@ final class ExternalSyncReconciler: ObservableObject {
             isCompleted: isCompleted,
             completionDate: snapshot.completionDate,
             listIdentifier: snapshot.listIdentifier,
-            listName: snapshot.listName
+            listName: snapshot.listName,
+            hierarchy: payload.hierarchy ?? snapshot.hierarchy
         )
     }
 
@@ -852,7 +853,7 @@ final class ExternalSyncReconciler: ObservableObject {
     private func applyLegacyReminderState(
         _ payload: ReminderStateSyncPayload
     ) async throws {
-        if payload.dueDateHasTime != nil || payload.alarm != nil {
+        if payload.dueDateHasTime != nil || payload.alarm != nil || payload.hierarchy != nil {
             _ = try await reminderService.applyReminderState(payload)
             try Task.checkCancellation()
             return
@@ -1221,6 +1222,7 @@ final class ExternalSyncReconciler: ObservableObject {
         _ desired: ReminderStateSyncPayload,
         matches observed: ReminderSnapshot
     ) -> Bool {
+        if let hierarchy = desired.hierarchy, observed.hierarchy != hierarchy { return false }
         switch desired.dueDate {
         case .unchanged:
             break

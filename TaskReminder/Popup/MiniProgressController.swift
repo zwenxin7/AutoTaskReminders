@@ -15,10 +15,15 @@ struct MiniProgressItem: Codable {
     var noteHistory: [ProgressSegment]? = nil
     var longTermAnchorID: UUID? = nil
     var reminderListIdentifier: String? = nil
+    var focusTimer: FocusTimerState? = nil
 }
 
 final class MiniProgressViewModel: ObservableObject {
     @Published var item: MiniProgressItem
+    @Published var saveError: String?
+    @Published var draftProgress: Double?
+    @Published var draftNote = ""
+    @Published var timerSettings = FocusTimerSettings()
 
     init(item: MiniProgressItem) {
         self.item = item
@@ -60,8 +65,30 @@ struct ProgressSession: Codable {
     var note: String
 }
 
-class MiniProgressController: NSObject {
+struct MiniProgressRecoveryRecord: Codable, Identifiable {
+    var id = UUID()
+    var item: MiniProgressItem
+    var endedAt: Date
+    var reason: String
+    var savedAt: Date? = nil
+}
+
+class MiniProgressController: NSObject, ObservableObject {
     static let shared = MiniProgressController()
+    private let defaults: UserDefaults
+    private let recoveryKey = "miniProgressRecoveryRecords"
+    @Published private(set) var recoveryRecords: [MiniProgressRecoveryRecord] = []
+    @Published private(set) var activeItems: [MiniProgressItem] = []
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        super.init()
+        if let data = defaults.data(forKey: recoveryKey),
+           let records = try? JSONDecoder().decode([MiniProgressRecoveryRecord].self, from: data) {
+            recoveryRecords = records
+        }
+    }
+
     private let stateKey = "miniProgressItems"
     private let startTimesKey = "miniProgressStartTimes"
     private var miniWindows: [String: NSPanel] = [:]
@@ -74,12 +101,32 @@ class MiniProgressController: NSObject {
     private var petPanel: NSPanel?
     private let petViewModel = MiniProgressPetViewModel()
     private var isRestoringState = false
+    private var replacingSessionID: String?
+    private var notifiedTimerAlerts: [String: UUID] = [:]
+    private var hoverWorkItem: DispatchWorkItem?
+    var taskSnapshot: () -> [TaskItem] = { [] }
+    var startNextTask: (TaskItem) -> Bool = { _ in false }
+    var onTimerAlert: () -> Void = {
+        SoundManager.shared.play(.reminder)
+        HapticFeedback.trigger()
+    }
+
+    private var timerPreferences: FocusTimerSettings {
+        guard let data = defaults.data(forKey: "focusTimerSettings"),
+              let value = try? JSONDecoder().decode(FocusTimerSettings.self, from: data) else {
+            return FocusTimerSettings()
+        }
+        return value.normalized
+    }
     private var presentationGeneration: UInt = 0
     private let maxWindows = 3
     
     /// Returns `true` only after the owning task/habit accepted its durable mutation. The mini
     /// window must not publish or persist a candidate state before that boundary succeeds.
     var onItemUpdated: ((String, MiniProgressItem) -> Bool)?
+    var itemUpdateFailureMessage: ((String) -> String)?
+    var onSessionReleased: (() -> Void)?
+    var onRecoverySaved: ((MiniProgressItem) -> Bool)?
     
     func show(
         title: String,
@@ -90,6 +137,14 @@ class MiniProgressController: NSObject {
         longTermAnchorID: UUID? = nil,
         reminderListIdentifier: String? = nil
     ) -> Bool {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in
+                _ = self?.show(title: title, id: id, progress: progress, estimatedMinutes: estimatedMinutes,
+                               type: type, longTermAnchorID: longTermAnchorID,
+                               reminderListIdentifier: reminderListIdentifier)
+            }
+            return true
+        }
         if miniWindows[id] != nil {
             if type == .task, miniItems[id]?.reminderListIdentifier != reminderListIdentifier {
                 miniItems[id]?.reminderListIdentifier = reminderListIdentifier
@@ -110,8 +165,12 @@ class MiniProgressController: NSObject {
             }
             return true
         }
-        guard miniWindows.count < maxWindows else { return false }
-        let item = MiniProgressItem(
+        guard miniWindows.count < maxWindows || replacingSessionID.map({ miniWindows[$0] != nil }) == true else { return false }
+        let settings = type == .task && !isRestoringState
+            ? (replacingSessionID.flatMap { miniItems[$0]?.focusTimer?.settings } ?? timerPreferences)
+            : FocusTimerSettings()
+        if settings.mode == .pomodoro, !pauseOtherFocusTimers(except: id) { return false }
+        var item = MiniProgressItem(
             id: id, title: title, progress: progress,
             elapsedTime: 0, isPaused: false,
             estimatedMinutes: estimatedMinutes, notes: "",
@@ -120,24 +179,12 @@ class MiniProgressController: NSObject {
             longTermAnchorID: longTermAnchorID,
             reminderListIdentifier: reminderListIdentifier
         )
+        if settings.mode == .pomodoro { item.focusTimer = FocusTimerState(settings: settings) }
         miniItems[id] = item
         let viewModel = MiniProgressViewModel(item: item)
+        viewModel.timerSettings = settings
         viewModels[id] = viewModel
         startTimes[id] = Date()
-        guard Thread.isMainThread else {
-            DispatchQueue.main.async {
-                _ = self.show(
-                    title: title,
-                    id: id,
-                    progress: progress,
-                    estimatedMinutes: estimatedMinutes,
-                    type: type,
-                    longTermAnchorID: longTermAnchorID,
-                    reminderListIdentifier: reminderListIdentifier
-                )
-            }
-            return true
-        }
         let view = MiniProgressView(
             model: viewModel,
             onUpdateProgress: { [weak self] p in
@@ -149,18 +196,32 @@ class MiniProgressController: NSObject {
             onFinishSession: { [weak self] progress in
                 self?.finishSession(id: id, progress: progress) ?? false
             },
+            onForceEnd: { [weak self] progress, note in
+                self?.confirmForceEnd(id: id, progress: progress, note: note) ?? false
+            },
             onAddNote: { [weak self] note, progress in
                 self?.addNote(id: id, note: note, progress: progress) ?? false
             },
             onCollapseRequested: { [weak self] in
                 self?.collapseAllToPet()
+            },
+            onTimerSettings: { [weak self] settings in
+                self?.configureTimer(id: id, settings: settings) ?? false
+            },
+            onTimerAction: { [weak self] action in
+                self?.performTimerAction(id: id, action: action) ?? false
+            },
+            nextTasks: { [weak self] in self?.nextFocusTasks(excluding: id) ?? [] },
+            onNextTask: { [weak self] taskID in
+                self?.switchFocusTask(from: id, to: taskID) ?? false
             }
         )
         let hosting = NSHostingView(rootView: view)
+        hosting.sizingOptions = []
         let size = MiniProgressLayout.expandedSize
         hosting.frame = NSRect(origin: .zero, size: size)
         let panel = InteractivePanel(contentRect: NSRect(origin: .zero, size: size),
-                            styleMask: [.titled, .resizable, .fullSizeContentView],
+                            styleMask: [.borderless, .fullSizeContentView, .nonactivatingPanel],
                             backing: .buffered, defer: false)
         panel.isFloatingPanel = true
         panel.level = .floating
@@ -187,6 +248,7 @@ class MiniProgressController: NSObject {
         RunLoop.main.add(timer, forMode: .common)
         timers[id] = timer
         refreshPetState()
+        if !isRestoringState, replacingSessionID == nil { saveAllState() }
         return true
     }
     
@@ -199,6 +261,7 @@ class MiniProgressController: NSObject {
         timers[id]?.invalidate(); timers.removeValue(forKey: id)
         miniWindows[id]?.close(); miniWindows.removeValue(forKey: id)
         miniItems.removeValue(forKey: id); viewModels.removeValue(forKey: id); startTimes.removeValue(forKey: id)
+        notifiedTimerAlerts.removeValue(forKey: id)
         windowOrder.removeAll { $0 == id }
         if wasVisible { visibleTaskID = nil }
         refreshPetState()
@@ -218,10 +281,136 @@ class MiniProgressController: NSObject {
     func hasMiniWindow(for id: String) -> Bool { miniWindows[id] != nil }
     
     func hasActiveTaskWindow() -> Bool {
-        miniItems.values.contains { $0.type == .task }
+        miniItems.values.contains { $0.type == .task && !$0.isPaused }
     }
     
     func activeItem(for id: String) -> MiniProgressItem? { miniItems[id] }
+    func viewModelForTesting(id: String) -> MiniProgressViewModel? { viewModels[id] }
+
+    @discardableResult
+    func configureTimer(id: String, settings: FocusTimerSettings, at now: Date = Date()) -> Bool {
+        guard let current = miniItems[id], current.type == .task else { return false }
+        let settings = settings.normalized
+        let timerMatches = settings.mode == .simple
+            ? current.focusTimer == nil
+            : current.focusTimer?.settings == settings
+        if viewModels[id]?.timerSettings == settings, timerMatches { return true }
+        if settings.mode == .pomodoro, !current.isPaused, !pauseOtherFocusTimers(except: id) { return false }
+        var item = checkpoint(current, at: now)
+        if settings.mode == .simple {
+            item.focusTimer = nil
+        } else if item.focusTimer != nil {
+            // The active phase keeps its duration; these settings apply next phase.
+            item.focusTimer?.settings = settings
+        } else {
+            item.focusTimer = FocusTimerState(settings: settings, at: now)
+        }
+        guard accept(item, id: id) else { return false }
+        viewModels[id]?.timerSettings = settings
+        startTimes[id] = Self.resumedStartDate(elapsedTime: item.elapsedTime, now: now)
+        if let data = try? JSONEncoder().encode(settings) { defaults.set(data, forKey: "focusTimerSettings") }
+        saveAllState()
+        return true
+    }
+
+    private func pauseOtherFocusTimers(except id: String) -> Bool {
+        for other in Array(miniItems.values) where other.id != id && other.focusTimer != nil && !other.isPaused {
+            guard togglePause(id: other.id) else {
+                viewModels[id]?.saveError = "Pause the other focus session before starting this one."
+                return false
+            }
+        }
+        return true
+    }
+
+    @discardableResult
+    func performTimerAction(id: String, action: FocusTimerAction, at now: Date = Date()) -> Bool {
+        guard let current = miniItems[id], current.focusTimer != nil else { return false }
+        if action == .keepWorking {
+            var settings = current.focusTimer!.settings
+            settings.mode = .simple
+            return configureTimer(id: id, settings: settings, at: now)
+        }
+        var item = checkpoint(current, at: now)
+        switch action {
+        case .startBreak:
+            guard item.focusTimer?.phase == .workComplete else { return false }
+            if !pauseOtherFocusTimers(except: id) { return false }
+            item.focusTimer?.startBreak(at: now)
+        case .continueTask:
+            guard item.focusTimer?.phase.isRunning == false else { return false }
+            if !pauseOtherFocusTimers(except: id) { return false }
+            item.focusTimer?.startWork(at: now)
+            if item.sessions.last?.endTime != nil {
+                item.sessions.append(ProgressSession(startTime: now, startProgress: item.progress, note: ""))
+            }
+        case .skipBreak:
+            guard item.focusTimer?.phase == .rest else { return false }
+            item.focusTimer?.skipBreak(at: now)
+        case .keepWorking: break
+        }
+        item.isPaused = false
+        guard accept(item, id: id) else { return false }
+        startTimes[id] = Self.resumedStartDate(elapsedTime: item.elapsedTime, now: now)
+        announceTimerIfNeeded(item)
+        saveAllState()
+        return true
+    }
+
+    func nextFocusTasks(excluding id: String, at now: Date = Date()) -> [TaskItem] {
+        TaskRanker.shared.focusCandidates(taskSnapshot(), excluding: Set(miniItems.keys).union([id]), at: now)
+    }
+
+    /// Save the old session first, and keep its window/draft available if either save or start fails.
+    @discardableResult
+    func switchFocusTask(from id: String, to nextID: String) -> Bool {
+        guard var item = miniItems[id], let model = viewModels[id],
+              item.focusTimer?.shouldChooseNextTask == true,
+              let next = nextFocusTasks(excluding: id).first(where: { $0.id == nextID }) else {
+            viewModels[id]?.saveError = "This task is no longer available. Refresh and choose another."
+            return false
+        }
+        item = checkpoint(item, at: Date())
+        item = Self.itemByAddingNote(item, note: model.draftNote, progress: model.draftProgress)
+        item = Self.itemByFinishingSession(item, progress: model.draftProgress ?? item.progress)
+        item.isPaused = true
+        guard accept(item, id: id) else { return false }
+        model.draftNote = ""
+        model.draftProgress = nil
+        saveAllState()
+        replacingSessionID = id
+        defer { replacingSessionID = nil }
+        guard startNextTask(next) else {
+            model.saveError = "Could not start the next task. Your previous task and notes are saved; retry or continue it."
+            return false
+        }
+        guard miniItems[next.id] != nil else {
+            model.saveError = "The next timer could not be opened. Your current session is kept."
+            return false
+        }
+        if DailyPlanManager.shared.scheduledBlock(for: id)?.state == .started {
+            DailyPlanManager.shared.markScheduledState(taskID: id, state: .needsReplan)
+        }
+        closeWindow(id: id)
+        return true
+    }
+
+    private func checkpoint(_ original: MiniProgressItem, at now: Date) -> MiniProgressItem {
+        var item = original
+        if var timer = item.focusTimer {
+            item.elapsedTime += timer.advance(to: now, paused: item.isPaused)
+            item.focusTimer = timer
+        } else if !item.isPaused, let start = startTimes[item.id] {
+            item.elapsedTime = max(item.elapsedTime, now.timeIntervalSince(start))
+        }
+        return item
+    }
+
+    private func announceTimerIfNeeded(_ item: MiniProgressItem) {
+        guard let alertID = item.focusTimer?.alertID, notifiedTimerAlerts[item.id] != alertID else { return }
+        notifiedTimerAlerts[item.id] = alertID
+        onTimerAlert()
+    }
 
     func updateListAssociations(from tasks: [TaskItem]) {
         let byID = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0.reminderListIdentifier) })
@@ -265,9 +454,16 @@ class MiniProgressController: NSObject {
         saveAllState()
     }
 
-    func resumeAfterWake() {
-        let now = Date()
-        for (id, item) in miniItems {
+    func resumeAfterWake(at now: Date = Date()) {
+        for (id, original) in miniItems {
+            var item = original
+            if item.focusTimer != nil {
+                item.focusTimer?.recover(at: now, wasPaused: item.isPaused)
+                item.isPaused = item.isPaused || item.focusTimer?.phase.isRunning == true
+                miniItems[id] = item
+                publish(item, id: id)
+                if let alert = item.focusTimer?.alertID { notifiedTimerAlerts[id] = alert }
+            }
             if !item.isPaused {
                 startTimes[id] = Self.resumedStartDate(elapsedTime: item.elapsedTime, now: now)
             }
@@ -287,23 +483,20 @@ class MiniProgressController: NSObject {
     }
     
     @discardableResult
-    private func togglePause(id: String) -> Bool {
-        guard var item = miniItems[id] else { return false }
-        var resumedStartTime: Date?
-        if !item.isPaused, let start = startTimes[id] {
-            item.elapsedTime = Date().timeIntervalSince(start)
-        } else if item.isPaused {
-            resumedStartTime = Date().addingTimeInterval(-item.elapsedTime)
-        }
+    func togglePause(id: String) -> Bool {
+        guard let current = miniItems[id] else { return false }
+        let now = Date()
+        var item = checkpoint(current, at: now)
+        if item.isPaused, item.focusTimer != nil, !pauseOtherFocusTimers(except: id) { return false }
         item.isPaused.toggle()
         guard accept(item, id: id) else { return false }
-        if let resumedStartTime {
-            startTimes[id] = resumedStartTime
-        }
+        startTimes[id] = Self.resumedStartDate(elapsedTime: item.elapsedTime, now: now)
+        announceTimerIfNeeded(item)
         saveAllState()
+        if item.isPaused { onSessionReleased?() }
         return true
     }
-    
+
     @discardableResult
     private func addNote(id: String, note: String, progress: Double) -> Bool {
         guard let currentItem = miniItems[id] else { return false }
@@ -317,27 +510,32 @@ class MiniProgressController: NSObject {
     }
 
     @discardableResult
-    private func finishSession(id: String, progress: Double) -> Bool {
+    func finishSession(id: String, progress: Double) -> Bool {
         guard var item = miniItems[id] else { return false }
-        if !item.isPaused, let start = startTimes[id] {
-            item.elapsedTime = max(item.elapsedTime, Date().timeIntervalSince(start))
-        }
+        item = checkpoint(item, at: Date())
         item = Self.itemByFinishingSession(item, progress: progress)
         guard accept(item, id: id) else { return false }
+        if DailyPlanManager.shared.scheduledBlock(for: id)?.state == .started {
+            DailyPlanManager.shared.markScheduledState(taskID: id, state: .needsReplan)
+        }
         closeWindow(id: id)
+        onSessionReleased?()
         return true
     }
     
-    private func updateTimer(id: String) {
-        guard var item = miniItems[id], !item.isPaused, let start = startTimes[id] else { return }
-        item.elapsedTime = Date().timeIntervalSince(start)
+    func updateTimer(id: String, at now: Date = Date()) {
+        guard let current = miniItems[id], !current.isPaused else { return }
+        let item = checkpoint(current, at: now)
         miniItems[id] = item
         publish(item, id: id)
+        announceTimerIfNeeded(item)
+        if item.focusTimer?.phase != current.focusTimer?.phase { saveAllState() }
     }
-    
+
     @discardableResult
     private func setProgress(id: String, progress: Double) -> Bool {
-        guard var item = miniItems[id] else { return false }
+        guard let current = miniItems[id] else { return false }
+        var item = checkpoint(current, at: Date())
         item = Self.itemByUpdatingProgress(item, progress: progress)
         guard accept(item, id: id) else { return false }
         if item.progress >= 1 {
@@ -351,8 +549,11 @@ class MiniProgressController: NSObject {
     @discardableResult
     private func accept(_ candidate: MiniProgressItem, id: String) -> Bool {
         guard Self.isDurablyAccepted(id: id, item: candidate, by: onItemUpdated) else {
+            viewModels[id]?.saveError = itemUpdateFailureMessage?(id)
+                ?? "The task or session could not be saved. Retry, or force end this session to keep a local recovery record."
             return false
         }
+        viewModels[id]?.saveError = nil
         miniItems[id] = candidate
         publish(candidate, id: id)
         return true
@@ -382,14 +583,6 @@ class MiniProgressController: NSObject {
             hidePet()
             return
         }
-        if visibleTaskID == nil,
-           petPanel?.isVisible == true,
-           !petViewModel.isSelectorVisible {
-            refreshPetState()
-            petPanel?.setFrame(petFrame(selectorVisible: false), display: true)
-            return
-        }
-
         presentationGeneration &+= 1
         let generation = presentationGeneration
         let destination = petFrame(selectorVisible: false)
@@ -412,7 +605,9 @@ class MiniProgressController: NSObject {
             let reduceMotion = accessibilityReduceMotion
             let delay = reduceMotion ? 0 : 0.025 * Double(index)
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak panel] in
-                guard let self, let panel else { return }
+                // A click, sleep, or Space change may have superseded this queued collapse.
+                guard let self, let panel, self.presentationGeneration == generation,
+                      self.miniWindows[id] === panel else { return }
                 NSAnimationContext.runAnimationGroup { context in
                     context.duration = self.animationDuration(0.18, animated: animated)
                     context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -423,10 +618,7 @@ class MiniProgressController: NSObject {
                 } completionHandler: { [weak self, weak panel] in
                     guard let self, let panel else { return }
                     DispatchQueue.main.async {
-                        guard self.presentationGeneration == generation else {
-                            if self.visibleTaskID != id { panel.orderOut(nil) }
-                            return
-                        }
+                        guard self.presentationGeneration == generation else { return }
                         panel.orderOut(nil)
                         panel.alphaValue = 1
                         panel.setFrame(self.expandedFrame(), display: false)
@@ -443,6 +635,16 @@ class MiniProgressController: NSObject {
             DispatchQueue.main.async { [weak self] in self?.showPetSelector() }
             return
         }
+        hoverWorkItem?.cancel()
+        petViewModel.isHoverVisible = false
+        if let alert = activeItems.first(where: { $0.focusTimer?.alertID != nil }) {
+            restoreTask(id: alert.id)
+            return
+        }
+        if activeItems.count == 1, let item = activeItems.first {
+            restoreTask(id: item.id)
+            return
+        }
         guard !miniItems.isEmpty else { return }
         presentationGeneration &+= 1
         visibleTaskID = nil
@@ -454,8 +656,7 @@ class MiniProgressController: NSObject {
         }
         guard let petPanel else { return }
         let target = petFrame(selectorVisible: true)
-        NSApp.activate(ignoringOtherApps: true)
-        petPanel.makeKeyAndOrderFront(nil)
+        WindowPresenter.bringToFront(petPanel, level: .floating)
         if accessibilityReduceMotion {
             petPanel.setFrame(target, display: true)
             petPanel.alphaValue = 1
@@ -475,11 +676,14 @@ class MiniProgressController: NSObject {
             return
         }
         guard let panel = miniWindows[id] else { return }
-        if visibleTaskID == id, panel.isVisible {
+        if visibleTaskID == id, panel.isVisible,
+           panel.alphaValue == 1, panel.frame.size == MiniProgressLayout.expandedSize {
             WindowPresenter.bringToFront(panel, level: .floating)
             return
         }
 
+        hoverWorkItem?.cancel()
+        petViewModel.isHoverVisible = false
         presentationGeneration &+= 1
         visibleTaskID = id
         miniWindows.forEach { otherID, otherPanel in
@@ -540,7 +744,21 @@ class MiniProgressController: NSObject {
         }
     }
 
+    private func setPetHover(_ hovering: Bool) {
+        hoverWorkItem?.cancel()
+        guard !petViewModel.isSelectorVisible else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.petPanel?.isVisible == true, self.visibleTaskID == nil else { return }
+            self.petViewModel.isHoverVisible = hovering
+            self.petPanel?.setFrame(self.petFrame(selectorVisible: false), display: true)
+        }
+        hoverWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + (hovering ? 0.3 : 0.18), execute: work)
+    }
+
     private func hidePet() {
+        hoverWorkItem?.cancel()
+        petViewModel.isHoverVisible = false
         petViewModel.isSelectorVisible = false
         petPanel?.orderOut(nil)
     }
@@ -551,14 +769,15 @@ class MiniProgressController: NSObject {
             model: petViewModel,
             onShowSelector: { [weak self] in self?.showPetSelector() },
             onHideSelector: { [weak self] in self?.hidePetSelector() },
-            onSelectTask: { [weak self] id in self?.restoreTask(id: id) }
+            onSelectTask: { [weak self] id in self?.restoreTask(id: id) },
+            onHoverChanged: { [weak self] hovering in self?.setPetHover(hovering) }
         )
         let hosting = FirstClickHostingView(rootView: view)
         let frame = petFrame(selectorVisible: false)
         hosting.frame = NSRect(origin: .zero, size: frame.size)
         let panel = InteractivePanel(
             contentRect: frame,
-            styleMask: [.borderless, .fullSizeContentView],
+            styleMask: [.borderless, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
@@ -579,9 +798,8 @@ class MiniProgressController: NSObject {
         let knownIDs = Set(windowOrder)
         let missingIDs = miniItems.keys.filter { !knownIDs.contains($0) }.sorted()
         let orderedIDs = windowOrder + missingIDs
-        petViewModel.state = MiniProgressPetState(
-            items: orderedIDs.compactMap { miniItems[$0] }
-        )
+        activeItems = orderedIDs.compactMap { miniItems[$0] }
+        petViewModel.state = MiniProgressPetState(items: activeItems)
     }
 
     private func activeScreen() -> NSScreen? {
@@ -605,7 +823,9 @@ class MiniProgressController: NSObject {
             ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let size = selectorVisible
             ? MiniProgressLayout.petSelectorSize(taskCount: miniItems.count)
-            : MiniProgressLayout.petIconSize
+            : (petViewModel.isHoverVisible
+               ? NSSize(width: 280, height: 96 + CGFloat(miniItems.count) * 60)
+               : NSSize(width: 76, height: 76))
         return MiniProgressLayout.bottomRightFrame(in: visibleFrame, size: size)
     }
 
@@ -620,6 +840,7 @@ class MiniProgressController: NSObject {
 
     private func publish(_ item: MiniProgressItem, id: String) {
         viewModels[id]?.item = item
+        if let settings = item.focusTimer?.settings { viewModels[id]?.timerSettings = settings }
         refreshPetState()
     }
 
@@ -669,40 +890,149 @@ class MiniProgressController: NSObject {
         return updated
     }
     
+    @discardableResult
+    func confirmForceEnd(id: String, progress: Double? = nil, note: String? = nil) -> Bool {
+        guard let item = miniItems[id] else { return false }
+        let alert = NSAlert()
+        alert.messageText = "Force end this session?"
+        alert.informativeText = "Stop timing \(item.title) and allow other task reminders. The task will not be deleted or marked complete. Progress and notes will be kept in a local recovery record."
+        alert.addButton(withTitle: "Force End Session")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return false }
+        let ended = forceEndSession(id: id, progress: progress, note: note)
+        if !ended {
+            let failure = NSAlert()
+            failure.messageText = "Session could not be ended"
+            failure.informativeText = "The recovery record could not be saved. Your session and notes are still open."
+            failure.runModal()
+        }
+        return ended
+    }
+
+    /// Archive first; this escape path never calls task/Calendar persistence or marks completion.
+    @discardableResult
+    func forceEndSession(id: String, progress: Double? = nil, note: String? = nil,
+                         reason: String = "Ended manually", at now: Date = Date()) -> Bool {
+        guard var item = miniItems[id] else { return false }
+        item = checkpoint(item, at: now)
+        item = Self.itemByAddingNote(item, note: note ?? viewModels[id]?.draftNote ?? "",
+                                    progress: progress ?? viewModels[id]?.draftProgress, at: now)
+        item = Self.itemByUpdatingProgress(item, progress: progress ?? viewModels[id]?.draftProgress ?? item.progress)
+        item.isPaused = true
+        if !item.sessions.isEmpty { item.sessions[item.sessions.count - 1].endTime = now }
+        // Never overwrite a recovery archive that cannot be decoded.
+        if let data = defaults.data(forKey: recoveryKey),
+           (try? JSONDecoder().decode([MiniProgressRecoveryRecord].self, from: data)) == nil {
+            return false
+        }
+        let records = recoveryRecords + [MiniProgressRecoveryRecord(item: item, endedAt: now, reason: reason)]
+        guard storeRecoveryRecords(records) else { return false }
+        if DailyPlanManager.shared.scheduledBlock(for: id)?.state == .started {
+            DailyPlanManager.shared.markScheduledState(taskID: id, state: .needsReplan)
+        }
+        closeWindow(id: id)
+        onSessionReleased?()
+        return true
+    }
+
+    private func storeRecoveryRecords(_ records: [MiniProgressRecoveryRecord]) -> Bool {
+        guard let data = try? JSONEncoder().encode(records) else { return false }
+        defaults.set(data, forKey: recoveryKey)
+        guard defaults.data(forKey: recoveryKey) == data else { return false }
+        recoveryRecords = records
+        return true
+    }
+
+    /// Only call with a complete, successfully synced task snapshot, never on sync failure.
+    func reconcileSessions(availableTasks: [TaskItem]) {
+        let tasks = Dictionary(availableTasks.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        for item in Array(miniItems.values) where item.type == .task {
+            let task = tasks[item.id]
+            if task == nil || task?.isCompleted == true || task?.status == .completed {
+                _ = forceEndSession(id: item.id, reason: task == nil ? "Task no longer available" : "Task already completed")
+            }
+        }
+    }
+
+    @discardableResult
+    func retryRecoveryRecord(id: UUID) -> Bool {
+        guard let index = recoveryRecords.firstIndex(where: { $0.id == id }) else { return false }
+        let record = recoveryRecords[index]
+        if record.savedAt != nil { return true }
+        guard !hasMiniWindow(for: record.item.id), let acceptor = onRecoverySaved else { return false }
+        // Recovery saves progress/notes only; it must not replay old timer analytics.
+        let candidate = Self.itemByFinishingSession(record.item, progress: record.item.progress, at: record.endedAt)
+        guard acceptor(candidate) else { return false }
+        var records = recoveryRecords
+        records[index].savedAt = Date()
+        return storeRecoveryRecords(records)
+    }
+
+    func reviewRecoveryRecord(id: UUID) {
+        guard let record = recoveryRecords.first(where: { $0.id == id }) else { return }
+        let alert = NSAlert()
+        alert.messageText = record.item.title
+        let notes = (record.item.noteHistory ?? []).map(\.note).joined(separator: "\n")
+        let status: String
+        if let savedAt = record.savedAt {
+            status = "Progress and notes saved at \(savedAt.formatted()). Timing history stays here."
+        } else if record.item.type == .task {
+            status = "Retry saves progress and notes to an unfinished task without reducing newer progress. Timing history stays here. It cannot be saved while that task has another open session."
+        } else {
+            status = "Timing history and notes are kept in this local record."
+        }
+        alert.informativeText = "\(record.reason) • \(record.endedAt.formatted())\nProgress: \(Int(record.item.progress * 100))% • Time: \(MiniProgressPetState.formatTime(record.item.elapsedTime))\n\(notes.isEmpty ? record.item.notes : notes)\n\n\(status)"
+        alert.addButton(withTitle: "Close")
+        if record.savedAt == nil, record.item.type == .task {
+            alert.addButton(withTitle: "Retry Saving")
+        }
+        if alert.runModal() == .alertSecondButtonReturn, !retryRecoveryRecord(id: id) {
+            let failure = NSAlert()
+            failure.messageText = "Could not save recovery record"
+            failure.informativeText = "The task may be unavailable, already completed, or have another open session. Your local recovery record has been kept."
+            failure.runModal()
+        }
+    }
+
     func saveAllState() {
         checkpointElapsedTimes()
         if let itemsData = try? JSONEncoder().encode(miniItems) {
-            UserDefaults.standard.set(itemsData, forKey: stateKey)
+            defaults.set(itemsData, forKey: stateKey)
         }
         if let startsData = try? JSONEncoder().encode(startTimes) {
-            UserDefaults.standard.set(startsData, forKey: startTimesKey)
+            defaults.set(startsData, forKey: startTimesKey)
         }
     }
 
     private func checkpointElapsedTimes(now: Date = Date()) {
-        for (id, var item) in miniItems where !item.isPaused {
-            guard let start = startTimes[id] else { continue }
-            item.elapsedTime = max(item.elapsedTime, now.timeIntervalSince(start))
+        for (id, original) in miniItems where !original.isPaused {
+            let item = checkpoint(original, at: now)
             miniItems[id] = item
             publish(item, id: id)
+            announceTimerIfNeeded(item)
         }
     }
-    
+
     func restoreAllState() {
-        guard let itemsData = UserDefaults.standard.data(forKey: stateKey),
+        guard let itemsData = defaults.data(forKey: stateKey),
               let restoredItems = try? JSONDecoder().decode([String: MiniProgressItem].self, from: itemsData) else {
             return
         }
         let restoredStartTimes: [String: Date]
-        if let startsData = UserDefaults.standard.data(forKey: startTimesKey),
+        if let startsData = defaults.data(forKey: startTimesKey),
            let decoded = try? JSONDecoder().decode([String: Date].self, from: startsData) {
             restoredStartTimes = decoded
         } else {
             restoredStartTimes = [:]
         }
         isRestoringState = true
-        for item in restoredItems.values.sorted(by: { $0.title < $1.title }) {
+        for var item in restoredItems.values.sorted(by: { $0.title < $1.title }) {
             guard miniWindows[item.id] == nil else { continue }
+            // An archive is written before active state is removed. Do not resurrect that
+            // same session if the process exited between those two writes.
+            guard !recoveryRecords.contains(where: {
+                $0.item.id == item.id && $0.item.sessions.last?.startTime == item.sessions.last?.startTime
+            }) else { continue }
             _ = show(
                 title: item.title,
                 id: item.id,
@@ -710,6 +1040,13 @@ class MiniProgressController: NSObject {
                 estimatedMinutes: item.estimatedMinutes,
                 type: item.type
             )
+            if var timer = item.focusTimer {
+                timer.settings = timer.settings.normalized
+                timer.recover(at: Date(), wasPaused: item.isPaused)
+                item.focusTimer = timer
+                item.isPaused = item.isPaused || timer.phase.isRunning
+                if let alert = timer.alertID { notifiedTimerAlerts[item.id] = alert }
+            }
             miniItems[item.id] = item
             publish(item, id: item.id)
             if item.isPaused {
@@ -721,5 +1058,6 @@ class MiniProgressController: NSObject {
         isRestoringState = false
         refreshPetState()
         collapseAllToPet(animated: false)
+        saveAllState()
     }
 }

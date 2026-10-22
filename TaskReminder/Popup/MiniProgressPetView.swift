@@ -14,6 +14,7 @@ struct MiniProgressPetTaskSummary: Identifiable, Equatable {
     let estimatedMinutes: Int
     let type: MiniItemType
     let reminderListIdentifier: String?
+    let focusTimer: FocusTimerState?
 
     init(item: MiniProgressItem) {
         id = item.id
@@ -24,10 +25,24 @@ struct MiniProgressPetTaskSummary: Identifiable, Equatable {
         estimatedMinutes = item.estimatedMinutes
         type = item.type
         reminderListIdentifier = item.reminderListIdentifier
+        focusTimer = item.focusTimer
     }
 
+    var timerDescription: String {
+        if let clock = focusTimer {
+            return "\(isPaused ? "Paused" : clock.phase.title) · \(MiniProgressPetState.formatTime(clock.remaining)) remaining"
+        }
+        let estimate = TimeInterval(estimatedMinutes * 60)
+        let remaining = estimate - elapsedTime
+        let suffix = estimatedMinutes > 0
+            ? " · \(remaining >= 0 ? "estimate remaining" : "over estimate") \(MiniProgressPetState.formatTime(abs(remaining)))" : ""
+        return "\(MiniProgressPetState.formatTime(elapsedTime)) elapsed" + suffix
+    }
+
+    var ringProgress: Double { focusTimer?.phaseProgress ?? progress }
+
     var isOvertime: Bool {
-        estimatedMinutes > 0 && elapsedTime > TimeInterval(estimatedMinutes * 60)
+        focusTimer == nil && estimatedMinutes > 0 && elapsedTime > TimeInterval(estimatedMinutes * 60)
     }
 }
 
@@ -44,8 +59,10 @@ struct MiniProgressPetState: Equatable {
         self.tasks = Array(tasks.prefix(3))
     }
 
+    var timerAlertID: UUID? { tasks.compactMap { $0.focusTimer?.alertID }.first }
+    var isOnBreak: Bool { tasks.contains { $0.focusTimer?.phase == .rest && !$0.isPaused } }
     var taskCount: Int { tasks.count }
-    var hasRunningTask: Bool { tasks.contains { !$0.isPaused } }
+    var hasRunningTask: Bool { tasks.contains { !$0.isPaused && ($0.focusTimer?.phase.isRunning ?? true) } }
     var allTasksPaused: Bool { !tasks.isEmpty && tasks.allSatisfy(\.isPaused) }
     var hasOvertimeTask: Bool { tasks.contains { $0.isOvertime } }
 
@@ -53,7 +70,7 @@ struct MiniProgressPetState: Equatable {
         guard !tasks.isEmpty else { return "No active tasks" }
         return tasks.map { task in
             let status = task.isPaused ? "paused" : "running"
-            return "\(task.title), \(Self.formatTime(task.elapsedTime)), \(Int(task.progress * 100)) percent, \(status)"
+            return "\(task.title), \(task.timerDescription), \(Int(task.progress * 100)) percent, \(status)"
         }.joined(separator: "\n")
     }
 
@@ -72,6 +89,7 @@ struct MiniProgressPetState: Equatable {
 final class MiniProgressPetViewModel: ObservableObject {
     @Published var state: MiniProgressPetState = .empty
     @Published var isSelectorVisible = false
+    @Published var isHoverVisible = false
     @Published var appearanceGeneration: UInt = 0
 
     func announceAppearance() {
@@ -86,6 +104,7 @@ struct MiniProgressPetView: View {
     let onShowSelector: () -> Void
     let onHideSelector: () -> Void
     let onSelectTask: (String) -> Void
+    var onHoverChanged: (Bool) -> Void = { _ in }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var petScale: CGFloat = 1
@@ -99,11 +118,15 @@ struct MiniProgressPetView: View {
                 selector
                     .transition(.scale(scale: reduceMotion ? 1 : 0.94, anchor: .bottomTrailing).combined(with: .opacity))
             } else {
-                petButton
+                VStack(alignment: .trailing, spacing: 8) {
+                    if model.isHoverVisible { hoverSummary }
+                    petButton.padding(10)
+                }
                     .transition(.scale(scale: reduceMotion ? 1 : 0.85).combined(with: .opacity))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        .onHover(perform: onHoverChanged)
         .onAppear {
             updateBreathing(
                 for: model.state.hasRunningTask,
@@ -133,7 +156,7 @@ struct MiniProgressPetView: View {
 
     private var petButton: some View {
         Button(action: onShowSelector) {
-            ZStack(alignment: .topTrailing) {
+            ZStack {
                 segmentedProgressRing
                 Circle()
                     .fill(Color.cardBackground)
@@ -142,10 +165,13 @@ struct MiniProgressPetView: View {
                         Image(systemName: model.state.allTasksPaused ? "bell.slash.fill" : "bell.badge.fill")
                             .font(.system(size: 20, weight: .semibold))
                             .foregroundColor(centerColor)
+                            .modifier(TimerBellShake(alertID: model.state.timerAlertID))
                             .scaleEffect(shouldBreathe && isBreathing ? 1.06 : 0.98)
                     )
                     .overlay(Circle().stroke(Color.borderColor, lineWidth: 1))
-
+            }
+            .frame(width: MiniProgressLayout.petIconSize.width, height: MiniProgressLayout.petIconSize.height)
+            .overlay(alignment: .topTrailing) {
                 if model.state.taskCount > 1 {
                     Text("\(model.state.taskCount)")
                         .font(.system(size: 10, weight: .bold, design: .rounded))
@@ -157,11 +183,11 @@ struct MiniProgressPetView: View {
                         .offset(x: 2, y: -2)
                 }
             }
-            .frame(width: MiniProgressLayout.petIconSize.width, height: MiniProgressLayout.petIconSize.height)
+            .scaleEffect(model.state.timerAlertID != nil && !reduceMotion ? 1.28 : 1)
             .contentShape(Circle())
         }
         .buttonStyle(PetPressButtonStyle(reduceMotion: reduceMotion))
-        .help(model.state.accessibilitySummary)
+        .accessibilityHint("Hover for remaining time; click to open the session")
         .accessibilityLabel("TaskReminder active task companion")
         .accessibilityValue(model.state.accessibilitySummary)
         .scaleEffect(petScale)
@@ -182,9 +208,9 @@ struct MiniProgressPetView: View {
                     .trim(from: start, to: start + available)
                     .stroke(Color.borderColor.opacity(0.45), style: StrokeStyle(lineWidth: 5, lineCap: .round))
                 Circle()
-                    .trim(from: start, to: start + available * task.progress)
+                    .trim(from: start, to: start + available * task.ringProgress)
                     .stroke(color(for: task), style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                    .animation(reduceMotion ? .linear(duration: 0.1) : .easeInOut(duration: 0.25), value: task.progress)
+                    .animation(reduceMotion ? .linear(duration: 0.1) : .easeInOut(duration: 0.25), value: task.ringProgress)
             }
         }
         .frame(width: 54, height: 54)
@@ -215,7 +241,7 @@ struct MiniProgressPetView: View {
                             Text(task.title)
                                 .font(.system(size: 12, weight: .semibold))
                                 .lineLimit(1)
-                            Text("\(MiniProgressPetState.formatTime(task.elapsedTime))  ·  \(Int(task.progress * 100))%")
+                            Text(task.timerDescription)
                                 .font(.system(size: 11, weight: .medium, design: .monospaced))
                                 .foregroundColor(.textSecondary)
                         }
@@ -241,18 +267,37 @@ struct MiniProgressPetView: View {
         .solidPanelStyle(cornerRadius: CornerRadius.card, borderWidth: 1.5)
     }
 
+    private var hoverSummary: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(model.state.tasks) { task in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(task.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                    Text(task.timerDescription).font(.system(size: 11, design: .monospaced)).lineLimit(1)
+                    Text(task.focusTimer.map { "Cycle \($0.completedCycles + 1) · \(Int(task.progress * 100))% task complete" }
+                         ?? "\(Int(task.progress * 100))% task complete")
+                        .font(.system(size: 10)).foregroundColor(.textSecondary)
+                }
+            }
+        }
+        .padding(8).frame(width: 280, alignment: .leading)
+        .solidPanelStyle(cornerRadius: 10, borderWidth: 1)
+        .accessibilityElement(children: .combine)
+    }
+
     private var shouldBreathe: Bool {
         model.state.hasRunningTask && !reduceMotion
     }
 
     private var centerColor: Color {
-        if model.state.hasOvertimeTask { return .primaryRed }
+        if model.state.timerAlertID != nil || model.state.hasOvertimeTask { return .primaryRed }
         if model.state.allTasksPaused { return .primaryOrange }
+        if model.state.isOnBreak { return .primaryGreen }
         return .primaryBlue
     }
 
     private func color(for task: MiniProgressPetTaskSummary) -> Color {
-        if task.isOvertime { return .primaryRed }
+        if task.focusTimer?.alertID != nil || task.isOvertime { return .primaryRed }
+        if task.focusTimer?.phase == .rest && !task.isPaused { return .primaryGreen }
         if task.isPaused { return .primaryOrange }
         guard task.type == .task else { return .primaryGreen }
         return listThemes.colorHex(for: task.reminderListIdentifier)
@@ -293,5 +338,36 @@ private struct PetPressButtonStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.92 : 1)
             .animation(.easeOut(duration: reduceMotion ? 0.1 : 0.07), value: configuration.isPressed)
+    }
+}
+
+/// A short, cancellable shake shared by the collapsed bell and the expanded phase alert.
+struct TimerBellShake: ViewModifier {
+    let alertID: UUID?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var rotation: Double = 0
+    @State private var generation = UUID()
+
+    func body(content: Content) -> some View {
+        content.rotationEffect(.degrees(rotation), anchor: .top)
+            .onAppear(perform: animate)
+            .onChange(of: alertID) { _ in animate() }
+            .onChange(of: reduceMotion) { _ in animate() }
+            .onDisappear { generation = UUID(); rotation = 0 }
+    }
+
+    private func animate() {
+        generation = UUID()
+        let current = generation
+        rotation = 0
+        guard alertID != nil, !reduceMotion else { return }
+        for step in 0..<12 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(step) * 0.15) {
+                guard current == generation else { return }
+                withAnimation(.easeInOut(duration: 0.12)) {
+                    rotation = step == 11 ? 0 : (step.isMultiple(of: 2) ? -16 : 16)
+                }
+            }
+        }
     }
 }

@@ -148,7 +148,23 @@ struct DashboardView: View {
         VStack(spacing: 0) {
             toolbar
             Divider()
-            dashboardContent
+            HStack(spacing: 0) {
+                dashboardContent
+                    .frame(minWidth: 980, maxWidth: .infinity, maxHeight: .infinity)
+                HStack(spacing: 0) {
+                    Divider()
+                    DeadlineColumnView {
+                        presentation.setDeadlineColumnVisible(false)
+                    }
+                    .frame(width: DashboardWindowController.deadlineColumnWidth)
+                }
+                .frame(width: presentation.isDeadlineColumnVisible
+                       ? DashboardWindowController.deadlineColumnWidth + 1 : 0,
+                       alignment: .leading)
+                .clipped()
+                .disabled(!presentation.isDeadlineColumnVisible)
+                .accessibilityHidden(!presentation.isDeadlineColumnVisible)
+            }
         }
         .frame(minWidth: 980, minHeight: 640)
         .background(Color.appBackground)
@@ -184,6 +200,15 @@ struct DashboardView: View {
                 Label("Weekly Calendar", systemImage: "calendar")
             }
             .buttonStyle(PrimaryButtonStyle(color: .primaryBlue))
+            Button {
+                presentation.setDeadlineColumnVisible(!presentation.isDeadlineColumnVisible)
+            } label: {
+                Label("Deadlines", systemImage: "sidebar.right")
+            }
+            .buttonStyle(SecondaryButtonStyle())
+            .foregroundColor(presentation.isDeadlineColumnVisible ? .primaryBlue : .textSecondary)
+            .accessibilityValue(presentation.isDeadlineColumnVisible ? "Shown" : "Hidden")
+            .accessibilityIdentifier("dashboard-deadlines-toggle")
         }
         .padding(.horizontal, Spacing.lg)
         .padding(.vertical, Spacing.md)
@@ -805,7 +830,7 @@ private struct MainDashboardView: View {
     @State private var now = Date()
 
     private var incompleteTasks: [TaskItem] {
-        TaskRanker.shared.sortTasks(syncEngine.allTasks.filter { !$0.isCompleted })
+        TaskRanker.shared.sortTasks(syncEngine.topLevelTasks.filter { !$0.isCompleted })
     }
 
     private var listNamesByID: [String: String] {
@@ -1026,28 +1051,107 @@ private struct DashboardEmptyTaskState: View {
     }
 }
 
+enum AchievementPresentation {
+    static func featuredRecords(from records: [AchievementRecord]) -> [AchievementRecord] {
+        [AchievementMetric.completedTasks, .focusedHours, .completedLongTermTasks].compactMap { metric in
+            records.filter { $0.metric == metric }.max {
+                $0.value == $1.value ? $0.earnedAt < $1.earnedAt : $0.value < $1.value
+            }
+        }
+    }
+
+    static func label(for record: AchievementRecord) -> String {
+        switch record.metric {
+        case .completedTasks: return record.value == 1 ? "task completed" : "tasks completed"
+        case .focusedHours: return record.value == 1 ? "hour of focus" : "hours of focus"
+        case .completedLongTermTasks:
+            return record.value == 1 ? "long-term task completed" : "long-term tasks completed"
+        case .light: return record.title
+        }
+    }
+}
+
+/// Let the overview grow with expanded task details without reserving another full-width row.
+struct AchievementOverviewLayout: Layout {
+    private let spacing: CGFloat = 16
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 900
+        guard subviews.count == 2 else { return .zero }
+        let stacked = width < 620
+        let chartWidth = stacked ? width : (width - spacing) * 0.7
+        let awardsWidth = stacked ? width : (width - spacing) * 0.3
+        let chart = subviews[0].sizeThatFits(ProposedViewSize(width: chartWidth, height: nil))
+        let awards = subviews[1].sizeThatFits(ProposedViewSize(width: awardsWidth, height: nil))
+        return CGSize(width: width, height: stacked ? chart.height + spacing + awards.height : max(chart.height, awards.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        let stacked = bounds.width < 620
+        let chartWidth = stacked ? bounds.width : (bounds.width - spacing) * 0.7
+        let awardsWidth = stacked ? bounds.width : (bounds.width - spacing) * 0.3
+        subviews[0].place(at: bounds.origin, anchor: .topLeading,
+                          proposal: ProposedViewSize(width: chartWidth, height: nil))
+        let chartHeight = subviews[0].sizeThatFits(ProposedViewSize(width: chartWidth, height: nil)).height
+        let origin = stacked
+            ? CGPoint(x: bounds.minX, y: bounds.minY + chartHeight + spacing)
+            : CGPoint(x: bounds.minX + chartWidth + spacing, y: bounds.minY)
+        subviews[1].place(at: origin, anchor: .topLeading,
+                          proposal: ProposedViewSize(width: awardsWidth, height: nil))
+    }
+}
+
 private struct AchievementsDashboardView: View {
     @ObservedObject private var store = AchievementStore.shared
-    private let columns = [GridItem(.adaptive(minimum: 250), spacing: Spacing.md)]
+    private let columns = [GridItem(.adaptive(minimum: 220), spacing: Spacing.md)]
 
-    private var majorRecords: [AchievementRecord] {
-        store.records.filter { $0.metric != .light }
+    private var featuredRecords: [AchievementRecord] {
+        AchievementPresentation.featuredRecords(from: store.records)
+    }
+
+    private var earlierRecords: [AchievementRecord] {
+        let featuredIDs = Set(featuredRecords.map(\.id))
+        return store.records.filter { $0.metric != .light && !featuredIDs.contains($0.id) }
     }
 
     private var lightRecords: [AchievementRecord] {
         store.records.filter { $0.metric == .light }
     }
 
+    @ViewBuilder
+    private var overview: some View {
+        if featuredRecords.isEmpty {
+            ListFocusReviewView()
+        } else {
+            AchievementOverviewLayout {
+                ListFocusReviewView()
+                VStack(spacing: 12) {
+                    ForEach(featuredRecords) { record in
+                        AchievementMilestoneCard(record: record, compact: true)
+                    }
+                }
+            }
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.lg) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Completion and Achievements")
-                        .font(.system(size: 20, weight: .bold))
-                    Text("Milestones and light celebrations, recorded when they happen.")
-                        .captionStyle()
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("YOUR ACHIEVEMENTS")
+                        .font(.system(size: 11, weight: .bold))
+                        .tracking(1.7)
+                        .foregroundColor(.primaryOrange)
+                    Text("Look at what you’ve accomplished.")
+                        .font(.system(size: 28, weight: .bold))
+                    Text("You showed up. You followed through. These wins are yours.")
+                        .font(.system(size: 13))
+                        .foregroundColor(.textSecondary)
                 }
                 .dashboardEntrance(order: 0, pop: false)
+
+                overview
 
                 if store.records.isEmpty {
                     VStack(spacing: Spacing.sm) {
@@ -1061,33 +1165,253 @@ private struct AchievementsDashboardView: View {
                     .background(Color.cardBackground)
                     .cornerRadius(12)
                 } else {
-                    VStack(alignment: .leading, spacing: Spacing.sm) {
-                        Text("Milestones")
-                            .font(.system(size: 16, weight: .bold))
-                            .dashboardEntrance(order: 1, pop: false)
-                        HStack(alignment: .top, spacing: Spacing.lg) {
-                            if !majorRecords.isEmpty {
+                    HStack(alignment: .top, spacing: Spacing.lg) {
+                        if !earlierRecords.isEmpty {
+                            VStack(alignment: .leading, spacing: Spacing.md) {
+                                Text("Milestones along the way")
+                                    .font(.system(size: 16, weight: .bold))
                                 LazyVGrid(columns: columns, alignment: .leading, spacing: Spacing.md) {
-                                    ForEach(Array(majorRecords.enumerated()), id: \.element.id) { index, record in
+                                    ForEach(earlierRecords) { record in
                                         AchievementRecordCard(record: record)
-                                            .dashboardEntrance(order: 2 + index)
                                     }
                                 }
-                                .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            if !lightRecords.isEmpty {
-                                LightCelebrationDeck(records: lightRecords)
-                                    .dashboardEntrance(order: 2, pop: false)
-                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        if !lightRecords.isEmpty {
+                            LightCelebrationDeck(records: lightRecords)
                         }
                     }
+                    .dashboardEntrance(order: 2, pop: false)
+                    Text("One step at a time. Look how far you’ve come.")
+                        .font(.system(size: 12))
+                        .foregroundColor(.textSecondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, Spacing.sm)
                 }
             }
-            .padding(Spacing.lg)
+            .padding(Spacing.xl)
         }
         .background(Color.appBackground)
     }
+}
 
+private struct AchievementCardFan: View {
+    let records: [AchievementRecord]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hoveredID: UUID?
+    @State private var pinnedID: UUID?
+    @FocusState private var focusedID: UUID?
+
+    private var activeID: UUID? { hoveredID ?? focusedID ?? pinnedID }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let cardWidth = min(252, max(200, (geometry.size.width - 96) / 2.65))
+            let spread = min(cardWidth * 0.79, max(0, (geometry.size.width - cardWidth - 96) / CGFloat(max(records.count - 1, 1))))
+            ZStack {
+                ForEach(Array(records.enumerated()), id: \.element.id) { index, record in
+                    let slot = CGFloat(index) - CGFloat(records.count - 1) / 2
+                    let isActive = activeID == record.id
+                    Button {
+                        pinnedID = pinnedID == record.id ? nil : record.id
+                    } label: {
+                        AchievementMilestoneCard(record: record, isActive: isActive)
+                            .frame(width: cardWidth, height: 324)
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { hovering in
+                        if hovering { hoveredID = record.id }
+                        else if hoveredID == record.id { hoveredID = nil }
+                    }
+                    .focused($focusedID, equals: record.id)
+                    .accessibilityLabel("\(record.value.formatted(.number.precision(.fractionLength(0)))) \(AchievementPresentation.label(for: record)), earned \(record.earnedAt.formatted(date: .abbreviated, time: .omitted))")
+                    .accessibilityValue(pinnedID == record.id ? "Highlighted" : "")
+                    .scaleEffect(isActive && !reduceMotion ? 1.065 : 1)
+                    .rotationEffect(.degrees(isActive ? 0 : Double(slot) * 10), anchor: UnitPoint(x: 0.5, y: 0.9))
+                    .offset(x: slot * spread, y: isActive && !reduceMotion ? -28 : abs(slot) * 19)
+                    .brightness(activeID != nil && !isActive ? -0.07 : 0)
+                    .position(x: geometry.size.width / 2, y: 220)
+                    .zIndex(isActive ? 20 : (slot == 0 ? 3 : Double(index)))
+                }
+            }
+            .animation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.85), value: activeID)
+        }
+        .frame(height: 436)
+        .onExitCommand {
+            hoveredID = nil
+            focusedID = nil
+            pinnedID = nil
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            hoveredID = nil
+            focusedID = nil
+        }
+    }
+}
+
+private struct AchievementMilestoneCard: View {
+    let record: AchievementRecord
+    var isActive = false
+    var compact = false
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+    @State private var shinePosition: CGFloat = -1
+
+    private var isHighlighted: Bool { isActive || isHovered }
+
+    private var accent: Color {
+        switch record.metric {
+        case .completedTasks: return Color(hex: colorScheme == .dark ? "#E9C783" : "#926522")
+        case .focusedHours: return Color(hex: colorScheme == .dark ? "#97D7B5" : "#42785A")
+        case .completedLongTermTasks: return Color(hex: colorScheme == .dark ? "#ADC7F3" : "#527AAA")
+        case .light: return .primaryBlue
+        }
+    }
+
+    private var headline: String {
+        switch record.metric {
+        case .completedTasks: return "Made it happen"
+        case .focusedHours: return "Time well spent"
+        case .completedLongTermTasks: return "Went the distance"
+        case .light: return record.title
+        }
+    }
+
+    var body: some View {
+        if compact {
+            compactContent
+        } else {
+            fullContent
+        }
+    }
+
+    private var compactContent: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(headline)
+                    .font(.system(size: 11, weight: .semibold))
+                Spacer(minLength: 4)
+                Image(systemName: "trophy")
+            }
+            .foregroundColor(accent)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(record.value.formatted(.number.precision(.fractionLength(0))))
+                    .font(.system(size: 32, weight: .semibold))
+                    .foregroundColor(accent)
+                Text(AchievementPresentation.label(for: record))
+                    .font(.system(size: 12))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text(record.earnedAt.formatted(date: .abbreviated, time: .omitted))
+                .font(.system(size: 11))
+                .foregroundColor(.textSecondary)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, minHeight: 128, alignment: .leading)
+        .background(Color.cardBackground)
+        .overlay { shine }
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(accent.opacity(isHovered ? 0.9 : 0.3)))
+        .shadow(color: accent.opacity(isHovered ? 0.16 : 0), radius: 12, y: 5)
+        .scaleEffect(isHovered && !reduceMotion ? 1.02 : 1)
+        .offset(y: isHovered && !reduceMotion ? -3 : 0)
+        .animation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.85), value: isHovered)
+        .contentShape(RoundedRectangle(cornerRadius: 14))
+        .onHover { isHovered = $0 }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            isHovered = false
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var fullContent: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(headline)
+                    .font(.system(size: 11, weight: .semibold))
+                Spacer()
+                Image(systemName: "sparkles")
+                    .font(.system(size: 13))
+            }
+            .foregroundColor(accent)
+
+            Image(systemName: "trophy")
+                .font(.system(size: 23))
+                .foregroundColor(accent)
+                .frame(width: 48, height: 48)
+                .background(accent.opacity(0.08), in: Circle())
+                .overlay(Circle().stroke(accent.opacity(0.6)))
+                .padding(.top, 21)
+                .padding(.bottom, 10)
+
+            Text(record.value.formatted(.number.precision(.fractionLength(0))))
+                .font(.system(size: 78, weight: .bold))
+                .tracking(-4)
+                .foregroundColor(accent)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+            Text(AchievementPresentation.label(for: record))
+                .font(.system(size: 15, weight: .semibold))
+                .multilineTextAlignment(.center)
+                .frame(height: 42)
+            Spacer(minLength: 8)
+            HStack(spacing: 5) {
+                Image(systemName: "checkmark")
+                    .foregroundColor(accent)
+                Text("Earned \(record.earnedAt.formatted(date: .abbreviated, time: .omitted))")
+                    .foregroundColor(.textSecondary)
+            }
+            .font(.system(size: 11))
+            .lineLimit(1)
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 26)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            RoundedRectangle(cornerRadius: 17)
+                .fill(Color.cardBackground)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 17)
+                        .fill(LinearGradient(colors: [accent.opacity(0.12), .clear], startPoint: .topLeading, endPoint: .bottomTrailing))
+                }
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 11)
+                .stroke(accent.opacity(0.12))
+                .padding(7)
+                .allowsHitTesting(false)
+        }
+        .overlay { shine }
+        .clipShape(RoundedRectangle(cornerRadius: 17))
+        .overlay(RoundedRectangle(cornerRadius: 17).stroke(accent.opacity(isActive ? 0.9 : 0.4)))
+        .shadow(color: .black.opacity(colorScheme == .dark ? 0.35 : 0.12), radius: isActive ? 20 : 12, y: isActive ? 22 : 12)
+        .shadow(color: accent.opacity(isActive ? 0.12 : 0), radius: 18)
+    }
+
+    private var shine: some View {
+        GeometryReader { geometry in
+            if isHighlighted && !reduceMotion {
+                Rectangle()
+                    .fill(LinearGradient(colors: [.clear, .white.opacity(0.22), .clear], startPoint: .leading, endPoint: .trailing))
+                    .frame(width: 90, height: geometry.size.height * 2)
+                    .rotationEffect(.degrees(-22))
+                    .offset(x: shinePosition * geometry.size.width * 1.6, y: -geometry.size.height / 2)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .task(id: isHighlighted && !reduceMotion) {
+            var reset = Transaction()
+            reset.disablesAnimations = true
+            withTransaction(reset) { shinePosition = -1 }
+            guard isHighlighted, !reduceMotion else { return }
+            do { try await Task.sleep(nanoseconds: 40_000_000) }
+            catch { return }
+            withAnimation(.easeOut(duration: 0.95)) { shinePosition = 1 }
+        }
+    }
 }
 
 private struct AchievementRecordCard: View {
@@ -1113,14 +1437,22 @@ private struct AchievementRecordCard: View {
                         .foregroundColor(.textSecondary)
                 }
             }
-            if !compact {
+            if !compact && record.metric == .light {
                 Text(record.title)
                     .font(.system(size: 15, weight: .bold))
                     .lineLimit(2)
             }
-            Text(record.detail)
-                .captionStyle()
-                .lineLimit(2)
+            if record.metric == .light {
+                Text(record.detail)
+                    .captionStyle()
+                    .lineLimit(2)
+            } else {
+                Text(record.value.formatted(.number.precision(.fractionLength(0))))
+                    .font(.system(size: 42, weight: .bold))
+                    .foregroundColor(.primaryOrange)
+                Text(AchievementPresentation.label(for: record))
+                    .font(.system(size: 13, weight: .medium))
+            }
             Spacer(minLength: 4)
             Text(record.earnedAt.formatted(date: .abbreviated, time: .shortened))
                 .font(.system(size: 11))
@@ -1225,228 +1557,461 @@ private struct LightCelebrationDeck: View {
     }
 }
 
-private struct DashboardTaskRow: View {
-    let task: TaskItem
-    @Environment(\.listTheme) private var theme
-    @ObservedObject private var longTermStore = LongTermStore.shared
+struct DashboardTaskEdit {
+    var task: TaskItem
+    private var savedTask: TaskItem
+    private(set) var isExpanded = false
+    private(set) var saveError: String?
 
-    @State private var isExpanded = false
-    @State private var isLongTermEditorPresented = false
-    @State private var priority: TaskPriority
-    @State private var category: TaskCategory
-    @State private var durationMinutes: Int
-    @State private var difficulty: Int
-    @State private var progress: Double
-    @State private var dueDate: Date?
-
-    init(task: TaskItem) {
-        self.task = task
-        _priority = State(initialValue: task.category == .mustDo && task.priority == .low ? .medium : task.priority)
-        _category = State(initialValue: task.category)
-        _durationMinutes = State(initialValue: task.durationMinutes)
-        _difficulty = State(initialValue: task.difficulty)
-        _progress = State(initialValue: task.progress)
-        _dueDate = State(initialValue: task.dueDate)
+    init(task: TaskItem, initiallyExpanded: Bool = false) {
+        let normalized = TaskRanker.shared.normalizedTask(task)
+        self.task = normalized
+        self.savedTask = normalized
+        self.isExpanded = initiallyExpanded
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button(action: {
-                withAnimation(.easeInOut(duration: 0.18)) { isExpanded.toggle() }
-            }) {
-                VStack(alignment: .leading, spacing: Spacing.md) {
-                    HStack(spacing: Spacing.sm) {
-                        Image(systemName: priority.sfSymbolName)
-                            .foregroundColor(priorityColor)
-                            .frame(width: 20)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(task.title)
-                                .font(.system(size: 14, weight: .semibold))
-                                .lineLimit(isExpanded ? 3 : 1)
-                            HStack(spacing: 5) {
-                                Text(category.displayName)
-                                Text("·")
-                                Text("\(Int(progress * 100))%")
-                                    .foregroundColor(.primaryGreen)
-                                Text("·")
-                                Text("D\(difficulty)")
-                                    .foregroundColor(.primaryOrange)
-                                if let dueDate {
-                                    Text("·")
-                                    Text(dueDate.formatted(date: .abbreviated, time: .omitted))
-                                        .foregroundColor(
-                                            dueDate < Date() ? .primaryRed : .textSecondary)
-                                }
-                            }
-                            .font(.system(size: 11))
-                            .foregroundColor(.textSecondary)
-                        }
-                        Spacer()
-                        Image(
-                            systemName: isExpanded
-                                ? "chevron.up.circle.fill" : "chevron.down.circle"
-                        )
-                        .font(.system(size: 19))
-                        .foregroundColor(theme?.accent ?? .accentColor)
-                    }
-
-                    ProgressNotesHistoryView(
-                        notes: task.progressNotes,
-                        maximumCount: isExpanded ? 6 : 1,
-                        showEmptyState: isExpanded,
-                        compact: !isExpanded
-                    )
-                }
-                .padding(Spacing.md)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundColor(.textPrimary)
-            .help(isExpanded ? "Hide task details" : "Edit task details")
-            .accessibilityLabel(task.title)
-            .accessibilityValue(isExpanded ? "Details expanded" : "Details collapsed")
-            .accessibilityIdentifier("dashboard-task-details-\(task.id)")
-
-            if isExpanded {
-                VStack(alignment: .leading, spacing: Spacing.md) {
-                    Divider()
-                    HStack(alignment: .top, spacing: Spacing.md) {
-                        VStack(alignment: .leading, spacing: Spacing.xs) {
-                            Text("Priority").captionStyle()
-                            Picker("Priority", selection: $priority) {
-                                ForEach(category.allowedPriorities, id: \.self) { value in
-                                    Text(value.displayName).tag(value)
-                                }
-                            }
-                            .labelsHidden()
-                            .pickerStyle(.segmented)
-                        }
-                        VStack(alignment: .leading, spacing: Spacing.xs) {
-                            Text("Type").captionStyle()
-                            Picker("Type", selection: $category) {
-                                ForEach(TaskCategory.allCases, id: \.self) { value in
-                                    Text(value.displayName).tag(value)
-                                }
-                            }
-                            .labelsHidden()
-                            .pickerStyle(.segmented)
-                            .onChange(of: category) { _ in
-                                if !category.allowedPriorities.contains(priority) {
-                                    priority = .medium
-                                }
-                            }
-                        }
-                    }
-
-                    DueDateEditor(dueDate: $dueDate)
-
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: Spacing.lg) {
-                            durationEditor; difficultyEditor
-                        }
-                        VStack(alignment: .leading, spacing: Spacing.md) {
-                            durationEditor
-                            difficultyEditor
-                        }
-                    }
-                    .font(.system(size: 12))
-
-                    VStack(alignment: .leading, spacing: Spacing.xs) {
-                        Text("Progress: \(Int(progress * 100))%").captionStyle()
-                        Slider(value: $progress, in: 0...1)
-                            .tint(.primaryGreen)
-                    }
-
-                    Button {
-                        isLongTermEditorPresented = true
-                    } label: {
-                        Label(
-                            longTermPlan == nil ? "Make Long-Term Goal" : "Edit Long-Term Goal",
-                            systemImage: "calendar.badge.plus"
-                        )
-                    }
-                    .buttonStyle(SecondaryButtonStyle())
-
-                    ViewThatFits(in: .horizontal) {
-                        HStack {
-                            reminderTierLabel
-                            Spacer()
-                            taskActionButtons
-                        }
-                        VStack(alignment: .leading, spacing: Spacing.sm) {
-                            reminderTierLabel
-                            HStack { taskActionButtons }
-                        }
-                    }
-                }
-                .padding(.horizontal, Spacing.md)
-                .padding(.bottom, Spacing.md)
-            }
-        }
-        .listThemeSurface(.inner, radius: 9)
-        .sheet(isPresented: $isLongTermEditorPresented) {
-            DashboardLongTermGoalEditor(task: updatedTask, plan: longTermPlan)
-        }
-    }
-
-    private var longTermPlan: LongTermPlan? {
-        longTermStore.plans.first { $0.reminderID == task.reminderID }
-    }
-
-    private var updatedTask: TaskItem {
-        var updated = task
-        updated.priority = priority
-        updated.category = category
-        updated.durationMinutes = durationMinutes
-        updated.difficulty = difficulty
-        updated.progress = progress
-        updated.dueDate = dueDate
+    var preparedTask: TaskItem {
+        var updated = TaskRanker.shared.normalizedTask(task)
+        updated.dueDateHasTime = updated.dueDate != nil && updated.dueDateHasTime
+        updated.reminderMinutesPrior = TaskItem.normalizedMinutesPrior(
+            updated.reminderMinutesPrior, hasDueDateAndTime: updated.dueDateHasTime
+        )
         return updated
     }
 
-    private var durationEditor: some View {
-        HStack {
-            Text("Time Duration").fixedSize()
-            CompactHoverWheelPicker(
-                selection: $durationMinutes,
-                options: stride(from: 5, through: 480, by: 5).map {
-                    HoverWheelOption(value: $0, title: HoverWheelRules.durationTitle(minutes: $0))
-                },
-                compactWidth: 104, accessibilityLabel: "Time duration"
-            )
+    var hasChanges: Bool { preparedTask != savedTask }
+
+    mutating func receive(_ latest: TaskItem) {
+        // Merge live updates into untouched fields without replacing an unsaved edit.
+        var updated = TaskRanker.shared.normalizedTask(latest)
+        if task.priority != savedTask.priority { updated.priority = task.priority }
+        if task.category != savedTask.category { updated.category = task.category }
+        if task.priorityAssessment != savedTask.priorityAssessment { updated.priorityAssessment = task.priorityAssessment }
+        if task.durationMinutes != savedTask.durationMinutes { updated.durationMinutes = task.durationMinutes }
+        if task.difficulty != savedTask.difficulty { updated.difficulty = task.difficulty }
+        if task.progress != savedTask.progress { updated.progress = task.progress }
+        if task.dueDate != savedTask.dueDate || task.dueDateHasTime != savedTask.dueDateHasTime ||
+            task.reminderMinutesPrior != savedTask.reminderMinutesPrior {
+            updated.dueDate = task.dueDate
+            updated.dueDateHasTime = task.dueDateHasTime
+            updated.reminderMinutesPrior = task.reminderMinutesPrior
+        }
+        task = updated
+        savedTask = TaskRanker.shared.normalizedTask(latest)
+        if !hasChanges { saveError = nil }
+    }
+
+    static func applyingEdits(_ edited: TaskItem, to latest: TaskItem) -> TaskItem {
+        // Keep synced titles, list associations and notes; this editor only owns these fields.
+        var updated = latest
+        updated.priority = edited.priority
+        updated.category = edited.category
+        updated.priorityAssessment = edited.priorityAssessment
+        updated.durationMinutes = edited.durationMinutes
+        updated.difficulty = edited.difficulty
+        updated.progress = edited.progress
+        updated.dueDate = edited.dueDate
+        updated.dueDateHasTime = edited.dueDateHasTime
+        updated.reminderMinutesPrior = edited.reminderMinutesPrior
+        return updated
+    }
+
+    @discardableResult
+    mutating func saveChanges(using save: (TaskItem) -> Bool) -> Bool {
+        guard hasChanges else {
+            saveError = nil
+            return true
+        }
+        let updated = preparedTask
+        guard save(updated) else {
+            saveError = "Changes could not be saved. Your edits are still open; please try again."
+            return false
+        }
+        task = updated
+        savedTask = updated
+        saveError = nil
+        return true
+    }
+
+    mutating func toggleExpanded(using save: (TaskItem) -> Bool) {
+        if isExpanded && !saveChanges(using: save) { return }
+        isExpanded.toggle()
+    }
+}
+
+struct DashboardTaskRow: View {
+    enum Presentation { case dashboard, deadlines }
+    let task: TaskItem
+    private let presentation: Presentation
+    @Environment(\.listTheme) private var theme
+    @ObservedObject private var longTermStore = LongTermStore.shared
+    @ObservedObject private var miniProgress = MiniProgressController.shared
+    @ObservedObject private var sync = ReminderSyncEngine.shared
+    @State private var editor: DashboardTaskEdit
+    @State private var secondary: Secondary?
+    @State private var isAdjustingProgress = false
+    @State private var showsNoteEditor = false
+    @State private var showsOlderNotes = false
+    @State private var noteText = ""
+    @State private var noteID = UUID()
+    @State private var actionError: String?
+    @State private var didSave = false
+    private enum Secondary { case priority, settings, goal, reminder }
+
+    init(task: TaskItem, initiallyExpanded: Bool = false, presentation: Presentation = .dashboard) {
+        self.task = task
+        self.presentation = presentation
+        _editor = State(initialValue: DashboardTaskEdit(task: task, initiallyExpanded: initiallyExpanded))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                // Closing also flushes an edit before the debounce has elapsed.
+                if editor.isExpanded, !saveEdits() { return }
+                editor.toggleExpanded(using: persistEdits)
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: editor.task.priority.sfSymbolName)
+                        .foregroundColor(priorityColor).frame(width: 16)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(task.title).font(.system(size: 14, weight: .semibold))
+                            .lineLimit(editor.isExpanded ? 3 : 1)
+                        if let parent = task.hierarchy?.parentTitle, task.hierarchy?.parentID != nil {
+                            Text("↳ \(parent)").font(.system(size: 10)).foregroundColor(.textSecondary).lineLimit(1)
+                        } else if let current = sync.task(withID: task.id), !current.steps.isEmpty, !editor.isExpanded {
+                            Text("\(current.stepSummary) · \(current.nextStep.map { "Next: " + $0.title } ?? "Ready to finish")")
+                                .font(.system(size: 10)).foregroundColor(.primaryBlue).lineLimit(1)
+                        }
+                        if !editor.isExpanded {
+                            HStack(spacing: 5) {
+                                if let date = editor.task.dueDate {
+                                    Text(date.formatted(date: .abbreviated,
+                                        time: editor.task.dueDateHasTime ? .shortened : .omitted))
+                                        .foregroundColor(DeadlineColumnRules.isOverdue(editor.task, now: Date()) ? .primaryRed : .textSecondary)
+                                    Text("·")
+                                }
+                                Text(HoverWheelRules.durationTitle(minutes: editor.task.durationMinutes))
+                                Text("·")
+                                Text("\(Int(editor.task.progress * 100))%").foregroundColor(.primaryGreen)
+                            }
+                            .font(.system(size: 11)).foregroundColor(.textSecondary)
+                            .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: editor.isExpanded ? "chevron.up.circle.fill" : "chevron.down.circle")
+                        .font(.system(size: 19)).foregroundColor(theme?.accent ?? .accentColor)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).foregroundColor(.textPrimary)
+            .help(editor.isExpanded ? "Hide task details" : "Edit task details")
+            .accessibilityLabel(task.title)
+            .accessibilityValue(editor.isExpanded ? "Details expanded" : "Details collapsed")
+            .accessibilityIdentifier("dashboard-task-details-\(task.id)")
+
+            if editor.isExpanded {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: 12) {
+                        if presentation == .dashboard { priorityMap }
+                        routineFields
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        if presentation == .dashboard { priorityMap }
+                        routineFields
+                    }
+                }
+                .zIndex(100)
+                if task.hierarchy?.parentID == nil { TaskStepsView(parentID: task.id) }
+                notes
+                if showsNoteEditor {
+                    HStack(spacing: 4) {
+                        TextField("Add a progress note…", text: $noteText, axis: .vertical)
+                            .lineLimit(1...4).textFieldStyle(.roundedBorder)
+                            .onSubmit { saveNote() }
+                        Button(action: saveNote) { Image(systemName: "arrow.up.circle.fill") }
+                            .buttonStyle(.plain).help("Save note")
+                            .accessibilityLabel("Save progress note")
+                            .disabled(noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+                actionRow
+                secondaryEditor
+                if let error = editor.saveError ?? actionError {
+                    HStack(alignment: .top) {
+                        Text(error).foregroundColor(.primaryRed).fixedSize(horizontal: false, vertical: true)
+                        if editor.saveError != nil || !noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Button("Retry") {
+                                if !noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { saveNote() }
+                                else { _ = saveEdits() }
+                            }
+                        }
+                    }
+                    .font(.system(size: 11))
+                }
+            } else if let note = task.progressNotes.last {
+                notePreview(note)
+            }
+        }
+        .padding(10)
+        .listThemeSurface(.inner, radius: 9)
+        .onDrag { NSItemProvider(object: ("taskreminder-task:" + task.id) as NSString) }
+        .onDrop(of: [.text], isTargeted: nil) { providers in
+            TaskStepsView.readTask(providers) { childID in
+                actionError = sync.attachStep(childID, to: task.id) ? nil : sync.lastSyncError
+            }
+        }
+        .onChange(of: task) { editor.receive($0) }
+        .onDisappear { _ = saveEdits() }
+        .task(id: didSave) {
+            guard didSave else { return }
+            do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
+            guard !Task.isCancelled else { return }
+            didSave = false
+        }
+        .task(id: editor.task) {
+            guard editor.hasChanges, !isAdjustingProgress else { return }
+            do { try await Task.sleep(nanoseconds: 350_000_000) } catch { return }
+            guard !Task.isCancelled else { return }
+            _ = saveEdits()
         }
     }
 
-    private var difficultyEditor: some View {
-        HStack {
-            Text("Difficulty").fixedSize()
-            CompactHoverWheelPicker(
-                selection: $difficulty,
-                options: (1...10).map { HoverWheelOption(value: $0, title: "\($0) / 10") },
-                compactWidth: 86, accessibilityLabel: "Difficulty"
-            )
+    private var priorityMap: some View {
+        PriorityMapView(assessment: $editor.task.priorityAssessment, presentation: .compact)
+            .onChange(of: editor.task.priorityAssessment) { if let value = $0 { editor.task.priority = value.priority } }
+    }
+
+    private var routineFields: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 5) { dateFields; durationField(alignment: .trailing) }
+                    .fixedSize(horizontal: true, vertical: false)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 5) { dateFields }
+                    durationField(alignment: .leading)
+                }
+            }
+            .zIndex(100)
+            HStack(spacing: 6) {
+                Slider(value: $editor.task.progress, in: 0...1, onEditingChanged: { editing in
+                    isAdjustingProgress = editing
+                    if !editing { _ = saveEdits() }
+                })
+                .tint(.primaryGreen).frame(minWidth: 65)
+                .accessibilityLabel("Task progress")
+                .accessibilityValue("\(Int(editor.task.progress * 100)) percent")
+                .accessibilityIdentifier("task-progress-\(task.id)")
+                Text("\(Int(editor.task.progress * 100))%")
+                    .font(.system(size: 11, weight: .medium)).monospacedDigit()
+                    .foregroundColor(.primaryGreen).frame(width: 32, alignment: .trailing)
+            }
         }
     }
 
-    private var reminderTierLabel: some View {
-        Label(TaskRanker.shared.reminderTier(for: updatedTask).displayName, systemImage: "bell.badge")
-            .captionStyle()
+    @ViewBuilder private var dateFields: some View {
+        if let date = editor.task.dueDate {
+            CompactHoverDateWheel(date: Binding(get: { editor.task.dueDate ?? date }, set: {
+                editor.task.dueDate = DueDateEditorRules.selectingDate($0,
+                    existingDueDate: editor.task.dueDate, hasSpecificTime: editor.task.dueDateHasTime, calendar: .autoupdatingCurrent)
+            }), compactWidth: 84, accessibilityLabel: "Task due date",
+                compactTitle: date.formatted(.dateTime.month(.abbreviated).day()), panelAlignment: .leading)
+                .help(date.formatted(date: .complete, time: .omitted))
+            if editor.task.dueDateHasTime {
+                CompactHoverTimeWheel(date: Binding(get: { editor.task.dueDate ?? date },
+                    set: { editor.task.dueDate = $0 }), compactWidth: 88, accessibilityLabel: "Task due time")
+            }
+        } else {
+            Button { editor.task.dueDate = DueDateEditorRules.defaultDueDate(referenceDate: Date(), calendar: .autoupdatingCurrent) } label: {
+                Label("No date", systemImage: "calendar")
+            }
+            .buttonStyle(.borderless).font(.system(size: 11))
+            .help("Add a due date")
+        }
     }
 
-    @ViewBuilder private var taskActionButtons: some View {
-        Button(action: { TaskScheduler.shared.startTask(updatedTask) }) {
-            Label("Start Task", systemImage: "play.fill")
+    private func durationField(alignment: Alignment) -> some View {
+        CompactHoverDurationWheel(totalMinutes: $editor.task.durationMinutes,
+            minimumMinutes: 5, maximumMinutes: 480, compactWidth: 84,
+            labelStyle: .duration, accessibilityLabel: "Task duration", panelAlignment: alignment)
+    }
+
+    @ViewBuilder private var notes: some View {
+        if let latest = task.progressNotes.last {
+            notePreview(latest)
+            if task.progressNotes.count > 1 {
+                Button(showsOlderNotes ? "Hide earlier notes" : "\(task.progressNotes.count - 1) earlier notes") {
+                    showsOlderNotes.toggle()
+                }
+                .buttonStyle(.plain).font(.system(size: 10)).foregroundColor(.textSecondary)
+                if showsOlderNotes {
+                    ForEach(task.progressNotes.dropLast().reversed()) { note in notePreview(note) }
+                }
+            }
         }
-        .buttonStyle(PrimaryButtonStyle())
-        Button(action: { TaskScheduler.shared.updateTask(updatedTask) }) {
-            Label("Update Progress", systemImage: "arrow.up.circle.fill")
+    }
+
+    private func notePreview(_ note: ProgressSegment) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Image(systemName: "text.bubble").accessibilityHidden(true)
+            Text(note.note).lineLimit(showsOlderNotes ? nil : 2)
+            Spacer(minLength: 0)
+            Text(note.timestamp, style: .date).font(.system(size: 9))
         }
-        .buttonStyle(PrimaryButtonStyle(fallback: .primaryBlue))
+        .font(.system(size: 11)).foregroundColor(.textSecondary)
+    }
+
+    private var actionRow: some View {
+        HStack(spacing: 10) {
+            Button {
+                guard prepareForAction(), let latest = currentTask else { return }
+                let accepted: Bool
+                if miniProgress.activeItem(for: task.id) != nil {
+                    accepted = miniProgress.togglePause(id: task.id)
+                } else { accepted = TaskScheduler.shared.startTask(latest) }
+                actionError = accepted ? nil : "Could not start or pause the task. Try again."
+            } label: {
+                let active = miniProgress.activeItem(for: task.id)
+                Label(active == nil ? "Start" : active!.isPaused ? "Resume" : "Pause",
+                    systemImage: active != nil && active?.isPaused == false ? "pause.fill" : "play.fill")
+            }
+            .accessibilityIdentifier("task-start-\(task.id)")
+            Button {
+                guard prepareForAction(), let latest = currentTask else { return }
+                actionError = TaskScheduler.shared.completeTask(latest) ? nil : "Could not complete the task. Try again."
+            } label: { Image(systemName: "checkmark.circle") }
+                .help("Mark complete").accessibilityLabel("Mark complete")
+                .accessibilityIdentifier("deadline-task-complete-\(task.id)")
+            Button { showsNoteEditor.toggle() } label: { Image(systemName: "square.and.pencil") }
+                .help("Add progress note").accessibilityLabel("Add progress note")
+            Spacer(minLength: 0)
+            if editor.saveError == nil {
+                Text(editor.hasChanges ? "Saving…" : didSave ? "Saved" : "")
+                    .font(.system(size: 9)).foregroundColor(.textSecondary)
+            }
+            Menu {
+                if task.hierarchy?.parentID != nil {
+                    Button("Make standalone") { actionError = sync.detachStep(task.id) ? nil : sync.lastSyncError }
+                }
+                Menu("Move under task") {
+                    ForEach(sync.topLevelTasks.filter { $0.id != task.id && $0.hierarchy?.parentID == nil }) { parent in
+                        Button(parent.title) { actionError = sync.attachStep(task.id, to: parent.id) ? nil : sync.lastSyncError }
+                    }
+                }
+                Divider()
+                if presentation == .deadlines {
+                    Button("Adjust priority") { toggleSecondary(.priority) }
+                }
+                if editor.task.priorityAssessment == nil {
+                    Picker("Priority", selection: $editor.task.priority) {
+                        ForEach(editor.task.category.allowedPriorities, id: \.self) { Text($0.displayName).tag($0) }
+                    }
+                }
+                Button("Task settings") { toggleSecondary(.settings) }
+                Button(longTermPlan == nil ? "Make long-term goal" : "Edit long-term goal") { toggleSecondary(.goal) }
+                Divider()
+                Button(editor.task.dueDateHasTime ? "Make all day" : "Set due time") {
+                    if editor.task.dueDate == nil { editor.task.dueDate = DueDateEditorRules.defaultDueDate(referenceDate: Date(), calendar: .autoupdatingCurrent) }
+                    editor.task.dueDateHasTime.toggle()
+                    if editor.task.dueDateHasTime, let date = editor.task.dueDate {
+                        editor.task.dueDate = DueDateEditorRules.selectingDate(date, existingDueDate: nil,
+                            hasSpecificTime: true, calendar: .autoupdatingCurrent)
+                    }
+                }
+                if editor.task.dueDateHasTime {
+                    Button("Reminder lead time") { toggleSecondary(.reminder) }
+                }
+                if editor.task.dueDate != nil {
+                    Button("Remove due date") { editor.task.dueDate = nil }
+                }
+            } label: { Image(systemName: "ellipsis") }
+            .menuStyle(.borderlessButton).fixedSize().help("More task options")
+            .accessibilityLabel("More task options")
+        }
+        .buttonStyle(.borderless).font(.system(size: 11))
+    }
+
+    @ViewBuilder private var secondaryEditor: some View {
+        switch secondary {
+        case .priority: priorityMap
+        case .settings:
+            HStack(spacing: 8) {
+                Picker("Type", selection: $editor.task.category) {
+                    ForEach(TaskCategory.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                }
+                .labelsHidden().frame(maxWidth: 140)
+                CompactHoverWheelPicker(selection: $editor.task.difficulty,
+                    options: (1...10).map { HoverWheelOption(value: $0, title: "D\($0)") },
+                    compactWidth: 60, accessibilityLabel: "Difficulty", panelAlignment: .trailing)
+            }
+            .font(.system(size: 11))
+            .onChange(of: editor.task.category) { category in
+                if editor.task.priorityAssessment == nil, !category.allowedPriorities.contains(editor.task.priority) {
+                    editor.task.priority = .medium
+                }
+            }
+        case .goal:
+            DashboardLongTermGoalEditor(task: editor.preparedTask, plan: longTermPlan) { secondary = nil }
+        case .reminder:
+            if editor.task.dueDateHasTime {
+                HStack {
+                    Text("Remind before").font(.system(size: 11))
+                    CompactHoverDurationWheel(totalMinutes: Binding(
+                        get: { editor.task.reminderMinutesPrior ?? 0 },
+                        set: { editor.task.reminderMinutesPrior = $0 }),
+                        compactWidth: 116, accessibilityLabel: "Reminder lead time", panelAlignment: .trailing)
+                }
+            }
+        case nil: EmptyView()
+        }
+    }
+
+    private func toggleSecondary(_ value: Secondary) {
+        guard saveEdits() else { return }
+        secondary = secondary == value ? nil : value
+    }
+
+    private var currentTask: TaskItem? { sync.task(withID: task.id) }
+    private var longTermPlan: LongTermPlan? { longTermStore.plans.first { $0.reminderID == task.reminderID } }
+
+    @discardableResult private func saveEdits() -> Bool {
+        guard editor.hasChanges else { return true }
+        guard let latest = currentTask else { return false }
+        editor.receive(latest)
+        let accepted = editor.saveChanges(using: persistEdits)
+        if accepted { didSave = true; actionError = nil }
+        return accepted
+    }
+
+    private func persistEdits(_ edited: TaskItem) -> Bool {
+        guard let latest = currentTask else { return false }
+        let updated = DashboardTaskEdit.applyingEdits(edited, to: latest)
+        if updated.progress != latest.progress { return TaskScheduler.shared.updateTask(updated) }
+        return ReminderSyncEngine.shared.updateTask(updated, status: latest.status)
+    }
+
+    private func prepareForAction() -> Bool {
+        guard saveEdits() else { return false }
+        if !noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { saveNote() }
+        return noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func saveNote() {
+        let text = noteText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, saveEdits(), var latest = currentTask else { return }
+        var note = ProgressSegment(timestamp: Date(), progress: latest.progress, note: text)
+        note.id = noteID
+        latest.mergeProgressNotes([note])
+        guard ReminderSyncEngine.shared.updateTask(latest, status: latest.status) else {
+            actionError = "Could not save the note. Your text is kept; retry to save it."
+            return
+        }
+        noteText = ""; noteID = UUID(); showsNoteEditor = false; actionError = nil; didSave = true
     }
 
     private var priorityColor: Color {
-        switch priority {
+        switch editor.task.priority {
         case .high: return .primaryRed
         case .medium: return .primaryOrange
         case .low: return .primaryYellow
@@ -1458,11 +2023,12 @@ private struct DashboardLongTermGoalEditor: View {
     let task: TaskItem
     let plan: LongTermPlan?
 
-    @Environment(\.dismiss) private var dismiss
+    let onClose: () -> Void
     @State private var draft: LongTermPlanDraft
     @State private var saveError: String?
 
-    init(task: TaskItem, plan: LongTermPlan?) {
+    init(task: TaskItem, plan: LongTermPlan?, onClose: @escaping () -> Void) {
+        self.onClose = onClose
         self.task = task
         self.plan = plan
         _draft = State(initialValue: plan.map {
@@ -1481,23 +2047,35 @@ private struct DashboardLongTermGoalEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
             Text(plan == nil ? "Make Long-Term Goal" : "Edit Long-Term Goal")
-                .font(.title2.bold())
-            Text(task.title).font(.headline)
+                .font(.system(size: 12, weight: .semibold))
 
             Picker("Planning horizon", selection: $draft.horizonKind) {
                 Text("Target Date").tag(LongTermHorizonKind.targetDate)
                 Text("Review Date").tag(LongTermHorizonKind.reviewDate)
             }
             .pickerStyle(.segmented)
-            DatePicker(
-                draft.horizonKind == .targetDate ? "Target Date" : "Review Date",
-                selection: $draft.horizonDate,
-                displayedComponents: .date
-            )
-            Stepper("Anchors each week: \(draft.desiredAnchorsPerWeek)",
-                    value: $draft.desiredAnchorsPerWeek, in: 1...7)
-            Stepper("Valid focus: \(draft.minimumFocusMinutes) min",
-                    value: $draft.minimumFocusMinutes, in: 5...120, step: 5)
+            HStack {
+                Text(draft.horizonKind == .targetDate ? "Target Date" : "Review Date")
+                Spacer()
+                CompactHoverDateWheel(date: $draft.horizonDate, compactWidth: 106, accessibilityLabel: "Goal horizon date")
+            }
+            .zIndex(200)
+            HStack {
+                Text("Anchors each week")
+                Spacer()
+                CompactHoverWheelPicker(selection: $draft.desiredAnchorsPerWeek,
+                    options: (1...7).map { HoverWheelOption(value: $0, title: "\($0)") },
+                    compactWidth: 50, accessibilityLabel: "Anchors each week", panelAlignment: .trailing)
+            }
+            .zIndex(190)
+            HStack {
+                Text("Valid focus")
+                Spacer()
+                CompactHoverDurationWheel(totalMinutes: $draft.minimumFocusMinutes,
+                    minimumMinutes: 5, maximumMinutes: 120, compactWidth: 96,
+                    labelStyle: .duration, accessibilityLabel: "Minimum valid focus duration", panelAlignment: .trailing)
+            }
+            .zIndex(180)
             Picker("Progress evidence", selection: $draft.outcomeMode) {
                 Text("Percentage growth").tag(LongTermOutcomeMode.percentage)
                 Text("Written milestone").tag(LongTermOutcomeMode.milestone)
@@ -1509,21 +2087,24 @@ private struct DashboardLongTermGoalEditor: View {
             }
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }
+                Button("Cancel") { onClose() }
                 Button("Save Goal") {
+                    guard let latest = ReminderSyncEngine.shared.allTasks.first(where: { $0.id == task.id }) else {
+                        saveError = "This task is no longer available."
+                        return
+                    }
                     if ReminderSyncEngine.shared.updateTask(
-                        task, status: task.status, longTermDraft: draft
+                        latest, status: latest.status, longTermDraft: draft
                     ) {
-                        dismiss()
+                        onClose()
                     } else {
                         saveError = ReminderSyncEngine.shared.lastSyncError
                             ?? "The goal could not be saved locally. Try again."
                     }
                 }
-                .buttonStyle(PrimaryButtonStyle())
+                .buttonStyle(.borderedProminent)
             }
         }
-        .padding(Spacing.lg)
-        .frame(width: 440)
+        .font(.system(size: 11))
     }
 }

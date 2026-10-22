@@ -72,7 +72,6 @@ struct HabitFormView: View {
                             HoverWheelOption(value: $0, title: "\($0)")
                         },
                         compactWidth: 64,
-                        panelWidth: 92,
                         accessibilityLabel: "Times per week"
                     )
                 }

@@ -29,11 +29,22 @@ struct CalendarDetectorTests {
         assert(detector.isWeekend(date: saturday), "Saturday should be weekend")
         assert(!detector.isWeekend(date: monday), "Monday should not be weekend")
         
-        // Test: isWithinActiveTime (using default settings: 9 AM to 10 PM)
+        // Test: a custom active-hours range (9 AM to 10 PM)
         let morning = Calendar.current.date(bySettingHour: 6, minute: 0, second: 0, of: Date())!
         let afternoon = Calendar.current.date(bySettingHour: 14, minute: 0, second: 0, of: Date())!
         let night = Calendar.current.date(bySettingHour: 23, minute: 0, second: 0, of: Date())!
         
+        // The new default must allow every minute, including the final second of the day.
+        let defaultSettings = SettingsModel()
+        settings.activeTimeStartMinutes = defaultSettings.activeTimeStartMinutes
+        settings.activeTimeEndMinutes = defaultSettings.activeTimeEndMinutes
+        for minute in 0..<1440 {
+            let time = Calendar.current.date(
+                bySettingHour: minute / 60, minute: minute % 60, second: 59, of: Date()
+            )!
+            assert(detector.isWithinActiveTime(date: time), "Default active hours should include minute \(minute)")
+        }
+
         // Temporarily set active time
         settings.activeTimeStartMinutes = 540
         settings.activeTimeEndMinutes = 1320

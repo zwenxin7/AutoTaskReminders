@@ -18,7 +18,7 @@ let package = Package(
         .executableTarget(
             name: "TaskReminder",
             path: "TaskReminder",
-            exclude: ["App/Info.plist"],
+            exclude: ["App/Info.plist", "AGENTS.md", "UX_SIMPLIFICATION_REVIEW.md"],
             linkerSettings: [
                 .linkedFramework("SwiftUI"),
                 .linkedFramework("AppKit"),

@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "targets": {
+    "pomodoro-timer": {
+      "targetKind": "new-target",
+      "projectId": "f1900653-0f8a-46cc-a0a5-9930baaf366c",
+      "activeDraftId": "82fec0d4-9680-4691-80e9-c7c39a56cfde",
+      "designSystemPath": ".superdesign/pomodoro/design-system.md",
+      "referenceIds": [
+        "37926d4e-052a-4e39-8e43-ab90a125b64c"
+      ],
+      "contextFiles": [
+        ".superdesign/pomodoro/design-system.md",
+        ".superdesign/pomodoro/ui-spec.md",
+        ".superdesign/pomodoro/prototype.html"
+      ],
+      "fingerprints": {
+        ".superdesign/pomodoro/design-system.md": "2752fd368d2555a0de3e72a848f7ba4e20d474737b4de498bcf45a874a46608f",
+        ".superdesign/pomodoro/ui-spec.md": "510d5fb4cd33dc9c30be0de838e474da6d1b5647830c2303a41a1d93ab32c517",
+        ".superdesign/pomodoro/prototype.html": "0e05a455d6b9c38c38169ab8ca6477df5ab0769d0c9b5303c314aad75364915d"
+      },
+      "drafts": {
+        "82fec0d4-9680-4691-80e9-c7c39a56cfde": {
+          "title": "Pomodoro — Complete UI & Interaction Flow",
+          "visualDirection": "340 × 320 pt native timer; same-area screens, native-style duration hover wheels, deadline + priority-map recommendations",
+          "currentVersion": 8
+        }
+      },
+      "sourceExportPolicy": "Only newly authored prototype HTML was imported. Swift source export was rejected and was not performed. Do not upload Swift source without explicit user authorization.",
+      "updatedAt": "2026-10-18"
+    },
+    "perceived-priority-map": {
+      "targetKind": "new-target",
+      "projectId": "95e5c73d-62e5-40ef-b22b-24dbcda097b6",
+      "activeDraftId": "a387fe59-5719-475b-aac7-333059f54a6d",
+      "designSystemPath": ".superdesign/priority-map/design-system.md",
+      "contextFiles": [
+        ".superdesign/priority-map/design-system.md",
+        ".superdesign/priority-map/ui-spec.md",
+        ".superdesign/priority-map/prototype.html"
+      ],
+      "fingerprints": {
+        ".superdesign/priority-map/design-system.md": "2b7264cf14d008b47496899972385e0591837bd697569b84d0ad3f1cf63be117",
+        ".superdesign/priority-map/ui-spec.md": "f937746e50263feb4e08d9bc5a94be081a3d5a2bedc77c712292b10f04372cb0",
+        ".superdesign/priority-map/prototype.html": "071302401903d06ef70452ad3300e8252df5128405a18c8cee22766b8b774c45"
+      },
+      "drafts": {
+        "a387fe59-5719-475b-aac7-333059f54a6d": {
+          "title": "一次点选 · 重要与紧急交互原型",
+          "visualDirection": "native macOS light/dark one-gesture semantic priority map, deadline correction and reminder simulation",
+          "currentVersion": 3
+        }
+      },
+      "sourceExportPolicy": "Only newly authored prototype HTML was imported. Do not upload Swift source without explicit user authorization.",
+      "updatedAt": "2026-10-14"
+    }
+  }
+}

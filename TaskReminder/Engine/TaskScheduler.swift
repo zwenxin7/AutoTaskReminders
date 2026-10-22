@@ -1,5 +1,6 @@
 import Foundation
 import CoreData
+import Combine
 
 struct NewTaskClassificationQueue {
     private(set) var tasks: [TaskItem] = []
@@ -64,21 +65,25 @@ struct NewTaskClassificationQueue {
 }
 
 enum TaskSchedulerTickAction: Equatable {
+    case presentPlannedReminder
     case presentClassification
     case waitForBlockingPopup
     case stopForSchedule
     case continueRegularScheduling
 }
 
-/// Classification is not Task-Type gated, but every automatic window still respects the
-/// user's active hours and DND schedule.
+/// Explicit plans take priority over classification and active hours. DND still silences alerts.
 struct TaskSchedulerTickPolicy {
     static func action(
         hasPendingClassification: Bool,
         hasBlockingPopup: Bool,
         isWithinActiveTime: Bool,
-        isInDND: Bool
+        isInDND: Bool,
+        hasPlannedReminder: Bool = false
     ) -> TaskSchedulerTickAction {
+        if hasPlannedReminder && !isInDND {
+            return hasBlockingPopup ? .waitForBlockingPopup : .presentPlannedReminder
+        }
         guard isWithinActiveTime, !isInDND else { return .stopForSchedule }
         guard !hasBlockingPopup else { return .waitForBlockingPopup }
         if hasPendingClassification { return .presentClassification }
@@ -97,6 +102,9 @@ class TaskScheduler: ObservableObject {
     typealias SnoozeDelayProvider = () -> Int
     typealias AvailabilityProvider = @MainActor () -> [AvailabilityBlock]
     
+    private var plannedTaskTimer: Timer?
+    private var calendarPlanObserver: AnyCancellable?
+    private var presentedPlanBlocks: [String: DailyPlanBlock] = [:]
     private var mainTimer: Timer?
     private var dailyPlanRetryTimer: Timer?
     private var snoozedTasks: [String: Date] = [:]
@@ -165,6 +173,7 @@ class TaskScheduler: ObservableObject {
             Task { @MainActor in
                 self?.showNextTaskForm()
                 self?.presentDeferredDailyPlanIfPossible()
+                self?.evaluateNow()
             }
         }
         mainTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
@@ -182,11 +191,17 @@ class TaskScheduler: ObservableObject {
         }
         dailyPlanRetryTimer?.tolerance = 5
         RunLoop.main.add(dailyPlanRetryTimer!, forMode: .common)
+        calendarPlanObserver = DailyPlanManager.shared.$calendarRevision.dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.evaluateNow() }
+        }
+        armPlannedTaskTimer()
         showNextTaskForm()
     }
     
     func stop() {
         isRunning = false
+        plannedTaskTimer?.invalidate(); plannedTaskTimer = nil
+        calendarPlanObserver?.cancel(); calendarPlanObserver = nil
         mainTimer?.invalidate()
         mainTimer = nil
         dailyPlanRetryTimer?.invalidate()
@@ -239,10 +254,12 @@ class TaskScheduler: ObservableObject {
     }
     
     private func showNextTaskForm() {
+        // Reminder snooze does not postpone the initial review of a new task.
         let now = nowProvider()
         guard isRunning,
               automaticPresentationAllowed,
               hasUsableReminderSnapshot,
+              !DailyPlanManager.shared.hasActiveCalendarBlock(at: now),
               CalendarDetector.shared.isWithinActiveTime(date: now),
               !CalendarDetector.shared.isInDNDPeriod(date: now) else { return }
         guard let task = nextEligibleClassificationTask(at: now) else { return }
@@ -311,6 +328,8 @@ class TaskScheduler: ObservableObject {
     func showDailyPlanIfNeeded() {
         let now = nowProvider()
         guard DailyPlanManager.shared.shouldShowPlanToday(),
+              DailyPlanManager.shared.globalSnoozeUntil == nil,
+              !DailyPlanManager.shared.hasActiveCalendarBlock(at: now),
               CalendarDetector.shared.isWithinActiveTime(date: now),
               !CalendarDetector.shared.isInDNDPeriod(date: now) else { return }
         guard !hasEligibleClassification(at: now),
@@ -338,35 +357,30 @@ class TaskScheduler: ObservableObject {
     }
     
     func showDailyPlan() {
-        let protectedAnchor = LongTermCoordinator.shared.protectedAnchor()
-        let maximumShortTermTasks = protectedAnchor == nil ? 5 : 4
-        let tasks = TaskRanker.shared.sortTasks(ReminderSyncEngine.shared.allTasks).filter {
-            !$0.isCompleted && $0.reminderID != protectedAnchor?.reminderID
-        }
-        let hasSavedPlan = !DailyPlanManager.shared.todayTaskIDs.isEmpty
-        let plan = hasSavedPlan
-            ? (
-                today: Array(DailyPlanManager.shared.plannedTasks(from: tasks).prefix(maximumShortTermTasks)),
-                later: DailyPlanManager.shared.otherTasks(from: tasks)
-            )
-            : DailyPlanManager.shared.defaultPlan(from: tasks, maximumTasks: maximumShortTermTasks)
-        if !hasSavedPlan {
-            DailyPlanManager.shared.saveTodayTaskIDs(plan.today.map(\.id))
-        }
+        let tasks = TaskRanker.shared.prioritizingDeadlineTasks(
+            TaskRanker.shared.sortTasks(ReminderSyncEngine.shared.allTasks).filter {
+                !$0.isCompleted
+            },
+            at: nowProvider(), calendar: calendar
+        )
+        let plan = (today: DailyPlanManager.shared.plannedTasks(from: tasks), later: DailyPlanManager.shared.otherTasks(from: tasks))
+        Task { await LongTermCoordinator.shared.refreshCalendar() }
         AlertWindowController.shared.showDailyPlan(
             today: plan.today,
-            later: plan.later,
-            protectedAnchor: protectedAnchor
-        ) { selectedTasks in
-            DailyPlanManager.shared.saveTodayTaskIDs(
-                Array(selectedTasks.prefix(maximumShortTermTasks)).map(\.id)
-            )
+            later: plan.later
+        ) { _ in
+            self.evaluateNow()
         }
         DailyPlanManager.shared.markPlanShown()
     }
     
     @discardableResult
-    func snooze(task: TaskItem) -> Bool {
+    func snooze(task: TaskItem, forMinutes minutes: Int) -> Bool {
+        let deadline = Self.snoozeDeadline(after: nowProvider(), minutes: minutes)
+        let planned = DailyPlanManager.shared.scheduledBlock(for: task.id).flatMap {
+            $0.state == .pending && nowProvider() >= $0.startDate && nowProvider() < $0.endDate ? $0 : nil
+        }
+        if let planned, deadline >= planned.endDate { return false }
         let previousProgress = currentTask(for: task.id)?.progress ?? task.progress
         guard ReminderSyncEngine.shared.updateTask(task, status: task.status) else { return false }
         _ = BehaviorAnalyticsStore.shared.recordProgress(
@@ -374,9 +388,15 @@ class TaskScheduler: ObservableObject {
             previousProgress: previousProgress
         )
         BehaviorAnalyticsStore.shared.recordSnooze(task: task)
-        let snoozeUntil = configuredSnoozeDeadline(after: nowProvider())
-        DailyPlanManager.shared.globalSnoozeUntil = snoozeUntil
-        snoozedTasks[task.id] = snoozeUntil
+        if planned != nil {
+            return DailyPlanManager.shared.snoozeScheduledTask(taskID: task.id, until: deadline)
+        }
+        snoozedTasks[task.id] = deadline
+        DailyPlanManager.shared.globalSnoozeUntil = max(
+            DailyPlanManager.shared.globalSnoozeUntil ?? deadline,
+            deadline
+        )
+        lastPopupTimes.removeValue(forKey: task.id)
         persistTaskState()
         return true
     }
@@ -398,15 +418,14 @@ class TaskScheduler: ObservableObject {
         let didShow = MiniProgressController.shared.show(
             title: task.title, id: task.id,
             progress: task.progress,
-            estimatedMinutes: task.durationMinutes,
+            estimatedMinutes: DailyPlanManager.shared.scheduledBlock(for: task.id)?.durationMinutes ?? task.durationMinutes,
             type: .task,
             longTermAnchorID: longTermAnchorID,
             reminderListIdentifier: task.reminderListIdentifier
         )
-        if didShow && !alreadyOpen {
-            BehaviorAnalyticsStore.shared.beginTimedSession(for: task.id)
-        }
-        return true
+        if didShow && !alreadyOpen { BehaviorAnalyticsStore.shared.beginTimedSession(for: task.id) }
+        if didShow || alreadyOpen { DailyPlanManager.shared.markScheduledState(taskID: task.id, state: .started) }
+        return didShow || alreadyOpen
     }
     
     func updateProgress(
@@ -504,6 +523,7 @@ class TaskScheduler: ObservableObject {
             cumulativeActiveSeconds: cumulativeActiveSeconds,
             completionCorrelationID: completionCorrelationID
         )
+        DailyPlanManager.shared.markScheduledState(taskID: task.id, state: .completed)
         _ = LongTermStore.shared.markPlanCompleted(reminderID: task.reminderID)
         let showedAchievement = AchievementStore.shared.evaluate(
             completingTaskID: task.id,
@@ -520,8 +540,9 @@ class TaskScheduler: ObservableObject {
     }
     
     func clearDailyState() {
-        snoozedTasks.removeAll()
-        dailyStateDate = nowProvider()
+        let now = nowProvider()
+        snoozedTasks = snoozedTasks.filter { $0.value > now }
+        dailyStateDate = now
         persistTaskState()
         DailyPlanManager.shared.clearDailyState()
     }
@@ -530,16 +551,27 @@ class TaskScheduler: ObservableObject {
     /// active. Window activation remains confined to the presentation path when a reminder is due.
     func evaluateNow() {
         let now = nowProvider()
+        defer { armPlannedTaskTimer() }
         refreshDailyStateIfNeeded(at: now)
+        if hasUsableReminderSnapshot {
+            DailyPlanManager.shared.reconcileCalendarPlan(tasks: ReminderSyncEngine.shared.allTasks, at: now)
+            for (id, presented) in presentedPlanBlocks {
+                let current = DailyPlanManager.shared.scheduledBlock(for: id)
+                if current?.state != .pending || current?.startDate != presented.startDate || current?.durationMinutes != presented.durationMinutes || now >= presented.endDate {
+                    AlertWindowController.shared.closePopup(for: id)
+                    presentedPlanBlocks.removeValue(forKey: id)
+                }
+            }
+        }
         guard automaticPresentationAllowed else { return }
         guard hasUsableReminderSnapshot else {
             // Without a trustworthy task snapshot, an empty task array cannot prove that the user
             // is free. Fixed preferred-time habit windows remain safe and useful, however.
             guard CalendarDetector.shared.isWithinActiveTime(date: now),
                   !CalendarDetector.shared.isInDNDPeriod(date: now),
+                  DailyPlanManager.shared.globalSnoozeUntil == nil,
                   !AlertWindowController.shared.hasBlockingPopup() else { return }
-            if MiniProgressController.shared.hasActiveTaskWindow(),
-               DailyPlanManager.shared.globalSnoozeUntil == nil {
+            if MiniProgressController.shared.hasActiveTaskWindow() {
                 return
             }
             HabitScheduler.shared.checkHabits(
@@ -552,13 +584,25 @@ class TaskScheduler: ObservableObject {
             from: ReminderSyncEngine.shared.allTasks,
             pruneMissing: false
         )
+        let plannedBlock = DailyPlanManager.shared.nextScheduledBlock(at: now)
         let action = TaskSchedulerTickPolicy.action(
             hasPendingClassification: hasEligibleClassification(at: now),
             hasBlockingPopup: AlertWindowController.shared.hasBlockingPopup(),
             isWithinActiveTime: CalendarDetector.shared.isWithinActiveTime(date: now),
-            isInDND: CalendarDetector.shared.isInDNDPeriod(date: now)
+            isInDND: CalendarDetector.shared.isInDNDPeriod(date: now),
+            hasPlannedReminder: plannedBlock != nil
         )
         switch action {
+        case .presentPlannedReminder:
+            if let block = plannedBlock,
+               let task = ReminderSyncEngine.shared.allTasks.first(where: { $0.id == block.taskID && !$0.isCompleted }),
+               !MiniProgressController.shared.hasActiveTaskWindow(),
+               !MiniProgressController.shared.hasMiniWindow(for: task.id),
+               showTaskPopup(task: task, plannedBlock: block) {
+                presentedPlanBlocks[task.id] = block
+                DailyPlanManager.shared.markScheduledNotification(block, at: now)
+            }
+            return
         case .presentClassification:
             showNextTaskForm()
             return
@@ -567,17 +611,14 @@ class TaskScheduler: ObservableObject {
         case .continueRegularScheduling:
             break
         }
-        if DailyPlanManager.shared.globalSnoozeUntil != nil {
-            HabitScheduler.shared.checkHabits(tasks: ReminderSyncEngine.shared.allTasks)
-            return
-        }
+        guard DailyPlanManager.shared.globalSnoozeUntil == nil else { return }
         if MiniProgressController.shared.hasActiveTaskWindow() {
             return
         }
         let tasks = ReminderSyncEngine.shared.allTasks
-        let plannedIDs = DailyPlanManager.shared.todayTaskIDs
-        let pool = plannedIDs.isEmpty ? tasks : tasks.filter { plannedIDs.contains($0.id) }
-        let candidates = TaskRanker.shared.activeReminderCandidates(pool)
+        guard !DailyPlanManager.shared.hasActiveCalendarBlock(at: now) else { return }
+        let pool = DailyPlanManager.shared.automaticReminderTasks(from: tasks, at: now)
+        let rankedCandidates = TaskRanker.shared.activeReminderCandidates(pool, at: now)
             .filter {
                 AvailabilityRules.isEligible(
                     taskTypeListID: $0.reminderListIdentifier,
@@ -586,6 +627,9 @@ class TaskScheduler: ObservableObject {
                     calendar: calendar
                 )
             }
+        let candidates = TaskRanker.shared.prioritizingDeadlineTasks(
+            rankedCandidates, at: now, calendar: calendar
+        )
         guard !candidates.isEmpty else {
             HabitScheduler.shared.checkHabits(tasks: tasks)
             return
@@ -601,7 +645,7 @@ class TaskScheduler: ObservableObject {
             if let lastTime = lastPopupTimes[task.id],
                now.timeIntervalSince(lastTime) < TimeInterval(interval * 60) { continue }
             if MiniProgressController.shared.hasMiniWindow(for: task.id) { continue }
-            showTaskPopup(task: task)
+            guard showTaskPopup(task: task) else { return }
             lastPopupTimes[task.id] = now
             persistTaskState()
             return
@@ -612,9 +656,11 @@ class TaskScheduler: ObservableObject {
 
     private func presentDeferredDailyPlanIfPossible() {
         guard shouldShowDailyPlanAfterClassifications,
+              DailyPlanManager.shared.shouldShowPlanToday(),
               isRunning,
               automaticPresentationAllowed,
               hasUsableReminderSnapshot,
+              DailyPlanManager.shared.globalSnoozeUntil == nil,
               !hasEligibleClassification(at: nowProvider()),
               !AlertWindowController.shared.hasBlockingPopup() else { return }
         shouldShowDailyPlanAfterClassifications = false
@@ -632,32 +678,102 @@ class TaskScheduler: ObservableObject {
     }
     
     private func reminderInterval(for task: TaskItem, at date: Date) -> Int {
-        let base = TaskRanker.shared.reminderIntervalMinutes(for: task)
+        let base = TaskRanker.shared.reminderIntervalMinutes(for: task, at: date)
         if CalendarDetector.shared.isWeekend(date: date) && SettingsManager.shared.settings.weekendMode {
             return base * 2
         }
         return base
     }
+
+    static func shuffleCandidates(
+        from tasks: [TaskItem],
+        excluding currentID: String,
+        at date: Date,
+        blocks: [AvailabilityBlock],
+        calendar: Calendar = .current
+    ) -> [TaskItem] {
+        let eligibleIDs = AvailabilityRules.eligibleTaskTypeIDs(
+            at: date, blocks: blocks, calendar: calendar
+        )
+        let eligible = tasks.filter {
+            !$0.isCompleted && $0.id != currentID &&
+                $0.reminderListIdentifier.map(eligibleIDs.contains) == true
+        }
+        let preferred = TaskRanker.shared.deadlinePriorityTasks(eligible, at: date, calendar: calendar)
+        return preferred.isEmpty ? eligible : preferred
+    }
+
+    private func shuffledTask(excluding currentID: String) -> TaskItem? {
+        let now = nowProvider()
+        return Self.shuffleCandidates(
+            from: DailyPlanManager.shared.automaticReminderTasks(from: ReminderSyncEngine.shared.allTasks, at: now),
+            excluding: currentID,
+            at: now,
+            blocks: availabilityBlocks(),
+            calendar: calendar
+        ).randomElement()
+    }
     
-    private func showTaskPopup(task: TaskItem) {
+    private func plannedActionIsCurrent(_ block: DailyPlanBlock?) -> Bool {
+        guard let block else { return true }
+        DailyPlanManager.shared.reconcileCalendarPlan(tasks: ReminderSyncEngine.shared.allTasks, at: nowProvider())
+        guard let current = DailyPlanManager.shared.scheduledBlock(for: block.taskID) else { return false }
+        return current.state == .pending && current.startDate == block.startDate && current.durationMinutes == block.durationMinutes && nowProvider() >= current.startDate && nowProvider() < current.endDate
+    }
+
+    @discardableResult
+    private func showTaskPopup(task: TaskItem, plannedBlock: DailyPlanBlock? = nil) -> Bool {
         AlertWindowController.shared.showTaskAlert(
             for: task,
-            onStart: { [weak self] t in self?.startTask(t) ?? false },
-            onUpdate: { [weak self] t in self?.updateTask(t) ?? false },
-            onSnooze: { [weak self] t in self?.snooze(task: t) ?? false },
-            onComplete: { [weak self] t in self?.completeTask(t) ?? false }
+            onStart: { [weak self] t in
+                guard let self, self.plannedActionIsCurrent(plannedBlock) else { return false }
+                return self.startTask(t)
+            },
+            onUpdate: { [weak self] t in
+                guard let self, self.plannedActionIsCurrent(plannedBlock) else { return false }
+                return self.updateTask(t)
+            },
+            onSnooze: { [weak self] t, minutes in
+                guard let self, self.plannedActionIsCurrent(plannedBlock) else { return false }
+                return self.snooze(task: t, forMinutes: minutes)
+            },
+            onComplete: { [weak self] t in self?.completeTask(t) ?? false },
+            onShuffle: plannedBlock == nil ? { [weak self] currentID in self?.shuffledTask(excluding: currentID) } : nil,
+            plannedBlock: plannedBlock,
+            onReplan: plannedBlock == nil ? nil : { [weak self] in self?.showDailyPlan() }
         )
+    }
+
+    private func armPlannedTaskTimer() {
+        plannedTaskTimer?.invalidate(); plannedTaskTimer = nil
+        guard isRunning else { return }
+        let now = nowProvider()
+        let dates = DailyPlanManager.shared.calendarBlocks(on: now).filter { $0.state == .pending }.flatMap { block in
+            [block.snoozedUntil ?? block.startDate, block.endDate].filter { $0 > now }
+        }
+        guard let next = dates.min() else { return }
+        let timer = Timer(timeInterval: max(0.1, next.timeIntervalSince(now)), repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.evaluateNow() }
+        }
+        plannedTaskTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     func showLongTermAnchor(_ anchor: LongTermAnchor, task: TaskItem) {
         AlertWindowController.shared.showTaskAlert(
             for: task,
             onStart: { [weak self] value in
-                self?.startTask(value, longTermAnchorID: anchor.id) ?? false
+                self?.startTask(
+                    value,
+                    longTermAnchorID: value.id == task.id ? anchor.id : nil
+                ) ?? false
             },
             onUpdate: { [weak self] value in self?.updateTask(value) ?? false },
-            onSnooze: { [weak self] value in self?.snooze(task: value) ?? false },
-            onComplete: { [weak self] value in self?.completeTask(value) ?? false }
+            onSnooze: { [weak self] value, minutes in
+                self?.snooze(task: value, forMinutes: minutes) ?? false
+            },
+            onComplete: { [weak self] value in self?.completeTask(value) ?? false },
+            onShuffle: { [weak self] currentID in self?.shuffledTask(excluding: currentID) }
         )
     }
 
@@ -683,7 +799,7 @@ class TaskScheduler: ObservableObject {
     private func refreshDailyStateIfNeeded(at now: Date) {
         guard !calendar.isDate(dailyStateDate, inSameDayAs: now) else { return }
         dailyStateDate = now
-        snoozedTasks.removeAll()
+        snoozedTasks = snoozedTasks.filter { $0.value > now }
         persistTaskState(now: now)
     }
 
@@ -715,7 +831,7 @@ class TaskScheduler: ObservableObject {
         let currentDate = now ?? nowProvider()
         if !calendar.isDate(dailyStateDate, inSameDayAs: currentDate) {
             dailyStateDate = currentDate
-            snoozedTasks.removeAll()
+            snoozedTasks = snoozedTasks.filter { $0.value > currentDate }
         }
         let currentSnoozes = snoozedTasks
         let currentPopupTimes = lastPopupTimes
@@ -755,7 +871,11 @@ class TaskScheduler: ObservableObject {
     }
 
     func configuredSnoozeDeadline(after date: Date) -> Date {
-        date.addingTimeInterval(TimeInterval(max(snoozeDelayMinutes(), 1) * 60))
+        Self.snoozeDeadline(after: date, minutes: snoozeDelayMinutes())
+    }
+
+    static func snoozeDeadline(after date: Date, minutes: Int) -> Date {
+        date.addingTimeInterval(TimeInterval(max(minutes, 1) * 60))
     }
 
     func classificationSnoozeDeadline(for taskID: String) -> Date? {

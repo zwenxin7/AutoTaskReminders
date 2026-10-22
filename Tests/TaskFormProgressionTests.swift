@@ -2,49 +2,22 @@ import XCTest
 @testable import TaskReminder
 
 final class TaskFormProgressionTests: XCTestCase {
-    func testClassificationStartsWithNoSelectionsAndOnlyFirstStepVisible() {
+    func testClassificationStartsWithNoDefaultPoint() {
         let progress = TaskClassificationProgress()
-
-        XCTAssertNil(progress.mode)
-        XCTAssertNil(progress.priority)
-        XCTAssertNil(progress.category)
-        XCTAssertFalse(progress.showsPriorityStep)
-        XCTAssertFalse(progress.showsCategoryStep)
+        XCTAssertEqual(progress.mode, .task)
+        XCTAssertNil(progress.assessment)
         XCTAssertFalse(progress.isComplete)
     }
 
-    func testReminderSkipsPlanningClassificationAndCanContinueImmediately() {
-        let progress = TaskClassificationProgress(mode: .reminder)
+    func testReminderCanContinueWithoutAPlotSelection() {
+        XCTAssertTrue(TaskClassificationProgress(mode: .reminder).isComplete)
+    }
 
-        XCTAssertFalse(progress.showsPriorityStep)
-        XCTAssertFalse(progress.showsCategoryStep)
+    func testOnePointUnlocksExistingPlanningAndSave() {
+        var progress = TaskClassificationProgress()
+        progress.assessment = PriorityAssessment(importance: 0.1, urgency: 0.2)
         XCTAssertTrue(progress.isComplete)
-    }
-
-    func testTaskStepsRevealOnlyAfterPriorChoice() {
-        var progress = TaskClassificationProgress(mode: .task)
-        XCTAssertTrue(progress.showsPriorityStep)
-        XCTAssertFalse(progress.showsCategoryStep)
-        XCTAssertFalse(progress.isComplete)
-
-        progress.priority = .high
-        XCTAssertTrue(progress.showsCategoryStep)
-        XCTAssertFalse(progress.isComplete)
-
-        progress.category = .mustDo
-        XCTAssertTrue(progress.isComplete)
-    }
-
-    func testLowPriorityCannotCompleteAsMustDo() {
-        let progress = TaskClassificationProgress(
-            mode: .task,
-            priority: .low,
-            category: .mustDo
-        )
-
-        XCTAssertFalse(progress.categoryIsAvailable(.mustDo))
-        XCTAssertTrue(progress.categoryIsAvailable(.wantTo))
-        XCTAssertFalse(progress.isComplete)
+        XCTAssertEqual(progress.assessment?.priority, .low)
     }
 
     @MainActor

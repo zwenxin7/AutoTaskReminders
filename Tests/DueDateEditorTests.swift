@@ -70,14 +70,14 @@ final class DueDateEditorTests: XCTestCase {
             delta: 25,
             count: 24
         )
-        XCTAssertEqual(crossedRow, HoverWheelPosition(index: 9, offset: 6))
+        XCTAssertEqual(crossedRow, HoverWheelPosition(index: 9, offset: 34 - HoverWheelRules.rowHeight))
 
         let snapped = HoverWheelRules.snappedPosition(
             currentIndex: 10,
             currentOffset: 18,
             count: 24
         )
-        XCTAssertEqual(snapped, HoverWheelPosition(index: 9, offset: -10))
+        XCTAssertEqual(snapped, HoverWheelPosition(index: 9, offset: 18 - HoverWheelRules.rowHeight))
 
         let boundedAtFirstOption = HoverWheelRules.continuousPosition(
             currentIndex: 0,
@@ -92,6 +92,48 @@ final class DueDateEditorTests: XCTestCase {
             HoverWheelRules.rowHeight * 0.35,
             accuracy: 0.0001
         )
+    }
+
+    func testExactTimeEditingRejectsInvalidTimes() {
+        XCTAssertEqual(HoverWheelRules.exactTimeMinutes("09:30"), 570)
+        XCTAssertEqual(HoverWheelRules.exactTimeMinutes(" 23:59 "), 1439)
+        XCTAssertEqual(HoverWheelRules.exactTimeMinutes("0:00"), 0)
+        for invalid in ["24:00", "09:60", "-1:30", "9:", ":30", "9.5:30", "noon", "09:30:00"] {
+            XCTAssertNil(HoverWheelRules.exactTimeMinutes(invalid), invalid)
+        }
+    }
+
+    func testExactDateEditingPreservesTimeAndRejectsInvalidCalendarDays() {
+        let original = date(day: 19, hour: 14, minute: 35)
+        XCTAssertEqual(HoverWheelRules.exactDateTitle(original, calendar: calendar), "2026-09-19")
+        XCTAssertEqual(HoverWheelRules.exactDate("2028-02-29", preserving: original, calendar: calendar),
+                       date(year: 2028, month: 2, day: 29, hour: 14, minute: 35))
+        for invalid in ["2027-02-29", "2026-04-31", "2026-00-10", "2026-13-10", "2026-10-00", "garbage", "0-01-01"] {
+            XCTAssertNil(HoverWheelRules.exactDate(invalid, preserving: original, calendar: calendar), invalid)
+        }
+    }
+
+    func testExactOptionEditingKeepsPermittedValuesAndStepSizes() {
+        let options = stride(from: 15, through: 240, by: 15).map {
+            HoverWheelOption(value: $0, title: HoverWheelRules.durationTitle(minutes: $0))
+        }
+        XCTAssertEqual(HoverWheelRules.exactOption("30", options: options), 30)
+        XCTAssertEqual(HoverWheelRules.exactOption("1 hour", options: options), 60)
+        XCTAssertNil(HoverWheelRules.exactOption("16", options: options))
+        XCTAssertNil(HoverWheelRules.exactOption("0", options: options))
+        XCTAssertNil(HoverWheelRules.exactOption("garbage", options: options))
+    }
+
+    func testContinuousWheelMatchesPointerAndSnapsOnlyAtRelease() {
+        let initial = HoverWheelPosition(index: 10, offset: 0)
+        let preview = HoverWheelRules.continuousPosition(currentIndex: initial.index, currentOffset: 0,
+                                                        delta: -39, count: 60, wraps: false)
+        XCTAssertEqual(CGFloat(preview.index - initial.index) * HoverWheelRules.rowHeight - preview.offset, 39)
+        let saved = HoverWheelRules.snappedPosition(currentIndex: preview.index, currentOffset: preview.offset,
+                                                   count: 60, wraps: false)
+        XCTAssertEqual(saved.index, 11)
+        // Preview positions are pure; discarding one leaves the bound value unchanged.
+        XCTAssertEqual(initial, HoverWheelPosition(index: 10, offset: 0))
     }
 
     func testLongDurationsUseHumanReadableLabels() {
@@ -147,13 +189,14 @@ final class DueDateEditorTests: XCTestCase {
         XCTAssertEqual(dates.last, date(month: 10, day: 10))
     }
 
-    func testExpandedCalendarWeekdayHeadersFollowCalendarFirstWeekday() {
+    func testExpandedCalendarUsesAbbreviatedWeekdayHeadersInCalendarOrder() {
         var mondayFirstCalendar = calendar
+        mondayFirstCalendar.locale = Locale(identifier: "en_US")
         mondayFirstCalendar.firstWeekday = 2
 
         XCTAssertEqual(
             DueDateEditorRules.orderedWeekdaySymbols(calendar: mondayFirstCalendar),
-            ["M", "T", "W", "T", "F", "S", "S"]
+            ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
         )
     }
 

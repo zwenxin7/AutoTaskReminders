@@ -149,6 +149,8 @@ struct ReminderStateSyncPayload: Codable, Equatable, Sendable {
     var alarm: ReminderAlarmIntent?
     var completion: ReminderCompletionIntent
     var completionCorrelationID: UUID?
+    /// nil leaves notes untouched. Detaching keeps the identity with a nil parentID.
+    var hierarchy: TaskHierarchyMetadata?
 
     init(
         reminderID: String,
@@ -156,7 +158,8 @@ struct ReminderStateSyncPayload: Codable, Equatable, Sendable {
         dueDateHasTime: Bool? = nil,
         alarm: ReminderAlarmIntent? = nil,
         completion: ReminderCompletionIntent = .unchanged,
-        completionCorrelationID: UUID? = nil
+        completionCorrelationID: UUID? = nil,
+        hierarchy: TaskHierarchyMetadata? = nil
     ) {
         self.reminderID = reminderID
         self.dueDate = dueDate
@@ -164,6 +167,7 @@ struct ReminderStateSyncPayload: Codable, Equatable, Sendable {
         self.alarm = alarm
         self.completion = completion
         self.completionCorrelationID = completionCorrelationID
+        self.hierarchy = hierarchy
     }
 }
 

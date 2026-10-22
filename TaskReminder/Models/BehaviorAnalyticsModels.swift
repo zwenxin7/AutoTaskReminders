@@ -37,4 +37,6 @@ struct BehaviorEvent: Identifiable, Equatable {
     var source: BehaviorEventSource
     var dedupeKey: String?
     var completionCorrelationID: UUID? = nil
+    var reminderListIdentifier: String? = nil
+    var reminderListName: String? = nil
 }

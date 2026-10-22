@@ -95,13 +95,6 @@ private struct WeeklyCalendarResizeHandle: View {
     }
 }
 
-private struct ScheduleOccurrence: Identifiable {
-    var id: String
-    var event: ScheduleEvent
-    var startDate: Date
-    var endDate: Date
-}
-
 private struct AvailabilityOccurrence: Identifiable {
     var id: String
     var block: AvailabilityBlock
@@ -109,6 +102,8 @@ private struct AvailabilityOccurrence: Identifiable {
 }
 
 struct WeeklyCalendarView: View {
+    @ObservedObject private var dailyPlan = DailyPlanManager.shared
+    @State private var editingDailyBlock: DailyPlanBlock?
     @ObservedObject private var store = LongTermStore.shared
     @ObservedObject private var coordinator = LongTermCoordinator.shared
     @State private var weekStart = LongTermPlanningRules.mondayStart(for: Date())
@@ -195,6 +190,16 @@ struct WeeklyCalendarView: View {
                 },
                 onCancel: { editingAvailability = nil }
             )
+        }
+        .sheet(item: $editingDailyBlock) { block in
+            if let task = ReminderSyncEngine.shared.allTasks.first(where: { $0.id == block.taskID }) {
+                DailyPlanBlockEditor(task: task, block: block, isExisting: true, onSave: { saveDailyBlock($0, on: block.startDate) }, onRemove: {
+                    let remaining = dailyPlan.calendarBlocks(on: block.startDate).filter { $0.taskID != block.taskID }
+                    let error = dailyPlan.saveCalendarPlan(remaining, on: block.startDate, tasks: ReminderSyncEngine.shared.allTasks)
+                    currentStatus(error)
+                    if error == nil { editingDailyBlock = nil }
+                }, onClose: { editingDailyBlock = nil })
+            }
         }
     }
 
@@ -315,7 +320,7 @@ struct WeeklyCalendarView: View {
                 Color.clear.frame(width: 54)
                 ForEach(weekDates, id: \.self) { date in
                     VStack(spacing: 3) {
-                        Text(date.formatted(.dateTime.weekday(.abbreviated)))
+                        Text(date.formatted(.dateTime.weekday(.abbreviated)).uppercased())
                             .font(.system(size: 12, weight: .semibold))
                         Text(date.formatted(.dateTime.month(.abbreviated).day()))
                             .font(.system(size: 14, weight: calendar.isDateInToday(date) ? .bold : .medium))
@@ -462,13 +467,28 @@ struct WeeklyCalendarView: View {
                     availabilityCard(occurrence, width: geometry.size.width)
                 }
                 ForEach(localOccurrences(on: date).filter { !$0.event.isAllDay }) { occurrence in
-                    scheduleCard(occurrence, width: geometry.size.width)
+                    scheduleCard(occurrence, on: date, width: geometry.size.width)
                 }
                 ForEach(externalEvents(on: date).filter { !$0.isAllDay }) { event in
-                    externalCard(event, width: geometry.size.width)
+                    externalCard(event, on: date, width: geometry.size.width)
                 }
                 ForEach(anchors(on: date)) { anchor in
                     anchorCard(anchor, width: geometry.size.width)
+                }
+                let plannedBlocks = dailyPlan.calendarBlocks(on: date)
+                let columns = DailyPlanRules.columns(for: plannedBlocks)
+                ForEach(plannedBlocks) { block in
+                    let column = columns[block.id] ?? (index: 0, count: 1)
+                    let width = max(20, geometry.size.width - 16) / CGFloat(column.count)
+                    DailyPlanTaskBlockView(block: block, height: max(17, CGFloat(block.durationMinutes) / 60 * hourHeight), onEdit: { editingDailyBlock = block }, onMove: { delta in
+                        var moved = block; moved.startDate = moved.startDate.addingTimeInterval(Double(delta) * 60)
+                        currentStatus(saveDailyBlock(moved, on: date))
+                    }, onResize: { delta in
+                        var resized = block; resized.durationMinutes += delta
+                        currentStatus(saveDailyBlock(resized, on: date))
+                    }, onRemove: { editingDailyBlock = block })
+                    .frame(width: max(1, width - 2))
+                    .offset(x: 8 + CGFloat(column.index) * width, y: yOffset(for: block.startDate))
                 }
                 if calendar.isDateInToday(date) {
                     TimelineView(.periodic(from: .now, by: 60)) { context in
@@ -485,9 +505,12 @@ struct WeeklyCalendarView: View {
         .frame(height: CGFloat(lastHour - firstHour + 1) * hourHeight)
     }
 
-    private func scheduleCard(_ occurrence: ScheduleOccurrence, width: CGFloat) -> some View {
-        let y = yOffset(for: occurrence.startDate)
-        let height = max(18, occurrence.endDate.timeIntervalSince(occurrence.startDate) / 3600 * hourHeight)
+    private func scheduleCard(_ occurrence: ScheduleOccurrence, on day: Date, width: CGFloat) -> some View {
+        let range = calendar.dateInterval(of: .day, for: day)!
+        let visibleStart = max(range.start, occurrence.startDate)
+        let visibleEnd = min(range.end, occurrence.endDate)
+        let y = yOffset(for: visibleStart)
+        let height = max(18, visibleEnd.timeIntervalSince(visibleStart) / 3600 * hourHeight)
         return VStack(alignment: .leading, spacing: 1) {
             Text(occurrence.event.title).font(.system(size: 11, weight: .semibold)).lineLimit(2)
             Text(timeText(occurrence.startDate, occurrence.endDate)).font(.system(size: 9))
@@ -591,9 +614,12 @@ struct WeeklyCalendarView: View {
         .help("Edit or delete this Availability block")
     }
 
-    private func externalCard(_ event: CalendarEventSnapshot, width: CGFloat) -> some View {
-        let y = event.isAllDay ? 0 : yOffset(for: event.startDate)
-        let height = event.isAllDay ? 22 : max(18, event.endDate.timeIntervalSince(event.startDate) / 3600 * hourHeight)
+    private func externalCard(_ event: CalendarEventSnapshot, on day: Date, width: CGFloat) -> some View {
+        let range = calendar.dateInterval(of: .day, for: day)!
+        let visibleStart = max(range.start, event.startDate)
+        let visibleEnd = min(range.end, event.endDate)
+        let y = event.isAllDay ? 0 : yOffset(for: visibleStart)
+        let height = event.isAllDay ? 22 : max(18, visibleEnd.timeIntervalSince(visibleStart) / 3600 * hourHeight)
         return VStack(alignment: .leading, spacing: 1) {
             Text(event.title).font(.system(size: 10, weight: .semibold)).lineLimit(2)
             if !event.isAllDay { Text(timeText(event.startDate, event.endDate)).font(.system(size: 8)) }
@@ -831,38 +857,15 @@ struct WeeklyCalendarView: View {
     }
 
     private func localOccurrences(on date: Date) -> [ScheduleOccurrence] {
-        let weekday = Weekday(rawValue: calendar.component(.weekday, from: date))
-        return store.scheduleEvents.compactMap { event in
-            let occurs: Bool
-            if event.recurrence == .none {
-                occurs = calendar.isDate(event.startDate, inSameDayAs: date)
-            } else {
-                occurs = date >= calendar.startOfDay(for: event.startDate) &&
-                    (event.recurrenceEndDate.map { date <= $0 } ?? true) &&
-                    (event.weekdays.isEmpty
-                        ? calendar.component(.weekday, from: event.startDate) == calendar.component(.weekday, from: date)
-                        : weekday.map(event.weekdays.contains) ?? false)
-            }
-            guard occurs else { return nil }
-            let exception = store.scheduleExceptions.last {
-                $0.scheduleEventID == event.id &&
-                    (calendar.isDate($0.originalStartDate, inSameDayAs: date) ||
-                        ($0.appliesToOccurrenceAndFuture && date >= $0.originalStartDate))
-            }
-            if exception?.cancelsOccurrence == true { return nil }
-            let startParts = calendar.dateComponents([.hour, .minute], from: event.startDate)
-            let endParts = calendar.dateComponents([.hour, .minute], from: event.endDate)
-            let start = exception?.replacementStartDate ?? calendar.date(bySettingHour: startParts.hour ?? 0, minute: startParts.minute ?? 0, second: 0, of: date) ?? event.startDate
-            let end = exception?.replacementEndDate ?? calendar.date(bySettingHour: endParts.hour ?? 0, minute: endParts.minute ?? 0, second: 0, of: date) ?? event.endDate
-            var occurrenceEvent = event
-            occurrenceEvent.title = exception?.replacementTitle ?? event.title
-            return ScheduleOccurrence(
-                id: "\(event.id.uuidString)-\(start.timeIntervalSinceReferenceDate)",
-                event: occurrenceEvent,
-                startDate: start,
-                endDate: max(end, start.addingTimeInterval(15 * 60))
-            )
-        }
+        CalendarScheduleRules.occurrences(events: store.scheduleEvents, exceptions: store.scheduleExceptions, on: date, calendar: calendar)
+    }
+
+    private func saveDailyBlock(_ value: DailyPlanBlock, on day: Date) -> String? {
+        guard calendar.isDate(value.startDate, inSameDayAs: day) else { return "Keep this task within its planned day." }
+        if value.state == .started || value.state == .completed { return "End this task's focus session before editing its plan." }
+        var blocks = dailyPlan.calendarBlocks(on: day)
+        blocks.removeAll { $0.taskID == value.taskID }; blocks.append(value)
+        return dailyPlan.saveCalendarPlan(blocks, on: day, tasks: ReminderSyncEngine.shared.allTasks)
     }
 
     private func availabilityOccurrences(on date: Date) -> [AvailabilityOccurrence] {
@@ -1145,8 +1148,7 @@ private struct AvailabilityBlockEditor: View {
                             Text(shortName(day))
                                 .font(.system(size: 12, weight: .bold, design: .rounded))
                                 .foregroundColor(isSelected ? .white : .textPrimary)
-                                .frame(minWidth: 28, minHeight: 26)
-                                .padding(.horizontal, day == .thursday ? 2 : 0)
+                                .frame(minWidth: 36, minHeight: 26)
                                 .background(
                                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                                         .fill(
@@ -1340,13 +1342,13 @@ private struct AvailabilityBlockEditor: View {
 
     private func shortName(_ day: Weekday) -> String {
         switch day {
-        case .monday: return "M"
-        case .tuesday: return "T"
-        case .wednesday: return "W"
-        case .thursday: return "Th"
-        case .friday: return "F"
-        case .saturday: return "Sa"
-        case .sunday: return "Su"
+        case .monday: return "MON"
+        case .tuesday: return "TUE"
+        case .wednesday: return "WED"
+        case .thursday: return "THU"
+        case .friday: return "FRI"
+        case .saturday: return "SAT"
+        case .sunday: return "SUN"
         }
     }
 }
@@ -1415,8 +1417,24 @@ private struct ScheduleEventEditor: View {
             TextField("Location", text: $event.location)
             TextField("Notes", text: $event.notes, axis: .vertical).lineLimit(2...4)
             Toggle("All day", isOn: $event.isAllDay)
-            DatePicker("Starts", selection: $event.startDate)
-            DatePicker("Ends", selection: $event.endDate)
+            HStack {
+                Text("Starts")
+                Spacer()
+                CompactHoverDateWheel(date: $event.startDate, accessibilityLabel: "Event start date")
+                if !event.isAllDay {
+                    CompactHoverTimeWheel(date: $event.startDate, accessibilityLabel: "Event start time")
+                }
+            }
+            .zIndex(200)
+            HStack {
+                Text("Ends")
+                Spacer()
+                CompactHoverDateWheel(date: $event.endDate, accessibilityLabel: "Event end date")
+                if !event.isAllDay {
+                    CompactHoverTimeWheel(date: $event.endDate, accessibilityLabel: "Event end time")
+                }
+            }
+            .zIndex(190)
             Picker(
                 "Repeat",
                 selection: Binding(
@@ -1458,10 +1476,15 @@ private struct ScheduleEventEditor: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(.primaryRed)
             }
-            Picker("Apple Calendar alert", selection: $event.alertOffsetMinutes) {
-                Text("None").tag(Int?.none)
-                ForEach([5, 10, 15, 30], id: \.self) { Text("\($0) minutes before").tag(Int?.some($0)) }
+            HStack {
+                Text("Apple Calendar alert")
+                Spacer()
+                CompactHoverWheelPicker(selection: $event.alertOffsetMinutes,
+                    options: [HoverWheelOption(value: Int?.none, title: "None")] + [5, 10, 15, 30].map {
+                        HoverWheelOption(value: Int?.some($0), title: "\($0) min before")
+                    }, compactWidth: 116, accessibilityLabel: "Apple Calendar alert")
             }
+            .zIndex(180)
             HStack {
                 Text("Color")
                 ForEach(colors, id: \.self) { hex in
@@ -1534,13 +1557,13 @@ private struct ScheduleEventEditor: View {
 
     private func shortName(_ day: Weekday) -> String {
         switch day {
-        case .monday: return "M"
-        case .tuesday: return "T"
-        case .wednesday: return "W"
-        case .thursday: return "Th"
-        case .friday: return "F"
-        case .saturday: return "Sa"
-        case .sunday: return "Su"
+        case .monday: return "MON"
+        case .tuesday: return "TUE"
+        case .wednesday: return "WED"
+        case .thursday: return "THU"
+        case .friday: return "FRI"
+        case .saturday: return "SAT"
+        case .sunday: return "SUN"
         }
     }
 }

@@ -94,6 +94,40 @@ final class ReminderSyncServiceCoalescingTests: XCTestCase {
         XCTAssertEqual(updateCount, 0)
     }
 
+    func testCompletedReminderListsRemainAvailableForLegacyFocusWithoutReopeningTasks() async throws {
+        let now = Date()
+        let snapshot = ReminderSnapshot(
+            id: "completed-focus", title: "Finished project", dueDate: nil,
+            isCompleted: true, completionDate: now,
+            listIdentifier: "projects", listName: "Projects"
+        )
+        let service = ObservationCountingReminderService(completedReminders: [snapshot])
+        let engine = try await makeEngine(service: service)
+        let outcome = await engine.requestSyncAndWait(reason: .initial)
+        XCTAssertEqual(outcome, .succeeded)
+        XCTAssertTrue(engine.allTasks.isEmpty, "History must not reopen a completed reminder.")
+        XCTAssertEqual(engine.recentlyCompletedTasks.map(\.id), ["completed-focus"])
+        let calendar = Calendar.current
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: now)!
+        let event = BehaviorEvent(
+            id: UUID(), type: .progress, occurredAt: yesterday, itemID: snapshot.id,
+            itemKind: .task, title: snapshot.title, difficulty: nil, priority: nil,
+            category: nil, estimatedMinutes: nil, progressBefore: nil, progressAfter: nil,
+            creditedProgress: 0, activeSeconds: 3600, source: .app, dedupeKey: nil
+        )
+        let report = ListFocusReport.make(
+            events: [event], tasks: engine.recentlyCompletedTasks + engine.allTasks,
+            now: now, calendar: calendar
+        )
+        XCTAssertEqual(report.lists.first?.name, "Projects")
+        XCTAssertEqual(report.share(for: "list:projects"), 1)
+        XCTAssertFalse(report.lists.contains { $0.id == "unassigned" })
+        service.failCompletedFetch = true
+        _ = await engine.requestSyncAndWait(reason: .periodic)
+        XCTAssertEqual(engine.recentlyCompletedTasks.map(\.id), ["completed-focus"],
+                       "A transient read failure must preserve the last known List associations.")
+    }
+
     private func makeEngine<Service>(service: Service) async throws -> ReminderSyncEngine
     where Service: ReminderServicing & ReminderStateApplying {
         let stack = CoreDataStack(configuration: .inMemory())
@@ -227,6 +261,13 @@ private actor BlockingReminderService: ReminderServicing, ReminderStateApplying 
 }
 
 private final class ObservationCountingReminderService: ReminderServicing, ReminderStateApplying, @unchecked Sendable {
+    private let completedReminders: [ReminderSnapshot]
+    var failCompletedFetch = false
+
+    init(completedReminders: [ReminderSnapshot] = []) {
+        self.completedReminders = completedReminders
+    }
+
     private let lock = NSLock()
     private var _startObservingCount = 0
     private var _stopObservingCount = 0
@@ -245,7 +286,10 @@ private final class ObservationCountingReminderService: ReminderServicing, Remin
 
     func requestAccess() async throws -> Bool { true }
     func fetchIncompleteReminders() async throws -> [ReminderSnapshot] { [] }
-    func fetchCompletedReminders(starting startDate: Date, ending endDate: Date) async throws -> [ReminderSnapshot] { [] }
+    func fetchCompletedReminders(starting startDate: Date, ending endDate: Date) async throws -> [ReminderSnapshot] {
+        if failCompletedFetch { throw NSError(domain: "TestReadFailure", code: 1) }
+        return completedReminders
+    }
     func completeReminder(withID reminderID: String) async throws {}
     func updateReminderDueDate(withID reminderID: String, dueDate: Date?) async throws {}
     func deleteReminder(withID reminderID: String) async throws {}

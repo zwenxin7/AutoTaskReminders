@@ -1,0 +1,2 @@
+# Local drawing review
+Two static HTML mockups rendered locally at 1200 × 840, 2× resolution. Inspected both PNGs. No overflowing achievement labels, numbers, dates, or cards. Sample values and dates; no real user data. App Swift files and installed application unchanged. Superdesign project created but HTML upload was rejected by automatic approval review; drawings delivered locally, with no retry or indirect upload.

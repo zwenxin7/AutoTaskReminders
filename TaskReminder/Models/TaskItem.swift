@@ -1,5 +1,33 @@
 import Foundation
 
+struct PriorityAssessment: Codable, Equatable {
+    let importance: Double
+    let urgency: Double
+    let assessedAt: Date
+
+    init(importance: Double, urgency: Double, assessedAt: Date = Date()) {
+        self.importance = importance.isFinite ? min(max(importance, 0), 1) : 0
+        self.urgency = urgency.isFinite ? min(max(urgency, 0), 1) : 0
+        self.assessedAt = assessedAt
+    }
+
+    var priority: TaskPriority {
+        importance < 1.0 / 3 ? .low : importance < 2.0 / 3 ? .medium : .high
+    }
+
+    var summary: String {
+        let value = importance < 1.0 / 3 ? "Small impact" : importance < 2.0 / 3 ? "Meaningful value" : "Very important"
+        let timing = urgency < 1.0 / 3 ? "can wait" : urgency < 2.0 / 3 ? "needs progress soon" : "delaying has consequences"
+        return "\(value), \(timing)"
+    }
+
+    var explanation: String {
+        let value = importance < 1.0 / 3 ? "Doing it has a small impact" : importance < 2.0 / 3 ? "Doing it has clear value or consequences" : "It affects a core goal, or not doing it has a large cost"
+        let timing = urgency < 1.0 / 3 ? "it can wait" : urgency < 2.0 / 3 ? "it needs progress in the near term" : "waiting longer could make it too late or have consequences"
+        return "\(value); \(timing)."
+    }
+}
+
 struct ProgressSegment: Codable, Identifiable, Equatable {
     var id = UUID()
     var timestamp: Date
@@ -17,6 +45,7 @@ struct TaskItem: Identifiable, Codable, Equatable {
     var isCompleted: Bool
     var priority: TaskPriority
     var category: TaskCategory
+    var priorityAssessment: PriorityAssessment?
     var durationMinutes: Int
     var difficulty: Int
     var progress: Double
@@ -26,6 +55,9 @@ struct TaskItem: Identifiable, Codable, Equatable {
     var reminderListIdentifier: String?
     var reminderListName: String?
     var timeSegments: [ProgressSegment]
+    var hierarchy: TaskHierarchyMetadata?
+    /// A presentation projection; relationships are persisted in each reminder's notes.
+    var steps: [TaskItem] = []
     
     init(
         id: String,
@@ -37,6 +69,7 @@ struct TaskItem: Identifiable, Codable, Equatable {
         isCompleted: Bool = false,
         priority: TaskPriority = .medium,
         category: TaskCategory = .mustDo,
+        priorityAssessment: PriorityAssessment? = nil,
         durationMinutes: Int = 30,
         difficulty: Int = 5,
         progress: Double = 0.0,
@@ -45,7 +78,8 @@ struct TaskItem: Identifiable, Codable, Equatable {
         lastModifiedAt: Date = Date(),
         reminderListIdentifier: String? = nil,
         reminderListName: String? = nil,
-        timeSegments: [ProgressSegment] = []
+        timeSegments: [ProgressSegment] = [],
+        hierarchy: TaskHierarchyMetadata? = nil
     ) {
         self.id = id
         self.title = title
@@ -59,6 +93,7 @@ struct TaskItem: Identifiable, Codable, Equatable {
         self.isCompleted = isCompleted
         self.priority = priority
         self.category = category
+        self.priorityAssessment = priorityAssessment
         self.durationMinutes = durationMinutes
         self.difficulty = min(max(difficulty, 1), 10)
         self.progress = progress
@@ -68,12 +103,13 @@ struct TaskItem: Identifiable, Codable, Equatable {
         self.reminderListIdentifier = reminderListIdentifier
         self.reminderListName = reminderListName
         self.timeSegments = timeSegments
+        self.hierarchy = hierarchy
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, title, reminderID, dueDate, dueDateHasTime, reminderMinutesPrior
-        case isCompleted, priority, category, durationMinutes, difficulty, progress, status
-        case createdAt, lastModifiedAt, reminderListIdentifier, reminderListName, timeSegments
+        case isCompleted, priority, category, priorityAssessment, durationMinutes, difficulty, progress, status
+        case createdAt, lastModifiedAt, reminderListIdentifier, reminderListName, timeSegments, hierarchy
     }
 
     init(from decoder: Decoder) throws {
@@ -88,6 +124,7 @@ struct TaskItem: Identifiable, Codable, Equatable {
             isCompleted: try container.decodeIfPresent(Bool.self, forKey: .isCompleted) ?? false,
             priority: try container.decodeIfPresent(TaskPriority.self, forKey: .priority) ?? .medium,
             category: try container.decodeIfPresent(TaskCategory.self, forKey: .category) ?? .mustDo,
+            priorityAssessment: try container.decodeIfPresent(PriorityAssessment.self, forKey: .priorityAssessment),
             durationMinutes: try container.decodeIfPresent(Int.self, forKey: .durationMinutes) ?? 30,
             difficulty: try container.decodeIfPresent(Int.self, forKey: .difficulty) ?? 5,
             progress: try container.decodeIfPresent(Double.self, forKey: .progress) ?? 0,
@@ -96,7 +133,8 @@ struct TaskItem: Identifiable, Codable, Equatable {
             lastModifiedAt: try container.decodeIfPresent(Date.self, forKey: .lastModifiedAt) ?? Date(),
             reminderListIdentifier: try container.decodeIfPresent(String.self, forKey: .reminderListIdentifier),
             reminderListName: try container.decodeIfPresent(String.self, forKey: .reminderListName),
-            timeSegments: try container.decodeIfPresent([ProgressSegment].self, forKey: .timeSegments) ?? []
+            timeSegments: try container.decodeIfPresent([ProgressSegment].self, forKey: .timeSegments) ?? [],
+            hierarchy: try container.decodeIfPresent(TaskHierarchyMetadata.self, forKey: .hierarchy)
         )
     }
 
@@ -111,6 +149,7 @@ struct TaskItem: Identifiable, Codable, Equatable {
         try container.encode(isCompleted, forKey: .isCompleted)
         try container.encode(priority, forKey: .priority)
         try container.encode(category, forKey: .category)
+        try container.encodeIfPresent(priorityAssessment, forKey: .priorityAssessment)
         try container.encode(durationMinutes, forKey: .durationMinutes)
         try container.encode(difficulty, forKey: .difficulty)
         try container.encode(progress, forKey: .progress)
@@ -120,6 +159,14 @@ struct TaskItem: Identifiable, Codable, Equatable {
         try container.encodeIfPresent(reminderListIdentifier, forKey: .reminderListIdentifier)
         try container.encodeIfPresent(reminderListName, forKey: .reminderListName)
         try container.encode(timeSegments, forKey: .timeSegments)
+        try container.encodeIfPresent(hierarchy, forKey: .hierarchy)
+    }
+
+    var nextStep: TaskItem? { steps.first { !$0.isCompleted } }
+    var stepSummary: String { "\(steps.filter(\.isCompleted).count)/\(steps.count) steps" }
+    var focusTitle: String {
+        guard let parent = hierarchy?.parentTitle, hierarchy?.parentID != nil else { return title }
+        return "\(parent) › \(title)"
     }
 
     static func normalizedMinutesPrior(
