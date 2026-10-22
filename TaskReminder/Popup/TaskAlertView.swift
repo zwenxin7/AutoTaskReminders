@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct TaskAlertView: View {
+    @ObservedObject private var sync = ReminderSyncEngine.shared
     @State private var task: TaskItem
     let onStart: (TaskItem) -> Bool
     let onUpdate: (TaskItem) -> Bool
@@ -45,6 +46,10 @@ struct TaskAlertView: View {
     }
     
     var body: some View {
+        if let parent = sync.task(withID: task.id), !parent.steps.isEmpty {
+            StepTaskAlertView(parentID: task.id, onStart: onStart, onSnooze: onSnooze,
+                onComplete: onComplete, onShuffle: onShuffle, plannedBlock: plannedBlock, onReplan: onReplan)
+        } else {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(spacing: Spacing.xl) {
@@ -277,6 +282,7 @@ struct TaskAlertView: View {
         .solidPanelStyle(cornerRadius: 18, borderWidth: 2)
         .listTheme(task.reminderListIdentifier)
         .onReceive(Timer.publish(every: 15, on: .main, in: .common).autoconnect()) { now = $0 }
+        }
     }
     
     var priorityColor: Color {

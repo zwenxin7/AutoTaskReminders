@@ -92,7 +92,9 @@ class AlertWindowController: NSObject, NSWindowDelegate {
             onReplan: onReplan.map { action in { [weak self] in self?.closePopup(for: id); action() } }
         )
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let size = NSSize(width: screen.width * 0.70, height: screen.height * 0.58)
+        let hasSteps = ReminderSyncEngine.shared.task(withID: task.id)?.steps.isEmpty == false
+        let size = hasSteps ? NSSize(width: 580, height: 470)
+            : NSSize(width: screen.width * 0.70, height: screen.height * 0.58)
         showPanel(id: id, view: view, size: size)
         return activeWindows[id]?.isVisible == true
     }

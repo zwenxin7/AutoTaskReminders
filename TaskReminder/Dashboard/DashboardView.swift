@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 enum DashboardSection: String, CaseIterable, Identifiable {
     case main = "Main"

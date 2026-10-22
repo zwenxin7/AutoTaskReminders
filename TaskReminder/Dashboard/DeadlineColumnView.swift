@@ -142,7 +142,7 @@ struct DeadlineColumnView: View {
     }
 
     private var deadlineList: some View {
-        let snapshot = DeadlineColumnRules.tasks(syncEngine.allTasks, through: cutoff, now: now)
+        let snapshot = DeadlineColumnRules.tasks(syncEngine.planningTasks, through: cutoff, now: now)
         let visible = showAll ? snapshot.upcoming : Array(snapshot.upcoming.prefix(5))
         let groups = Dictionary(grouping: visible) { Calendar.autoupdatingCurrent.startOfDay(for: $0.dueDate!) }
         return VStack(alignment: .leading, spacing: Spacing.md) {
