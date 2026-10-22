@@ -22,6 +22,13 @@ struct PersistentStoreBackupManager {
         self.fileManager = fileManager
     }
 
+    /// Preserve the source database before storing explicit manual focus-block placement.
+    @discardableResult
+    func createVerifiedPreV7BackupIfNeeded(sourceURL: URL = CoreDataStack.productionStoreURL, now: Date = Date()) throws -> URL? {
+        try createVerifiedBackupIfNeeded(sourceURL: sourceURL, now: now, targetVersion: .v7,
+            sourceVersions: [.v6, .v5, .v4, .v3, .v2, .v1], prefix: "TaskReminder-pre-v7")
+    }
+
     /// Keep a verified, reopenable source store before adding List snapshots to focus events.
     @discardableResult
     func createVerifiedPreV6BackupIfNeeded(

@@ -33,8 +33,8 @@ class AlertWindowController: NSObject, NSWindowDelegate {
         activeWindows[quickTodoWindowID]
     }
 
-    var isDailyPlanVisible: Bool {
-        activeWindows[dailyPlanWindowID]?.isVisible == true
+    @MainActor var isDailyPlanVisible: Bool {
+        WeeklyCalendarWindowController.shared.isVisible
     }
 
     var isCelebrationVisible: Bool {
@@ -216,33 +216,13 @@ class AlertWindowController: NSObject, NSWindowDelegate {
         showPanel(id: id, view: view, size: NSSize(width: 640, height: 620))
     }
     
-    func showDailyPlan(
+    @MainActor func showDailyPlan(
         today: [TaskItem],
         later: [TaskItem],
         onConfirm: @escaping ([TaskItem]) -> Void
     ) {
-        let id = dailyPlanWindowID
-        if let panel = activeWindows[id] {
-            if panel.isVisible {
-                WindowPresenter.bringToFront(panel, level: .modalPanel)
-                return
-            }
-            activeWindows.removeValue(forKey: id)
-        }
-        let view = DailyPlanView(
-            initialToday: today,
-            initialLater: later,
-            onConfirm: { [weak self] tasks in
-                self?.closePopup(for: id)
-                onConfirm(tasks)
-            },
-            onClose: { [weak self] in
-                self?.closePopup(for: id)
-            }
-        )
-        let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        dailyPlanPresentationDate = Date()
-        showPanel(id: id, view: view, size: NSSize(width: min(screen.width - 40, max(1050, screen.width * 0.88)), height: screen.height * 0.82))
+        // Compatibility entry point: the persistent Calendar is not a reminder-blocking popup.
+        WeeklyCalendarWindowController.shared.showWindow(on: Date(), view: .day, showTasks: true)
     }
     
     func showCelebration(

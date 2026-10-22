@@ -169,31 +169,14 @@ final class ClassificationPresentationRegressionTests: XCTestCase {
         let controller = AlertWindowController.shared
         controller.closeAllPopups()
         defer { controller.closeAllPopups() }
-        controller.showDailyPlan(today: [], later: [], onConfirm: { _ in })
-        XCTAssertEqual(controller.popupHidesOnDeactivateForTesting(id: "daily_plan"), false)
+        // The Calendar is a persistent window, so it is covered independently below.
+        XCTAssertNil(controller.popupHidesOnDeactivateForTesting(id: "daily_plan"))
         let task = TaskItem(id: "background-alert", title: "Stay visible")
         controller.showTaskAlert(
             for: task, onStart: { _ in true }, onUpdate: { _ in true },
             onSnooze: { _, _ in true }, onComplete: { _ in true }
         )
         XCTAssertEqual(controller.popupHidesOnDeactivateForTesting(id: task.id), false)
-    }
-
-    @MainActor
-    func testPlanTodayLeavesMouseDraggingToItsTaskCards() throws {
-        let controller = AlertWindowController()
-        defer { controller.closeAllPopups() }
-        let task = TaskItem(id: "plan-drag-regression", title: "Drag this task")
-        controller.showDailyPlan(today: [task], later: [], onConfirm: { _ in })
-        let hostingView = try XCTUnwrap(NSApp.windows.compactMap {
-            $0.contentView as? NSHostingView<DailyPlanView>
-        }.first { $0.rootView.initialToday.first?.id == task.id })
-        let panel = try XCTUnwrap(hostingView.window)
-        XCTAssertTrue(panel.isVisible)
-        XCTAssertFalse(
-            panel.isMovableByWindowBackground,
-            "Dragging a task card must reach its drag source, not move the Plan Today window"
-        )
     }
 
     @MainActor

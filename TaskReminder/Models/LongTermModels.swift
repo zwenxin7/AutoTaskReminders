@@ -455,6 +455,7 @@ struct LongTermAnchor: Identifiable, Codable, Equatable, Sendable {
     var progressBaseline: Double
     var progressAfter: Double?
     var milestoneEvidence: String?
+    var isManuallyScheduled: Bool?
     var sessionDedupeKeys: Set<String>
     var createdAt: Date
     var updatedAt: Date
@@ -477,6 +478,7 @@ struct LongTermAnchor: Identifiable, Codable, Equatable, Sendable {
         progressBaseline: Double = 0,
         progressAfter: Double? = nil,
         milestoneEvidence: String? = nil,
+        isManuallyScheduled: Bool? = nil,
         sessionDedupeKeys: Set<String> = [],
         createdAt: Date = Date(),
         updatedAt: Date = Date()
@@ -498,6 +500,7 @@ struct LongTermAnchor: Identifiable, Codable, Equatable, Sendable {
         self.progressBaseline = progressBaseline
         self.progressAfter = progressAfter
         self.milestoneEvidence = milestoneEvidence
+        self.isManuallyScheduled = isManuallyScheduled
         self.sessionDedupeKeys = sessionDedupeKeys
         self.createdAt = createdAt
         self.updatedAt = updatedAt
@@ -535,7 +538,7 @@ enum LongTermPlanningError: LocalizedError, Equatable {
         case .tooManyActivePlans: return "A week can contain at most three active long-term tasks."
         case .weeklyAnchorLimitExceeded(let count):
             return "The selected tasks require \(count) Anchors. Reduce the total to seven or less."
-        case .insufficientDays: return "There are not enough available days for the weekly Anchors."
+        case .insufficientDays: return "Not enough available time remains in the selected week for these focus blocks."
         }
     }
 }

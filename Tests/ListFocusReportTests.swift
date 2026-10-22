@@ -157,7 +157,7 @@ final class ListFocusReportTests: XCTestCase {
         let manager = PersistentStoreBackupManager()
         let backup = try XCTUnwrap(manager.createVerifiedPreV6BackupIfNeeded(sourceURL: url))
         XCTAssertTrue(backup.lastPathComponent.hasPrefix("TaskReminder-pre-v6-"))
-        let current = CoreDataStack(configuration: .sqlite(at: url))
+        let current = CoreDataStack(configuration: .sqlite(at: url, modelVersion: .v6))
         try await current.prepare()
         let migrated = try XCTUnwrap(current.viewContext.fetch(NSFetchRequest<NSManagedObject>(entityName: "BehaviorEventEntity")).first)
         XCTAssertEqual(migrated.value(forKey: "id") as? UUID, id)
@@ -170,7 +170,7 @@ final class ListFocusReportTests: XCTestCase {
         for store in current.persistentContainer.persistentStoreCoordinator.persistentStores {
             try current.persistentContainer.persistentStoreCoordinator.remove(store)
         }
-        let reopened = CoreDataStack(configuration: .sqlite(at: url))
+        let reopened = CoreDataStack(configuration: .sqlite(at: url, modelVersion: .v6))
         try await reopened.prepare()
         let saved = try XCTUnwrap(reopened.viewContext.fetch(NSFetchRequest<NSManagedObject>(entityName: "BehaviorEventEntity")).first)
         XCTAssertEqual(saved.value(forKey: "reminderListName") as? String, "Work")

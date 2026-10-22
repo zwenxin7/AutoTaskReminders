@@ -149,15 +149,6 @@ struct TaskReminderApp: App {
 
             Button(action: {
                 presentAfterMenuCloses {
-                    TaskScheduler.shared.showDailyPlan()
-                }
-            }) {
-                Label("Plan Today", systemImage: "calendar.badge.clock")
-            }
-            .disabled(!appHealth.canUseLocalData)
-
-            Button(action: {
-                presentAfterMenuCloses {
                     QuickTodoScheduler.shared.showList()
                 }
             }) {
@@ -170,7 +161,7 @@ struct TaskReminderApp: App {
                     WeeklyCalendarWindowController.shared.showWindow()
                 }
             }) {
-                Label("Weekly Calendar", systemImage: "calendar")
+                Label("Calendar", systemImage: "calendar")
             }
             .disabled(!appHealth.canUseLocalData)
             

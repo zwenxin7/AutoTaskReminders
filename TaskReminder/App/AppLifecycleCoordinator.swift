@@ -112,7 +112,7 @@ struct AppLifecycleDependencies {
                 guard case .production = CoreDataStack.shared.configuration.storeLocation else {
                     return
                 }
-                try PersistentStoreBackupManager().createVerifiedPreV6BackupIfNeeded()
+                try PersistentStoreBackupManager().createVerifiedPreV7BackupIfNeeded()
             },
             prepareStorage: {
                 try await CoreDataStack.shared.prepare()

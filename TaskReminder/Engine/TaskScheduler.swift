@@ -334,7 +334,8 @@ class TaskScheduler: ObservableObject {
               CalendarDetector.shared.isWithinActiveTime(date: now),
               !CalendarDetector.shared.isInDNDPeriod(date: now) else { return }
         guard !hasEligibleClassification(at: now),
-              !AlertWindowController.shared.hasBlockingPopup() else { return }
+              !AlertWindowController.shared.hasBlockingPopup(),
+              !WeeklyCalendarWindowController.shared.isVisible else { return }
         showDailyPlan()
     }
 
@@ -358,20 +359,7 @@ class TaskScheduler: ObservableObject {
     }
     
     func showDailyPlan() {
-        let tasks = TaskRanker.shared.prioritizingDeadlineTasks(
-            TaskRanker.shared.sortTasks(ReminderSyncEngine.shared.topLevelTasks).filter {
-                !$0.isCompleted
-            },
-            at: nowProvider(), calendar: calendar
-        )
-        let plan = (today: DailyPlanManager.shared.plannedTasks(from: tasks), later: DailyPlanManager.shared.otherTasks(from: tasks))
-        Task { await LongTermCoordinator.shared.refreshCalendar() }
-        AlertWindowController.shared.showDailyPlan(
-            today: plan.today,
-            later: plan.later
-        ) { _ in
-            self.evaluateNow()
-        }
+        WeeklyCalendarWindowController.shared.showWindow(on: nowProvider(), view: .day, showTasks: true)
         DailyPlanManager.shared.markPlanShown()
     }
     

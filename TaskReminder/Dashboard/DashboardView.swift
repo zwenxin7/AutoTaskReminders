@@ -198,7 +198,7 @@ struct DashboardView: View {
             Button(action: {
                 WeeklyCalendarWindowController.shared.showWindow()
             }) {
-                Label("Weekly Calendar", systemImage: "calendar")
+                Label("Calendar", systemImage: "calendar")
             }
             .buttonStyle(PrimaryButtonStyle(color: .primaryBlue))
             Button {

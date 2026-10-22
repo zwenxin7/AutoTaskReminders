@@ -18,6 +18,7 @@ final class LongTermCoordinator: ObservableObject {
     private var isSleeping = false
     private var lastCalendarRefreshAt: Date?
     private var ownedReconciliationError: String?
+    private var calendarRefreshGeneration = 0
     private let dailyCheckKey = "longTerm.dailyCheckShownDate"
     private let weeklyReviewKey = "longTerm.weeklyReviewShownWeek"
 
@@ -72,9 +73,9 @@ final class LongTermCoordinator: ObservableObject {
     }
 
     @discardableResult
-    func prepareWeek() throws -> LongTermWeekProposal {
+    func prepareWeek(containing date: Date? = nil, snapshots: [CalendarEventSnapshot]? = nil) throws -> LongTermWeekProposal {
         let now = nowProvider()
-        let weekStart = LongTermPlanningRules.mondayStart(for: now, calendar: calendar)
+        let weekStart = LongTermPlanningRules.mondayStart(for: date ?? now, calendar: calendar)
         let previousStart = calendar.date(byAdding: .day, value: -7, to: weekStart) ?? weekStart
         let previousWeeks = store.weeks.filter { calendar.isDate($0.weekStart, inSameDayAs: previousStart) }
         let previousAnchors = store.anchors.filter { anchor in
@@ -111,7 +112,8 @@ final class LongTermCoordinator: ObservableObject {
             plans: plans,
             commitments: commitments,
             allocations: allocations,
-            weekStart: weekStart
+            weekStart: weekStart,
+            snapshots: snapshots ?? store.externalCalendarEvents
         )
         let proposal = LongTermWeekProposal(
             weekStart: weekStart,
@@ -124,6 +126,8 @@ final class LongTermCoordinator: ObservableObject {
         return proposal
     }
 
+    func discardProposal() { currentProposal = nil }
+
     @discardableResult
     func confirmWeek(_ proposal: LongTermWeekProposal) -> Bool {
         let confirmed = proposal.commitments.map { value -> LongTermWeekCommitment in
@@ -132,7 +136,9 @@ final class LongTermCoordinator: ObservableObject {
             value.updatedAt = nowProvider()
             return value
         }
-        let accepted = store.saveWeek(commitments: confirmed, anchors: proposal.anchors)
+        let currentWeek = LongTermPlanningRules.mondayStart(for: nowProvider(), calendar: calendar)
+        let accepted = store.saveWeek(commitments: confirmed, anchors: proposal.anchors,
+            updateActivePool: calendar.isDate(proposal.weekStart, inSameDayAs: currentWeek))
         if accepted { currentProposal = nil }
         return accepted
     }
@@ -158,7 +164,7 @@ final class LongTermCoordinator: ObservableObject {
             markWeeklyReviewShown(at: now)
             AlertWindowController.shared.showLongTermWeeklyReview(
                 taskCount: store.plans.filter { $0.state != .completed }.count,
-                onReview: { WeeklyCalendarWindowController.shared.showWindow() },
+                onReview: { WeeklyCalendarWindowController.shared.showWindow(on: self.nowProvider(), view: .week, showTasks: true) },
                 onLater: {}
             )
             return
@@ -177,7 +183,7 @@ final class LongTermCoordinator: ObservableObject {
                 forKey: targetReviewKey(for: targetReview.plan)
             )
             AlertWindowController.shared.showLongTermTargetReview(report: report) {
-                WeeklyCalendarWindowController.shared.showWindow()
+                WeeklyCalendarWindowController.shared.showWindow(on: self.nowProvider(), view: .week, showTasks: true)
             }
             return
         }
@@ -187,7 +193,7 @@ final class LongTermCoordinator: ObservableObject {
             AlertWindowController.shared.showLongTermDailyCheck(
                 anchor: todayAnchor,
                 onConfirm: {},
-                onMove: { WeeklyCalendarWindowController.shared.showWindow() }
+                onMove: { WeeklyCalendarWindowController.shared.showWindow(on: self.nowProvider(), view: .week, showTasks: true) }
             )
             return
         }
@@ -363,7 +369,16 @@ final class LongTermCoordinator: ObservableObject {
         return store.saveAnchor(value)
     }
 
+    /// Browsing is read-only and never replaces the scheduler's current-week context.
+    func calendarEvents(for weekStart: Date) async throws -> [CalendarEventSnapshot] {
+        let end = calendar.date(byAdding: .day, value: 7, to: weekStart)!
+        return try await calendarService.fetchCalendarEvents(in: DateInterval(start: weekStart, end: end), selectedCalendarIDs: store.selectedCalendarIDs)
+            .filter { !$0.isOwnedSchedule && !$0.isOwnedAnchor }
+    }
+
     func refreshCalendar(for weekStart: Date? = nil) async {
+        calendarRefreshGeneration += 1
+        let generation = calendarRefreshGeneration
         let start = weekStart ?? LongTermPlanningRules.mondayStart(for: nowProvider(), calendar: calendar)
         let end = calendar.date(byAdding: .day, value: 7, to: start)
             ?? start.addingTimeInterval(7 * 24 * 60 * 60)
@@ -373,13 +388,16 @@ final class LongTermCoordinator: ObservableObject {
                 in: DateInterval(start: start, end: end),
                 selectedCalendarIDs: store.selectedCalendarIDs
             )
+            guard generation == calendarRefreshGeneration else { return }
             ownedReconciliationError = nil
             await reconcileOwnedCalendarChanges()
+            guard generation == calendarRefreshGeneration else { return }
             store.setExternalCalendarEvents(snapshots)
             calendarHealth = ownedReconciliationError.map(QuickTodoCalendarSyncStatus.failed) ?? .synced
             candidateGapsByDay = calculateCandidateGaps(weekStart: start, snapshots: snapshots)
             detectConflicts(using: snapshots)
         } catch {
+            guard generation == calendarRefreshGeneration else { return }
             // Local schedule and confirmed Anchors remain authoritative and visible while the
             // external source is degraded. We do not auto-move anything from incomplete data.
             store.setExternalCalendarEvents([], error: error)
@@ -456,10 +474,19 @@ final class LongTermCoordinator: ObservableObject {
         plans: [LongTermPlan],
         commitments: [LongTermWeekCommitment],
         allocations: [UUID: Int],
-        weekStart: Date
+        weekStart: Date,
+        snapshots: [CalendarEventSnapshot]
     ) throws -> [LongTermAnchor] {
+        let now = nowProvider()
         var availableDays = (0..<7).compactMap {
             calendar.date(byAdding: .day, value: $0, to: weekStart)
+        }.filter { $0 >= calendar.startOfDay(for: now) }
+        func gaps(on date: Date, for plan: LongTermPlan, typeID: String) -> [DateInterval] {
+            candidateGaps(on: date, for: typeID, minimumMinutes: plan.minimumFocusMinutes + 10, snapshots: snapshots).compactMap { gap in
+                let start = max(now, gap.start)
+                guard gap.end.timeIntervalSince(start) >= Double((plan.minimumFocusMinutes + 10) * 60) else { return nil }
+                return DateInterval(start: start, end: gap.end)
+            }
         }
         var result: [LongTermAnchor] = []
         var planQueue: [LongTermPlan] = []
@@ -472,18 +499,8 @@ final class LongTermCoordinator: ObservableObject {
         }
         for plan in planQueue {
             guard let typeID = plan.taskTypeListIdentifier,
-                  let selected = availableDays.first(where: {
-                      !candidateGaps(
-                        on: $0,
-                        for: typeID,
-                        minimumMinutes: plan.minimumFocusMinutes + 10
-                      ).isEmpty
-                  }),
-                  let gap = candidateGaps(
-                    on: selected,
-                    for: typeID,
-                    minimumMinutes: plan.minimumFocusMinutes + 10
-                  ).first,
+                  let selected = availableDays.first(where: { !gaps(on: $0, for: plan, typeID: typeID).isEmpty }),
+                  let gap = gaps(on: selected, for: plan, typeID: typeID).first,
                   let commitment = commitments.first(where: { $0.planID == plan.id }) else {
                 throw LongTermPlanningError.insufficientDays
             }
@@ -630,7 +647,7 @@ final class LongTermCoordinator: ObservableObject {
     }
 
     private func detectConflicts(using snapshots: [CalendarEventSnapshot]) {
-        for var anchor in store.anchors where anchor.state == .planned || anchor.state == .started {
+        for var anchor in store.anchors where anchor.isManuallyScheduled != true && (anchor.state == .planned || anchor.state == .started) {
             let remainsEligible = store.plans.first(where: { $0.id == anchor.planID }).map {
                 anchorIsEligible(anchor, plan: $0, snapshots: snapshots)
             } ?? false

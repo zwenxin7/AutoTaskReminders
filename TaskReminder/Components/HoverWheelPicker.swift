@@ -191,6 +191,7 @@ private struct HoverWheelField<Content: View>: View {
     let compactWidth: CGFloat
     let panelWidth: CGFloat
     var panelAlignment: Alignment = .center
+    var showsAdjustmentPanel = true
     let accessibilityLabel: String
     let exactValue: () -> String
     let exactHint: String
@@ -353,7 +354,7 @@ private struct HoverWheelField<Content: View>: View {
     private func scheduleHoverChange() {
         cancelScheduledChanges()
         // A drag can leave the small popup; keep it mounted until release/cancellation.
-        guard !isEditing, !isInteracting else { return }
+        guard showsAdjustmentPanel, !isEditing, !isInteracting else { return }
         if fieldHovered || panelHovered {
             guard !isExpanded else { return }
             let work = DispatchWorkItem { setExpanded(true) }
@@ -382,17 +383,19 @@ struct CompactHoverWheelPicker<Value: Hashable>: View {
     @Binding private var selection: Value
     private let options: [HoverWheelOption<Value>]
     private let compactWidth: CGFloat
+    private let showsAdjustmentPanel: Bool
     private let accessibilityLabel: String
     private let compactTitle: String?
     private let panelAlignment: Alignment
     private let onSelectionChange: () -> Void
 
-    init(selection: Binding<Value>, options: [HoverWheelOption<Value>], compactWidth: CGFloat = 126,
+    init(selection: Binding<Value>, options: [HoverWheelOption<Value>], compactWidth: CGFloat = 126, showsAdjustmentPanel: Bool = true,
          accessibilityLabel: String, compactTitle: String? = nil, panelAlignment: Alignment = .center,
          onSelectionChange: @escaping () -> Void = {}) {
         self._selection = selection
         self.options = options
         self.compactWidth = compactWidth
+        self.showsAdjustmentPanel = showsAdjustmentPanel
         self.accessibilityLabel = accessibilityLabel
         self.compactTitle = compactTitle
         self.panelAlignment = panelAlignment
@@ -402,7 +405,7 @@ struct CompactHoverWheelPicker<Value: Hashable>: View {
     var body: some View {
         HoverWheelField(
             title: compactTitle ?? selectedTitle, compactWidth: compactWidth,
-            panelWidth: panelWidth, panelAlignment: panelAlignment, accessibilityLabel: accessibilityLabel,
+            panelWidth: panelWidth, panelAlignment: panelAlignment, showsAdjustmentPanel: showsAdjustmentPanel, accessibilityLabel: accessibilityLabel,
             exactValue: { (selection as? Int).map(String.init) ?? selectedTitle }, exactHint: "Enter a listed value",
             onExactSubmit: { text in
                 guard let value = HoverWheelRules.exactOption(text, options: options) else { return false }
@@ -444,15 +447,19 @@ struct CompactHoverTimeWheel: View {
     @Binding private var minutesSinceMidnight: Int
     private let compactWidth: CGFloat
     private let accessibilityLabel: String
+    private let minuteStep: Int
+    private let showsAdjustmentPanel: Bool
 
-    init(minutesSinceMidnight: Binding<Int>, compactWidth: CGFloat = 96, accessibilityLabel: String) {
+    init(minutesSinceMidnight: Binding<Int>, compactWidth: CGFloat = 96, minuteStep: Int = 1, showsAdjustmentPanel: Bool = true, accessibilityLabel: String) {
         self._minutesSinceMidnight = minutesSinceMidnight
         self.compactWidth = compactWidth
+        self.showsAdjustmentPanel = showsAdjustmentPanel
         self.accessibilityLabel = accessibilityLabel
+        self.minuteStep = [1, 5, 10, 15, 20, 30].contains(minuteStep) ? minuteStep : 1
     }
 
     init(date: Binding<Date>, calendar: Calendar = .autoupdatingCurrent,
-         compactWidth: CGFloat = 96, accessibilityLabel: String) {
+         compactWidth: CGFloat = 96, minuteStep: Int = 1, showsAdjustmentPanel: Bool = true, accessibilityLabel: String) {
         self.init(minutesSinceMidnight: Binding(
             get: { calendar.component(.hour, from: date.wrappedValue) * 60 + calendar.component(.minute, from: date.wrappedValue) },
             set: { minutes in
@@ -462,26 +469,26 @@ struct CompactHoverTimeWheel: View {
                     date.wrappedValue = value
                 }
             }
-        ), compactWidth: compactWidth, accessibilityLabel: accessibilityLabel)
+        ), compactWidth: compactWidth, minuteStep: minuteStep, showsAdjustmentPanel: showsAdjustmentPanel, accessibilityLabel: accessibilityLabel)
     }
 
     var body: some View {
         HoverWheelField(
-            title: formattedTime, compactWidth: compactWidth, panelWidth: 108,
-            accessibilityLabel: accessibilityLabel, exactValue: { formattedTime }, exactHint: "HH:mm (24-hour time)",
+            title: formattedTime, compactWidth: compactWidth, panelWidth: 108, showsAdjustmentPanel: showsAdjustmentPanel,
+            accessibilityLabel: accessibilityLabel, exactValue: { formattedTime }, exactHint: minuteStep == 1 ? "HH:mm (24-hour time)" : "HH:mm · \(minuteStep)-minute increments",
             onExactSubmit: { text in
-                guard let value = HoverWheelRules.exactTimeMinutes(text) else { return false }
+                guard let value = HoverWheelRules.exactTimeMinutes(text), value % minuteStep == 0 else { return false }
                 minutesSinceMidnight = value
                 return true
             },
-            onStep: { minutesSinceMidnight = HoverWheelRules.normalizedMinutesSinceMidnight(normalizedMinutes + $0) }
+            onStep: { minutesSinceMidnight = HoverWheelRules.normalizedMinutesSinceMidnight(normalizedMinutes + $0 * minuteStep) }
         ) { edit, dismiss, interacting in
             HStack(spacing: 2) {
                 ContinuousIntegerWheelColumn(value: hourBinding, range: 0...23, wraps: true, width: 34,
                     accessibilityLabel: "\(accessibilityLabel) hours", title: { String(format: "%02d", $0) }, onPreciseEdit: edit, onDismiss: dismiss, onInteractionChange: interacting)
                 Text(":").font(.system(size: 11, weight: .semibold)).frame(width: 8)
-                ContinuousIntegerWheelColumn(value: minuteBinding, range: 0...59, wraps: true, width: 34,
-                    accessibilityLabel: "\(accessibilityLabel) minutes", title: { String(format: "%02d", $0) }, onPreciseEdit: edit, onDismiss: dismiss, onInteractionChange: interacting)
+                ContinuousIntegerWheelColumn(value: minuteBinding, range: 0...(60 / minuteStep - 1), wraps: true, width: 34,
+                    accessibilityLabel: "\(accessibilityLabel) minutes", title: { String(format: "%02d", $0 * minuteStep) }, onPreciseEdit: edit, onDismiss: dismiss, onInteractionChange: interacting)
             }
         }
     }
@@ -492,7 +499,7 @@ struct CompactHoverTimeWheel: View {
         Binding(get: { normalizedMinutes / 60 }, set: { minutesSinceMidnight = $0 * 60 + normalizedMinutes % 60 })
     }
     private var minuteBinding: Binding<Int> {
-        Binding(get: { normalizedMinutes % 60 }, set: { minutesSinceMidnight = normalizedMinutes / 60 * 60 + $0 })
+        Binding(get: { normalizedMinutes % 60 / minuteStep }, set: { minutesSinceMidnight = normalizedMinutes / 60 * 60 + $0 * minuteStep })
     }
 }
 

@@ -39,7 +39,7 @@ private struct WeeklyCalendarResizeHandle: View {
         case .horizontal:
             return "Drag up or down to resize the all-day area. Double-click to reset."
         case .vertical:
-            return "Drag left or right to resize Long-Term Anchors. Double-click to reset."
+            return "Drag left or right to resize the tasks sidebar. Double-click to reset."
         }
     }
 
@@ -83,7 +83,7 @@ private struct WeeklyCalendarResizeHandle: View {
             }
         }
         .help(helpText)
-        .accessibilityLabel(axis == .horizontal ? "All-day area height" : "Long-Term Anchors width")
+        .accessibilityLabel(axis == .horizontal ? "All-day area height" : "Tasks sidebar width")
         .accessibilityHint(helpText)
         .accessibilityAdjustableAction { direction in
             switch direction {
@@ -102,860 +102,786 @@ private struct AvailabilityOccurrence: Identifiable {
 }
 
 struct WeeklyCalendarView: View {
+    @ObservedObject private var navigation: CalendarNavigation
+    private let usesLiveData: Bool
     @ObservedObject private var dailyPlan = DailyPlanManager.shared
-    @State private var editingDailyBlock: DailyPlanBlock?
     @ObservedObject private var store = LongTermStore.shared
     @ObservedObject private var coordinator = LongTermCoordinator.shared
-    @State private var weekStart = LongTermPlanningRules.mondayStart(for: Date())
+    @ObservedObject private var sync = ReminderSyncEngine.shared
+    @ObservedObject private var health = AppHealthState.shared
+    @ObservedObject private var listThemes = ListThemeStore.shared
+    @StateObject private var browsing = CalendarBrowseState()
+    @StateObject private var history = CalendarEditHistory()
+    @Environment(\.undoManager) private var undoManager
+    @State private var editingDailyBlock: DailyPlanBlock?
+    @State private var originalDailyBlock: DailyPlanBlock?
     @State private var editingEvent: ScheduleEvent?
     @State private var editingAvailability: AvailabilityBlock?
+    @State private var editingAnchor: LongTermAnchor?
     @State private var editingOccurrenceStart: Date?
+    @State private var editingEventOriginal: ScheduleEvent?
     @State private var editScope: RecurringEditScope = .allEvents
     @State private var calendarChoices: [CalendarListSnapshot] = []
     @State private var taskTypeChoices: [ReminderListSnapshot] = []
-    @ObservedObject private var listThemes = ListThemeStore.shared
-    @State private var isHighlightingAvailability = false
     @State private var statusMessage: String?
-    @State private var showsFullDay = false
+    @State private var showDatePicker = false
+    @State private var showLongTerm = false
+    @State private var search = ""
+    @State private var expandedTaskGroups: Set<String> = ["Overdue", "Upcoming"]
+    @State private var expandedAllDayDate: Date?
+    @GestureState private var rangePreview: CalendarTimeSelection?
     @State private var sidebarDragOrigin: CGFloat?
     @State private var allDayDragOrigin: CGFloat?
     @AppStorage("weeklyCalendar.sidebarWidth") private var preferredSidebarWidth = Double(WeeklyCalendarSplitLayout.defaultSidebarWidth)
     @AppStorage("weeklyCalendar.allDayHeight") private var preferredAllDayHeight = Double(WeeklyCalendarSplitLayout.defaultAllDayHeight)
-
     private let calendar = Calendar.autoupdatingCurrent
-    private let lastHour = 23
     private let hourHeight: CGFloat = 64
-    private var firstHour: Int { showsFullDay ? 0 : 7 }
+    private var weekStart: Date { navigation.weekStart }
+    private var weekDates: [Date] { navigation.visibleDates }
+    private var planningTasks: [TaskItem] { sync.planningTasks.filter { !$0.isCompleted } }
+
+    init(navigation: CalendarNavigation? = nil, usesLiveData: Bool = true) {
+        self.navigation = navigation ?? .shared; self.usesLiveData = usesLiveData
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             toolbar
+            if navigation.mode == .day { dayStrip }
             Divider()
             calendarWorkspace
+            Divider()
+            HStack {
+                Text(history.error ?? statusMessage ?? "Drag tasks to plan · Drag blocks to move · Drag an edge to resize · ⌘Z to undo")
+                    .font(.system(size: 11)).foregroundColor(history.error == nil ? .textSecondary : .primaryRed)
+                Spacer()
+                calendarStatusIcon
+            }.padding(.horizontal, 16).padding(.vertical, 8)
         }
         .background(Color.appBackground)
-        .task { await refresh() }
-        .sheet(item: $editingEvent) { value in
-            ScheduleEventEditor(
-                event: value,
-                isExisting: store.scheduleEvents.contains { $0.id == value.id },
-                scope: $editScope,
+        .task(id: weekStart) { await refresh() }
+        .onAppear { markDisplayedTodayReviewed() }
+        .onChange(of: navigation.selectedDate) { _ in markDisplayedTodayReviewed() }
+        .popover(item: $editingEvent) { value in
+            ScheduleEventEditor(event: value, isExisting: store.scheduleEvents.contains { $0.id == value.id }, scope: $editScope,
                 onSave: { event, scope in
-                    if store.saveScheduleEvent(
-                        event,
-                        scope: scope,
-                        occurrenceStartDate: editingOccurrenceStart
-                    ) {
-                        editingEvent = nil
-                        Task { await refresh() }
-                    } else {
-                        currentStatus(store.calendarError ?? "The event could not be saved.")
-                    }
-                },
-                onDelete: { event, scope in
-                    if store.deleteScheduleEvent(
-                        id: event.id,
-                        scope: scope,
-                        occurrenceStartDate: editingOccurrenceStart
-                    ) {
-                        editingEvent = nil
-                        Task { await refresh() }
-                    } else {
-                        currentStatus(store.calendarError ?? "The event could not be deleted.")
-                    }
-                },
-                onCancel: { editingEvent = nil }
-            )
+                    let old = scope == .allEvents ? store.scheduleEvents.first { $0.id == event.id } : editingEventOriginal
+                    if saveEvent(event, replacing: old, scope: scope, occurrence: editingOccurrenceStart) { editingEvent = nil }
+                }, onDelete: { event, scope in
+                    if store.deleteScheduleEvent(id: event.id, scope: scope, occurrenceStartDate: editingOccurrenceStart) {
+                        editingEvent = nil; Task { await refresh() }
+                    } else { currentStatus(store.calendarError) }
+                }, onCancel: { editingEvent = nil }, onAvailability: { event in
+                    editingEvent = nil
+                    DispatchQueue.main.async { createAvailability(start: event.startDate, end: event.endDate) }
+                })
         }
         .sheet(item: $editingAvailability) { value in
-            AvailabilityBlockEditor(
-                block: value,
-                taskTypes: taskTypeChoices,
+            AvailabilityBlockEditor(block: value, taskTypes: taskTypeChoices,
                 isExisting: store.availabilityBlocks.contains { $0.id == value.id },
-                onSave: { block in
-                    if store.saveAvailabilityBlock(block) {
-                        editingAvailability = nil
-                        Task { await refresh() }
-                    } else {
-                        currentStatus(store.calendarError ?? "The availability block could not be saved.")
-                    }
-                },
+                onSave: { block in if saveAvailability(block, replacing: store.availabilityBlocks.first { $0.id == block.id }) { editingAvailability = nil } },
                 onDelete: { block in
                     if store.deleteAvailabilityBlock(id: block.id) {
+                        history.record("Remove Availability", in: undoManager) { _ = saveAvailability(block, replacing: nil) }
                         editingAvailability = nil
-                        Task { await refresh() }
-                    } else {
-                        currentStatus(store.calendarError ?? "The availability block could not be deleted.")
-                    }
-                },
-                onCancel: { editingAvailability = nil }
-            )
+                    } else { currentStatus(store.calendarError) }
+                }, onCancel: { editingAvailability = nil })
+        }
+        .popover(item: $editingAnchor) { anchor in
+            CalendarAnchorEditor(anchor: anchor, onSave: { interval in
+                if changeAnchor(anchor, to: interval) { editingAnchor = nil }
+            }, onClose: { editingAnchor = nil }, error: history.error ?? statusMessage)
         }
         .sheet(item: $editingDailyBlock) { block in
-            if let task = ReminderSyncEngine.shared.allTasks.first(where: { $0.id == block.taskID }) {
-                DailyPlanBlockEditor(task: task, block: block, isExisting: true, onSave: { saveDailyBlock($0, on: block.startDate) }, onRemove: {
-                    let remaining = dailyPlan.calendarBlocks(on: block.startDate).filter { $0.taskID != block.taskID }
-                    let error = dailyPlan.saveCalendarPlan(remaining, on: block.startDate, tasks: ReminderSyncEngine.shared.allTasks)
-                    currentStatus(error)
-                    if error == nil { editingDailyBlock = nil }
-                }, onClose: { editingDailyBlock = nil })
+            if let task = planningTasks.first(where: { $0.id == block.taskID }) {
+                DailyPlanBlockEditor(task: task, block: block, isExisting: originalDailyBlock != nil,
+                    onSave: { value in saveTask(value, replacing: originalDailyBlock) ? nil : history.error },
+                    onRemove: { if saveTask(nil, replacing: originalDailyBlock) { editingDailyBlock = nil } },
+                    onClose: { editingDailyBlock = nil })
             }
         }
     }
 
     private var toolbar: some View {
-        HStack(spacing: Spacing.md) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Weekly Calendar")
-                    .font(.system(size: 24, weight: .bold))
-                    .foregroundColor(.textPrimary)
-                Text(weekRangeText).captionStyle()
+        HStack(spacing: 10) {
+            Text("Calendar").font(.system(size: 24, weight: .bold))
+            Button { navigation.move(-1) } label: { Image(systemName: "chevron.left") }
+                .help("Previous \(navigation.mode.rawValue.lowercased()) (⌘←)")
+                .keyboardShortcut(.leftArrow, modifiers: .command)
+            Button("Today") { navigation.goToToday() }.keyboardShortcut("t", modifiers: .command)
+            Button { navigation.move(1) } label: { Image(systemName: "chevron.right") }
+                .help("Next \(navigation.mode.rawValue.lowercased()) (⌘→)")
+                .keyboardShortcut(.rightArrow, modifiers: .command)
+            Button { showDatePicker.toggle() } label: {
+                Text(navigation.mode == .day ? navigation.selectedDate.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().year()) : weekRangeText)
+                    .font(.system(size: 13, weight: .semibold))
+                Image(systemName: "chevron.down").font(.system(size: 9))
             }
-            Spacer()
-            Button { moveWeek(-1) } label: { Label("Previous", systemImage: "chevron.left") }
-            Button("Today") {
-                weekStart = LongTermPlanningRules.mondayStart(for: Date())
-                Task { await refresh() }
+            .keyboardShortcut("t", modifiers: [.command, .shift])
+            .popover(isPresented: $showDatePicker) {
+                VStack(spacing: 12) {
+                    DatePicker("Go to date", selection: $navigation.selectedDate, displayedComponents: .date)
+                        .datePickerStyle(.graphical)
+                    Button("Done") { showDatePicker = false }
+                }.padding(12)
             }
-            .help("Return to the current week")
-            Button { moveWeek(1) } label: { Label("Next", systemImage: "chevron.right") }
-            Button(showsFullDay ? "07–23" : "24 Hours") {
-                showsFullDay.toggle()
-            }
-            .help(showsFullDay ? "Show the compact daytime range" : "Show midnight through 23:00")
+            Spacer(minLength: 0)
+            Picker("View", selection: $navigation.mode) {
+                ForEach(CalendarDisplayMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented).labelsHidden().frame(width: 120)
+            Button { navigation.showsTasks.toggle() } label: { Image(systemName: "sidebar.right") }
+                .help("Show or hide tasks").accessibilityLabel("Show or hide tasks")
             Menu {
-                Button("Reset Panel Sizes") { resetPanelSizes() }
-                Divider()
-                Text("Drag either separator to resize")
-            } label: {
-                Label("Layout", systemImage: "rectangle.split.3x1")
-            }
-            Menu {
-                if calendarChoices.isEmpty {
-                    Text("No calendars available")
-                } else {
-                    ForEach(calendarChoices) { choice in
-                        Button {
-                            toggleCalendar(choice.calendarID)
-                        } label: {
-                            Label(
-                                choice.title,
-                                systemImage: store.selectedCalendarIDs.contains(choice.calendarID)
-                                    ? "checkmark.circle.fill" : "circle"
-                            )
-                        }
+                ForEach(calendarChoices) { choice in
+                    Button { toggleCalendar(choice.calendarID) } label: {
+                        Label(choice.title, systemImage: store.selectedCalendarIDs.contains(choice.calendarID) ? "checkmark.circle.fill" : "circle")
                     }
                 }
-            } label: {
-                Label("Calendars", systemImage: "calendar.badge.checkmark")
-            }
-            Button {
-                createEvent(on: preferredNewEventDate)
-            } label: {
-                Label("New Event", systemImage: "plus")
-            }
-            .buttonStyle(PrimaryButtonStyle(color: .primaryBlue))
-            .keyboardShortcut("n", modifiers: .command)
-            .help("Create an event in the week currently on screen (⌘N)")
-            Button {
-                isHighlightingAvailability.toggle()
-            } label: {
-                Label(
-                    isHighlightingAvailability ? "Drag to Highlight" : "Highlight Availability",
-                    systemImage: "highlighter"
-                )
-            }
-            .tint(isHighlightingAvailability ? .primaryGreen : .primaryBlue)
-            .help("Turn this on, then drag across an empty calendar time span.")
+                if calendarChoices.isEmpty { Text("No external calendars available") }
+            } label: { Image(systemName: "calendar.badge.checkmark") }.help("Visible calendars")
+            Menu {
+                Button("Event…") { createEvent(on: defaultStart) }.keyboardShortcut("n", modifiers: .command)
+                Button("Availability…") { createAvailability(start: defaultStart, end: defaultStart.addingTimeInterval(3600)) }
+                Button("All-day event…") { createEvent(on: calendar.startOfDay(for: navigation.selectedDate), allDay: true) }
+            } label: { Image(systemName: "plus") }.help("New calendar item").disabled(!health.canUseLocalData)
         }
-        .padding(.horizontal, Spacing.xl)
-        .padding(.vertical, Spacing.md)
+        .buttonStyle(.bordered)
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .background(shortcuts)
+    }
+
+    private var shortcuts: some View {
+        HStack {
+            Button("Day") { navigation.mode = .day }.keyboardShortcut("1", modifiers: .command)
+            Button("Week") { navigation.mode = .week }.keyboardShortcut("2", modifiers: .command)
+        }.hidden().frame(width: 0, height: 0)
+    }
+
+    private var dayStrip: some View {
+        HStack(spacing: 6) {
+            ForEach(navigation.weekDates, id: \.self) { date in
+                Button { navigation.selectedDate = date } label: {
+                    HStack(spacing: 5) {
+                        Text(date.formatted(.dateTime.weekday(.abbreviated)))
+                        Text(date.formatted(.dateTime.day())).fontWeight(.semibold)
+                        if !dailyPlan.calendarBlocks(on: date).isEmpty { Circle().fill(Color.primaryBlue).frame(width: 4, height: 4) }
+                    }.font(.system(size: 12)).frame(maxWidth: .infinity).padding(.vertical, 6)
+                    .background(calendar.isDate(date, inSameDayAs: navigation.selectedDate) ? Color.primaryBlue.opacity(0.22) : Color.clear)
+                    .cornerRadius(6)
+                }.buttonStyle(.plain)
+                .accessibilityLabel(date.formatted(date: .complete, time: .omitted))
+            }
+        }.padding(.horizontal, 70).padding(.bottom, 8)
     }
 
     private var calendarWorkspace: some View {
         GeometryReader { geometry in
-            let displayedSidebarWidth = WeeklyCalendarSplitLayout.sidebarWidth(
-                proposed: CGFloat(preferredSidebarWidth),
-                availableWidth: geometry.size.width
-            )
+            let sidebarWidth = WeeklyCalendarSplitLayout.sidebarWidth(proposed: CGFloat(preferredSidebarWidth), availableWidth: geometry.size.width)
             HStack(spacing: 0) {
-                calendarBody
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                WeeklyCalendarResizeHandle(
-                    axis: .vertical,
-                    onIncrement: { adjustSidebarWidth(by: 16, availableWidth: geometry.size.width) },
-                    onDecrement: { adjustSidebarWidth(by: -16, availableWidth: geometry.size.width) },
-                    onReset: {
-                        preferredSidebarWidth = Double(
-                            WeeklyCalendarSplitLayout.sidebarWidth(
-                                proposed: WeeklyCalendarSplitLayout.defaultSidebarWidth,
-                                availableWidth: geometry.size.width
-                            )
-                        )
-                    }
-                )
-                .gesture(
-                    DragGesture(minimumDistance: 1)
-                        .onChanged { gesture in
-                            if sidebarDragOrigin == nil { sidebarDragOrigin = displayedSidebarWidth }
-                            let origin = sidebarDragOrigin ?? displayedSidebarWidth
-                            preferredSidebarWidth = Double(
-                                WeeklyCalendarSplitLayout.sidebarWidth(
-                                    proposed: origin - gesture.translation.width,
-                                    availableWidth: geometry.size.width
-                                )
-                            )
-                        }
-                        .onEnded { _ in sidebarDragOrigin = nil }
-                )
-                longTermSidebar
-                    .frame(width: displayedSidebarWidth)
+                calendarBody.frame(maxWidth: .infinity, maxHeight: .infinity)
+                if navigation.showsTasks {
+                    WeeklyCalendarResizeHandle(axis: .vertical,
+                        onIncrement: { preferredSidebarWidth = Double(sidebarWidth + 16) },
+                        onDecrement: { preferredSidebarWidth = Double(sidebarWidth - 16) },
+                        onReset: { preferredSidebarWidth = Double(WeeklyCalendarSplitLayout.defaultSidebarWidth) })
+                        .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { value in
+                            if sidebarDragOrigin == nil { sidebarDragOrigin = sidebarWidth }
+                            preferredSidebarWidth = Double(sidebarDragOrigin! - value.translation.width)
+                        }.onEnded { _ in sidebarDragOrigin = nil })
+                    taskSidebar.frame(width: sidebarWidth)
+                }
             }
         }
     }
 
     private var calendarBody: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
+            if navigation.mode == .week {
+              HStack(spacing: 0) {
                 Color.clear.frame(width: 54)
                 ForEach(weekDates, id: \.self) { date in
-                    VStack(spacing: 3) {
-                        Text(date.formatted(.dateTime.weekday(.abbreviated)).uppercased())
-                            .font(.system(size: 12, weight: .semibold))
-                        Text(date.formatted(.dateTime.month(.abbreviated).day()))
-                            .font(.system(size: 14, weight: calendar.isDateInToday(date) ? .bold : .medium))
-                            .foregroundColor(calendar.isDateInToday(date) ? .white : .textPrimary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(calendar.isDateInToday(date) ? Color.primaryBlue : Color.clear)
-                            .clipShape(Capsule())
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
+                    Button {
+                        navigation.selectedDate = date; navigation.mode = .day
+                    } label: {
+                        VStack(spacing: 3) {
+                            Text(date.formatted(.dateTime.weekday(.abbreviated)).uppercased()).font(.system(size: 11))
+                            Text(date.formatted(.dateTime.month(.abbreviated).day())).font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(calendar.isDateInToday(date) ? .primaryBlue : .textPrimary)
+                            let blocks = dailyPlan.calendarBlocks(on: date)
+                            Text(blocks.isEmpty ? " " : "\(blocks.reduce(0) { $0 + $1.durationMinutes })m planned")
+                                .font(.system(size: 9)).foregroundColor(.textSecondary)
+                        }.frame(maxWidth: .infinity).padding(.vertical, 7)
+                    }.buttonStyle(.plain).help("Focus this day")
+                }
+              }.frame(height: 66)
+            } else {
+                let minutes = dailyPlan.calendarBlocks(on: navigation.selectedDate).reduce(0) { $0 + $1.durationMinutes }
+                if minutes > 0 {
+                    Text("\(minutes)m planned").font(.system(size: 10)).foregroundColor(.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 54).padding(.vertical, 5)
                 }
             }
-            .frame(height: 68)
-            .background(Color.cardBackground.opacity(0.12))
-            allDayRow
-                .frame(height: WeeklyCalendarSplitLayout.allDayHeight(proposed: CGFloat(preferredAllDayHeight)))
-                .clipped()
-            WeeklyCalendarResizeHandle(
-                axis: .horizontal,
-                onIncrement: { adjustAllDayHeight(by: 8) },
-                onDecrement: { adjustAllDayHeight(by: -8) },
-                onReset: { preferredAllDayHeight = Double(WeeklyCalendarSplitLayout.defaultAllDayHeight) }
-            )
-            .gesture(
-                DragGesture(minimumDistance: 1)
-                    .onChanged { gesture in
-                        let displayedHeight = WeeklyCalendarSplitLayout.allDayHeight(
-                            proposed: CGFloat(preferredAllDayHeight)
-                        )
-                        if allDayDragOrigin == nil { allDayDragOrigin = displayedHeight }
-                        preferredAllDayHeight = Double(
-                            WeeklyCalendarSplitLayout.allDayHeight(
-                                proposed: (allDayDragOrigin ?? displayedHeight) + gesture.translation.height
-                            )
-                        )
-                    }
-                    .onEnded { _ in allDayDragOrigin = nil }
-            )
+            allDayRow.frame(height: WeeklyCalendarSplitLayout.allDayHeight(proposed: CGFloat(preferredAllDayHeight))).clipped()
+            WeeklyCalendarResizeHandle(axis: .horizontal,
+                onIncrement: { preferredAllDayHeight += 8 }, onDecrement: { preferredAllDayHeight -= 8 },
+                onReset: { preferredAllDayHeight = Double(WeeklyCalendarSplitLayout.defaultAllDayHeight) })
+                .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { value in
+                    if allDayDragOrigin == nil { allDayDragOrigin = CGFloat(preferredAllDayHeight) }
+                    preferredAllDayHeight = Double(WeeklyCalendarSplitLayout.allDayHeight(proposed: allDayDragOrigin! + value.translation.height))
+                }.onEnded { _ in allDayDragOrigin = nil })
             ScrollViewReader { proxy in
                 ScrollView(.vertical) {
                     HStack(alignment: .top, spacing: 0) {
                         timeLabels
-                        ForEach(weekDates, id: \.self) { date in
-                            dayColumn(date)
-                        }
+                        ForEach(weekDates, id: \.self) { date in dayColumn(date) }
                     }
                 }
-                .id(firstHour)
-                .onAppear { proxy.scrollTo("hour-\(firstHour)", anchor: .top) }
+                .onChange(of: navigation.scrollRequest) { _ in
+                    proxy.scrollTo("hour-\(max(0, calendar.component(.hour, from: navigation.selectedDate) - 1))", anchor: .top)
+                }
+                .onAppear {
+                    let hour = calendar.isDateInToday(navigation.selectedDate) ? max(0, calendar.component(.hour, from: Date()) - 1) : 8
+                    proxy.scrollTo("hour-\(hour)", anchor: .top)
+                }
             }
         }
     }
 
     private var allDayRow: some View {
-        HStack(spacing: 0) {
-            Text("all-day")
-                .font(.system(size: 9))
-                .foregroundColor(.textSecondary)
-                .frame(width: 54)
+        HStack(alignment: .top, spacing: 0) {
+            Text("all-day").font(.system(size: 9)).foregroundColor(.textSecondary).frame(width: 54).padding(.top, 4)
             ForEach(weekDates, id: \.self) { date in
+                let local = localOccurrences(on: date).filter(\.event.isAllDay)
+                let external = externalEvents(on: date).filter(\.isAllDay)
+                let count = local.count + external.count
+                let visible = max(1, Int(WeeklyCalendarSplitLayout.allDayHeight(proposed: CGFloat(preferredAllDayHeight)) / 18) - 1)
                 VStack(alignment: .leading, spacing: 2) {
-                    ForEach(localOccurrences(on: date).filter(\.event.isAllDay)) { occurrence in
-                        Button {
-                            beginEditing(occurrence)
-                        } label: {
-                            Text(occurrence.event.title)
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 4)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(Color(hex: occurrence.event.colorHex))
-                                .cornerRadius(3)
-                        }
-                        .buttonStyle(.plain)
-                        .help("Edit or delete \(occurrence.event.title)")
+                    allDayItems(local: Array(local.prefix(visible)), external: Array(external.prefix(max(0, visible - local.count))))
+                    if count > visible {
+                        Button("+\(count - visible) more") { expandedAllDayDate = date }
+                            .font(.system(size: 9)).buttonStyle(.plain)
                     }
-                    ForEach(externalEvents(on: date).filter(\.isAllDay)) { event in
-                        Text(event.title)
-                            .font(.system(size: 9))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 4)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color(hex: event.calendarColorHex).opacity(0.7))
-                            .cornerRadius(3)
-                            .help("Read-only from \(event.calendarTitle)")
-                    }
+                }.frame(maxWidth: .infinity, minHeight: 28, alignment: .topLeading).padding(2)
+                .popover(isPresented: Binding(get: { expandedAllDayDate == date }, set: { if !$0 { expandedAllDayDate = nil } })) {
+                    ScrollView { VStack(alignment: .leading, spacing: 8) { allDayItems(local: local, external: external) }.padding(14) }
+                        .frame(width: 320, height: min(360, CGFloat(count * 28 + 28)))
                 }
-                .frame(maxWidth: .infinity, minHeight: 28, alignment: .topLeading)
-                .padding(2)
-                .overlay(alignment: .leading) { Rectangle().fill(Color.borderColor).frame(width: 0.5) }
             }
         }
-        .frame(minHeight: 32)
+    }
+
+    private func allDayItems(local: [ScheduleOccurrence], external: [CalendarEventSnapshot]) -> some View {
+        Group {
+            ForEach(local) { occurrence in
+                Button { beginEditing(occurrence) } label: {
+                    Text(occurrence.event.title).font(.system(size: 10)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 4).background(Color(hex: occurrence.event.colorHex).opacity(0.7)).cornerRadius(3)
+                }.buttonStyle(.plain)
+            }
+            ForEach(external) { event in
+                Text(event.title).font(.system(size: 10)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 4).background(Color(hex: event.calendarColorHex).opacity(0.4)).cornerRadius(3)
+                    .help("Read-only from \(event.calendarTitle)")
+            }
+        }
     }
 
     private var timeLabels: some View {
         VStack(spacing: 0) {
-            ForEach(firstHour...lastHour, id: \.self) { hour in
-                Text(String(format: "%02d:00", hour))
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundColor(.textSecondary)
-                    .frame(width: 48, height: hourHeight, alignment: .topTrailing)
-                    .padding(.trailing, 6)
-                    .id("hour-\(hour)")
+            ForEach(0..<24, id: \.self) { hour in
+                Text(String(format: "%02d:00", hour)).font(.system(size: 10, design: .monospaced)).foregroundColor(.textSecondary)
+                    .frame(width: 48, height: hourHeight, alignment: .topTrailing).padding(.trailing, 6).id("hour-\(hour)")
             }
         }
     }
 
     private func dayColumn(_ date: Date) -> some View {
         GeometryReader { geometry in
+            let events = localOccurrences(on: date).filter { !$0.event.isAllDay }
+            let external = externalEvents(on: date).filter { !$0.isAllDay }
+            let anchors = anchors(on: date)
+            let tasks = dailyPlan.calendarBlocks(on: date)
+            let entries = events.map { ("event-" + $0.id, DateInterval(start: $0.startDate, end: $0.endDate)) }
+                + external.map { ("external-" + $0.id, DateInterval(start: $0.startDate, end: max($0.startDate.addingTimeInterval(60), $0.endDate))) }
+                + anchors.map { ("anchor-" + $0.id.uuidString, DateInterval(start: $0.startDate, end: $0.endDate)) }
+                + tasks.map { ("task-" + $0.id, $0.interval) }
+            let columns = CalendarGridRules.columns(entries)
             ZStack(alignment: .topLeading) {
-                if calendar.isDateInToday(date) {
-                    Color.primaryBlue.opacity(0.025)
-                }
                 VStack(spacing: 0) {
-                    ForEach(firstHour...lastHour, id: \.self) { _ in
-                        Rectangle()
-                            .fill(Color.clear)
-                            .frame(height: hourHeight)
-                            .overlay(alignment: .top) {
-                                Rectangle().fill(Color.borderColor.opacity(0.7)).frame(height: 0.5)
-                            }
+                    ForEach(0..<24, id: \.self) { _ in
+                        Rectangle().fill(Color.clear).frame(height: hourHeight)
+                            .overlay(alignment: .top) { Rectangle().fill(Color.borderColor.opacity(0.6)).frame(height: 0.5) }
                     }
                 }
+                .background(calendar.isDateInToday(date) ? Color.primaryBlue.opacity(0.025) : Color.clear)
                 .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onEnded { gesture in
-                            if isHighlightingAvailability {
-                                createAvailability(
-                                    on: date,
-                                    startY: gesture.startLocation.y,
-                                    endY: gesture.location.y
-                                )
-                            } else {
-                                let minutes = snapMinutes(gesture.location.y / hourHeight * 60)
-                                createEvent(on: date, minutesFromFirstHour: minutes)
-                            }
-                        }
-                )
-
-                ForEach(availabilityOccurrences(on: date)) { occurrence in
-                    availabilityCard(occurrence, width: geometry.size.width)
+                .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { value in
+                    createEvent(on: CalendarGridRules.date(on: date, minute: Double(value.location.y / hourHeight * 60)))
+                })
+                .onTapGesture { navigation.selection = nil; navigation.selectedDate = date }
+                .gesture(DragGesture(minimumDistance: 6, coordinateSpace: .global)
+                    .updating($rangePreview) { value, state, transaction in
+                        transaction.animation = nil
+                        state = timeSelection(date: date, origin: geometry.frame(in: .global).minY, gesture: value, snapping: false)
+                    }.onEnded { value in
+                        navigation.selectedDate = date
+                        let range = timeSelection(date: date, origin: geometry.frame(in: .global).minY, gesture: value)
+                        createEvent(on: range.start, end: range.end)
+                    })
+                .contextMenu {
+                    Button("New Event…") { createEvent(on: CalendarGridRules.date(on: date, minute: 9 * 60)) }
+                    Button("Add Availability…") { createAvailability(start: CalendarGridRules.date(on: date, minute: 9 * 60), end: CalendarGridRules.date(on: date, minute: 10 * 60)) }
                 }
-                ForEach(localOccurrences(on: date).filter { !$0.event.isAllDay }) { occurrence in
-                    scheduleCard(occurrence, on: date, width: geometry.size.width)
+                ForEach(availabilityOccurrences(on: date)) { occurrence in availabilityCard(occurrence, day: date, width: geometry.size.width) }
+                ForEach(events) { occurrence in
+                    let slot = columns["event-" + occurrence.id] ?? (0, 1)
+                    scheduleCard(occurrence, on: date, width: geometry.size.width / CGFloat(slot.1), dayWidth: geometry.size.width)
+                        .offset(x: CGFloat(slot.0) * geometry.size.width / CGFloat(slot.1))
                 }
-                ForEach(externalEvents(on: date).filter { !$0.isAllDay }) { event in
-                    externalCard(event, on: date, width: geometry.size.width)
+                ForEach(external) { event in
+                    let slot = columns["external-" + event.id] ?? (0, 1)
+                    externalCard(event, on: date, width: geometry.size.width / CGFloat(slot.1))
+                        .offset(x: CGFloat(slot.0) * geometry.size.width / CGFloat(slot.1))
                 }
-                ForEach(anchors(on: date)) { anchor in
-                    anchorCard(anchor, width: geometry.size.width)
+                ForEach(anchors) { anchor in
+                    let slot = columns["anchor-" + anchor.id.uuidString] ?? (0, 1)
+                    anchorCard(anchor, day: date, width: geometry.size.width / CGFloat(slot.1), dayWidth: geometry.size.width)
+                        .offset(x: CGFloat(slot.0) * geometry.size.width / CGFloat(slot.1))
                 }
-                let plannedBlocks = dailyPlan.calendarBlocks(on: date)
-                let columns = DailyPlanRules.columns(for: plannedBlocks)
-                ForEach(plannedBlocks) { block in
-                    let column = columns[block.id] ?? (index: 0, count: 1)
-                    let width = max(20, geometry.size.width - 16) / CGFloat(column.count)
-                    DailyPlanTaskBlockView(block: block, height: max(17, CGFloat(block.durationMinutes) / 60 * hourHeight), onEdit: { editingDailyBlock = block }, onMove: { delta in
-                        var moved = block; moved.startDate = moved.startDate.addingTimeInterval(Double(delta) * 60)
-                        currentStatus(saveDailyBlock(moved, on: date))
-                    }, onResize: { delta in
-                        var resized = block; resized.durationMinutes += delta
-                        currentStatus(saveDailyBlock(resized, on: date))
-                    }, onRemove: { editingDailyBlock = block })
-                    .frame(width: max(1, width - 2))
-                    .offset(x: 8 + CGFloat(column.index) * width, y: yOffset(for: block.startDate))
+                ForEach(tasks) { block in
+                    let slot = columns["task-" + block.id] ?? (0, 1)
+                    taskCard(block, day: date, width: geometry.size.width / CGFloat(slot.1), dayWidth: geometry.size.width)
+                        .offset(x: CGFloat(slot.0) * geometry.size.width / CGFloat(slot.1))
+                }
+                if let range = rangePreview, calendar.isDate(date, inSameDayAs: range.start) {
+                    Rectangle().fill(Color.primaryBlue.opacity(0.25)).frame(height: CGFloat(range.end.timeIntervalSince(range.start) / 3600) * hourHeight)
+                        .offset(y: yOffset(for: range.start)).allowsHitTesting(false)
                 }
                 if calendar.isDateInToday(date) {
                     TimelineView(.periodic(from: .now, by: 60)) { context in
-                        currentTimeIndicator(at: context.date, width: geometry.size.width)
-                    }
-                    .allowsHitTesting(false)
+                        Rectangle().fill(Color.primaryRed).frame(height: 1).offset(y: yOffset(for: context.date))
+                    }.allowsHitTesting(false)
                 }
             }
-            .overlay(alignment: .leading) {
-                Rectangle().fill(Color.borderColor).frame(width: 0.5)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: CGFloat(lastHour - firstHour + 1) * hourHeight)
+            .onDrop(of: [.text], delegate: CalendarTaskDropDelegate(day: date, hourHeight: hourHeight, onPlace: placeTask))
+            .overlay(alignment: .leading) { Rectangle().fill(Color.borderColor).frame(width: 0.5) }
+        }.frame(maxWidth: .infinity).frame(height: 24 * hourHeight)
     }
 
-    private func scheduleCard(_ occurrence: ScheduleOccurrence, on day: Date, width: CGFloat) -> some View {
-        let range = calendar.dateInterval(of: .day, for: day)!
-        let visibleStart = max(range.start, occurrence.startDate)
-        let visibleEnd = min(range.end, occurrence.endDate)
-        let y = yOffset(for: visibleStart)
-        let height = max(18, visibleEnd.timeIntervalSince(visibleStart) / 3600 * hourHeight)
+    private func interaction(_ interval: DateInterval, day: Date, dayWidth: CGFloat, id: String,
+                             editable: Bool = true, maximumMinutes: Double = 1440, minimumMinutes: Double = 15, headerOnly: Bool = false,
+                             onEdit: @escaping () -> Void, onCommit: @escaping (DateInterval) -> Void) -> CalendarBlockInteraction {
+        let index = weekDates.firstIndex { calendar.isDate($0, inSameDayAs: day) } ?? 0
+        return CalendarBlockInteraction(interval: interval, dayWidth: dayWidth, dayOffsets: -index...(weekDates.count - index - 1),
+            maximumMinutes: maximumMinutes, minimumMinutes: minimumMinutes, editable: editable, headerOnly: headerOnly,
+            visibleInterval: clipped(interval, on: day),
+            onSelect: { navigation.selection = id; navigation.selectedDate = day }, onEdit: onEdit, onCommit: onCommit)
+    }
+
+    private func blockTimes(_ interval: DateInterval, maximum: Int = 1440, minimum: Int = 15, onChange: @escaping (DateInterval) -> Void) -> some View {
+        HStack(spacing: 1) {
+            CompactHoverTimeWheel(date: Binding(get: { interval.start }, set: { onChange(DateInterval(start: $0, duration: interval.duration)) }),
+                                 compactWidth: navigation.mode == .day ? 88 : 68, minuteStep: maximum == 240 ? 15 : 1, showsAdjustmentPanel: false, accessibilityLabel: "Start time")
+            let minutes = max(15, Int(interval.duration / 60))
+            CompactHoverWheelPicker(selection: Binding(get: { minutes }, set: { onChange(DateInterval(start: interval.start, duration: Double($0 * 60))) }),
+                options: Array(Set(stride(from: minimum, through: maximum, by: 15).map { $0 } + [minutes])).sorted().map { HoverWheelOption(value: $0, title: "\($0)m") },
+                compactWidth: navigation.mode == .day ? 64 : 43, showsAdjustmentPanel: false, accessibilityLabel: "Duration")
+        }.font(.system(size: 9))
+    }
+
+    private func taskCard(_ block: DailyPlanBlock, day: Date, width: CGFloat, dayWidth: CGFloat) -> some View {
+        let editable = block.state != .started && block.state != .completed
+        return VStack(alignment: .leading, spacing: 1) {
+            Text(block.title).font(.system(size: 11, weight: .semibold)).lineLimit(1)
+            if block.durationMinutes >= 45 && width >= 120 {
+                blockTimes(block.interval, maximum: 240) { interval in changeTask(block, to: interval) }.disabled(!editable)
+            }
+            if block.state == .needsReplan { Text("Needs replan").font(.system(size: 9)).foregroundColor(.primaryOrange) }
+        }
+        .padding(.horizontal, 5).padding(.vertical, 4).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .listThemeSurface(.outer, radius: 6).listTheme(block.taskTypeListID)
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(navigation.selection == "task-" + block.id ? Color.primaryBlue : Color.clear, lineWidth: 2))
+        .frame(width: max(18, width - 6))
+        .modifier(interaction(block.interval, day: day, dayWidth: dayWidth, id: "task-" + block.id, editable: editable, maximumMinutes: 240,
+            onEdit: { editTask(block) }, onCommit: { changeTask(block, to: $0) }))
+        .offset(x: 3, y: yOffset(for: block.startDate))
+        .contextMenu {
+            Button("Edit time…") { editTask(block) }.disabled(!editable)
+            Button("Remove from plan") { _ = saveTask(nil, replacing: block) }.disabled(!editable)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(block.title), \(block.startDate.formatted()), \(block.durationMinutes) minutes")
+        .accessibilityAction(named: Text("Edit time")) { editTask(block) }
+    }
+
+    private func scheduleCard(_ occurrence: ScheduleOccurrence, on day: Date, width: CGFloat, dayWidth: CGFloat) -> some View {
+        let interval = DateInterval(start: occurrence.startDate, end: occurrence.endDate)
         return VStack(alignment: .leading, spacing: 1) {
             Text(occurrence.event.title).font(.system(size: 11, weight: .semibold)).lineLimit(2)
-            Text(timeText(occurrence.startDate, occurrence.endDate)).font(.system(size: 9))
-            if !occurrence.event.location.isEmpty {
-                Text(occurrence.event.location).font(.system(size: 9)).lineLimit(1)
+            if interval.duration >= 2700 && width >= 120 {
+                blockTimes(interval) { changeEvent(occurrence, to: $0) }
             }
-        }
-        .foregroundColor(.white)
-        .padding(4)
-        .frame(width: max(width - 6, 20), height: height, alignment: .topLeading)
-        .background(Color(hex: occurrence.event.colorHex).opacity(0.92))
-        .cornerRadius(6)
-        .overlay(alignment: .bottom) {
-            Capsule()
-                .fill(Color.white.opacity(0.9))
-                .frame(width: 22, height: 3)
-                .padding(.bottom, 2)
-                .frame(width: 40, height: 14)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 3).onEnded { gesture in
-                        var resized = occurrence.event
-                        resized.startDate = occurrence.startDate
-                        let delta = snapMinutes(gesture.translation.height / hourHeight * 60)
-                        resized.endDate = max(
-                            occurrence.startDate.addingTimeInterval(15 * 60),
-                            occurrence.endDate.addingTimeInterval(Double(delta * 60))
-                        )
-                        let scope: RecurringEditScope = occurrence.event.recurrence == .weekly
-                            ? .thisEvent : .allEvents
-                        if !store.saveScheduleEvent(
-                            resized,
-                            scope: scope,
-                            occurrenceStartDate: occurrence.startDate
-                        ) {
-                            currentStatus(store.calendarError ?? "The event could not be resized.")
-                        }
-                        Task { await refresh() }
-                    }
-                )
-        }
-        .offset(x: 3, y: y)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            beginEditing(occurrence)
-        }
-        .gesture(
-            DragGesture(minimumDistance: 6).onEnded { gesture in
-                var moved = occurrence.event
-                let delta = snapMinutes(gesture.translation.height / hourHeight * 60)
-                moved.startDate = occurrence.startDate.addingTimeInterval(Double(delta * 60))
-                moved.endDate = occurrence.endDate.addingTimeInterval(Double(delta * 60))
-                let scope: RecurringEditScope = occurrence.event.recurrence == .weekly
-                    ? .thisEvent : .allEvents
-                if !store.saveScheduleEvent(
-                    moved,
-                    scope: scope,
-                    occurrenceStartDate: occurrence.startDate
-                ) {
-                    currentStatus(store.calendarError ?? "The event could not be moved.")
-                }
-                Task { await refresh() }
-            }
-        )
+        }.foregroundColor(.white).padding(4).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color(hex: occurrence.event.colorHex).opacity(0.85)).cornerRadius(6)
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(navigation.selection == "event-" + occurrence.id ? Color.primaryBlue : Color.clear, lineWidth: 2))
+        .frame(width: max(18, width - 6))
+        .modifier(interaction(interval, day: day, dayWidth: dayWidth, id: "event-" + occurrence.id,
+                             onEdit: { beginEditing(occurrence) }, onCommit: { changeEvent(occurrence, to: $0) }))
+        .offset(x: 3, y: yOffset(for: max(calendar.startOfDay(for: day), occurrence.startDate)))
+        .contextMenu { Button("Edit event…") { beginEditing(occurrence) } }
+        .accessibilityLabel("\(occurrence.event.title), \(occurrence.startDate.formatted())")
+        .accessibilityAction(named: Text("Edit event")) { beginEditing(occurrence) }
     }
 
-    private func availabilityCard(
-        _ occurrence: AvailabilityOccurrence,
-        width: CGFloat
-    ) -> some View {
-        let y = yOffset(for: occurrence.interval.start)
-        let height = max(
-            18,
-            occurrence.interval.duration / 3600 * hourHeight
-        )
-        return VStack(alignment: .leading, spacing: 1) {
-            Label("Available", systemImage: "highlighter")
-                .font(.system(size: 10, weight: .semibold))
-            HStack(spacing: 4) {
-                ForEach(occurrence.block.taskTypeListIDs.sorted(), id: \.self) { id in
-                    Circle()
-                        .fill(listThemes.colorHex(for: id).map(Color.init(hex:)) ?? .textSecondary)
-                        .frame(width: 5, height: 5)
-                }
-                Text(taskTypeNames(for: occurrence.block).joined(separator: ", "))
-                    .font(.system(size: 9))
-                    .lineLimit(2)
-            }
-        }
-        .foregroundColor(.textPrimary)
-        .padding(4)
-        .frame(width: max(width - 4, 20), height: height, alignment: .topLeading)
-        .background(Color.primaryGreen.opacity(0.18))
-        .overlay(
-            RoundedRectangle(cornerRadius: 5)
-                .stroke(Color.primaryGreen.opacity(0.8), lineWidth: 1)
-        )
-        .cornerRadius(5)
-        .offset(x: 2, y: y)
-        .onTapGesture { editingAvailability = occurrence.block }
-        .help("Edit or delete this Availability block")
+    private func availabilityCard(_ occurrence: AvailabilityOccurrence, day: Date, width: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Auto reminders").font(.system(size: 9)).foregroundColor(.primaryGreen)
+            Spacer(minLength: 0)
+        }.padding(4).frame(width: max(18, width - 2), alignment: .topLeading)
+        .background(Color.primaryGreen.opacity(0.10))
+        .overlay(RoundedRectangle(cornerRadius: 5).stroke(navigation.selection == "availability-" + occurrence.id ? Color.primaryGreen : Color.clear))
+        .modifier(interaction(occurrence.interval, day: day, dayWidth: width, id: "availability-" + occurrence.id, headerOnly: true,
+            onEdit: { editingAvailability = occurrence.block }, onCommit: { interval in
+                var value = occurrence.block
+                value.startDate = interval.start; value.endDate = interval.end
+                _ = saveAvailability(value, replacing: occurrence.block)
+            }))
+        .offset(x: 1, y: yOffset(for: occurrence.interval.start)).zIndex(1)
+        .contextMenu { Button("Edit availability…") { editingAvailability = occurrence.block } }
     }
 
     private func externalCard(_ event: CalendarEventSnapshot, on day: Date, width: CGFloat) -> some View {
-        let range = calendar.dateInterval(of: .day, for: day)!
-        let visibleStart = max(range.start, event.startDate)
-        let visibleEnd = min(range.end, event.endDate)
-        let y = event.isAllDay ? 0 : yOffset(for: visibleStart)
-        let height = event.isAllDay ? 22 : max(18, visibleEnd.timeIntervalSince(visibleStart) / 3600 * hourHeight)
+        let start = max(calendar.startOfDay(for: day), event.startDate)
+        let dayEnd = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: day))!
+        let end = min(dayEnd, max(start.addingTimeInterval(60), event.endDate))
         return VStack(alignment: .leading, spacing: 1) {
             Text(event.title).font(.system(size: 10, weight: .semibold)).lineLimit(2)
-            if !event.isAllDay { Text(timeText(event.startDate, event.endDate)).font(.system(size: 8)) }
-        }
-        .foregroundColor(.white)
-        .padding(3)
-        .frame(width: max(width - 12, 18), height: height, alignment: .topLeading)
-        .background(Color(hex: event.calendarColorHex).opacity(0.65))
-        .cornerRadius(5)
-        .offset(x: 6, y: y)
-        .help("Read-only from \(event.calendarTitle)")
+            Text(event.startDate.formatted(date: .omitted, time: .shortened)).font(.system(size: 9))
+        }.foregroundColor(.white).padding(4)
+        .frame(width: max(18, width - 6), height: max(17, CGFloat(end.timeIntervalSince(start) / 3600) * hourHeight), alignment: .topLeading)
+        .background(Color(hex: event.calendarColorHex).opacity(0.5)).cornerRadius(5)
+        .offset(x: 3, y: yOffset(for: start)).zIndex(2)
+        .help("Read-only from \(event.calendarTitle) · \(event.startDate.formatted())–\(event.endDate.formatted())")
     }
 
-    private func anchorCard(_ anchor: LongTermAnchor, width: CGFloat) -> some View {
-        let y = yOffset(for: anchor.startDate)
-        let height = max(20, anchor.endDate.timeIntervalSince(anchor.startDate) / 3600 * hourHeight)
-        let listID = store.plans.first { $0.id == anchor.planID }?.taskTypeListIdentifier
+    private func anchorCard(_ anchor: LongTermAnchor, day: Date, width: CGFloat, dayWidth: CGFloat) -> some View {
+        let interval = DateInterval(start: anchor.startDate, end: anchor.endDate)
+        let suggested = !store.anchors.contains { $0.id == anchor.id }
+        let editable = !suggested && [.planned, .needsReplan].contains(anchor.state)
         return VStack(alignment: .leading, spacing: 1) {
             Label(anchor.title, systemImage: "scope").font(.system(size: 10, weight: .bold)).lineLimit(2)
-            Text(anchor.state.rawValue.replacingOccurrences(of: "needsReplan", with: "Needs Replan").capitalized)
-                .font(.system(size: 8))
-        }
-        .foregroundColor(.textPrimary)
-        .padding(4)
-        .frame(width: max(width - 16, 18), height: height, alignment: .topLeading)
-        .listThemeSurface(.outer, radius: 6)
-        .overlay(RoundedRectangle(cornerRadius: 6)
-            .stroke(anchor.state == .needsReplan ? Color.primaryRed : .clear, lineWidth: 2))
-        .offset(x: 8, y: y)
-        .gesture(
-            DragGesture(minimumDistance: 6).onEnded { gesture in
-                var moved = anchor
-                let delta = snapMinutes(gesture.translation.height / hourHeight * 60)
-                moved.startDate = moved.startDate.addingTimeInterval(Double(delta * 60))
-                moved.endDate = moved.endDate.addingTimeInterval(Double(delta * 60))
-                _ = coordinator.resolveConflict(moved)
-                Task { await refresh() }
+            if interval.duration >= 2700 && width >= 120 {
+                blockTimes(interval, minimum: 25) { changeAnchor(anchor, to: $0) }.disabled(!editable)
             }
-        )
-        .listTheme(listID)
+        }.padding(4).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .listThemeSurface(.outer, radius: 6)
+        .listTheme(store.plans.first { $0.id == anchor.planID }?.taskTypeListIdentifier)
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(navigation.selection == "anchor-" + anchor.id.uuidString ? Color.primaryBlue : Color.clear, lineWidth: 2))
+        .frame(width: max(18, width - 6))
+        .modifier(interaction(interval, day: day, dayWidth: dayWidth, id: "anchor-" + anchor.id.uuidString, editable: editable, minimumMinutes: 25,
+            onEdit: { if editable { editingAnchor = anchor } },
+            onCommit: { changeAnchor(anchor, to: $0) }))
+        .offset(x: 3, y: yOffset(for: max(calendar.startOfDay(for: day), anchor.startDate)))
+        .opacity(suggested ? 0.5 : 1)
+        .help(suggested ? "Suggested focus block · Apply suggestions to activate" : "Long-term focus block")
+        .contextMenu { Button("Edit time…") { editingAnchor = anchor }.disabled(!editable) }
+        .accessibilityAction(named: Text("Edit time")) { if editable { editingAnchor = anchor } }
     }
 
-    private var longTermSidebar: some View {
-        VStack(alignment: .leading, spacing: Spacing.md) {
-            HStack {
-                Text("Long-Term Anchors").font(.system(size: 17, weight: .bold))
-                Spacer()
-                calendarStatusIcon
-            }
-            Text("Up to 3 active tasks · 5–7 Anchors · one per day")
-                .captionStyle()
-            if let risk = coordinator.weeklyRiskMessage {
-                Label(risk, systemImage: "exclamationmark.triangle.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(.primaryOrange)
-            }
-            Button("Prepare This Week") {
-                do {
-                    currentStatus(nil)
-                    _ = try coordinator.prepareWeek()
-                } catch {
-                    currentStatus(error.localizedDescription)
+    private var taskSidebar: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Tasks").font(.system(size: 17, weight: .bold))
+            TextField("Search tasks", text: $search).textFieldStyle(.roundedBorder)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    taskGroup("Overdue", values: sidebarDeadlines.overdue)
+                    taskGroup("Upcoming", values: sidebarDeadlines.upcoming)
+                    taskGroup("Later · No deadline", values: sidebarTasks.filter { task in !(sidebarDeadlines.overdue + sidebarDeadlines.upcoming).contains { $0.id == task.id } })
+                    Divider()
+                    DisclosureGroup("Long-term planning", isExpanded: $showLongTerm) { longTermPlanning }
+                        .font(.system(size: 12, weight: .semibold))
                 }
             }
-            .buttonStyle(PrimaryButtonStyle(color: .primaryGreen))
+        }.padding(12).background(Color.cardBackground.opacity(0.3))
+    }
 
-            if let proposal = coordinator.currentProposal {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: Spacing.sm) {
-                        ForEach(proposal.plans) { plan in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(plan.title).font(.system(size: 12, weight: .semibold))
-                                Text("\(proposal.allocations[plan.id] ?? 0) Anchors · \(plan.minimumFocusMinutes) min")
-                                    .captionStyle()
-                            }
-                            .padding(8)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .listThemeSurface(.inner, radius: 8)
-                            .listTheme(plan.taskTypeListIdentifier)
+    private func familyDeadline(_ task: TaskItem) -> Date? {
+        ([task] + task.steps.filter { !$0.isCompleted }).compactMap { DeadlineColumnRules.deadline(for: $0, calendar: calendar) }.min()
+    }
+    private var sidebarDeadlines: (overdue: [TaskItem], upcoming: [TaskItem]) {
+        let now = Date()
+        return (sidebarTasks.filter { familyDeadline($0).map { $0 < now } ?? false },
+                sidebarTasks.filter { familyDeadline($0).map { $0 >= now && $0 <= taskCutoff } ?? false })
+    }
+    private var taskCutoff: Date { max(Date().addingTimeInterval(7 * 86400), calendar.date(byAdding: .day, value: 7, to: weekStart)!) }
+    private var sidebarTasks: [TaskItem] {
+        planningTasks.filter { $0.hierarchy?.parentID == nil && (search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) || $0.steps.contains { $0.title.localizedCaseInsensitiveContains(search) }) }
+            .sorted { (familyDeadline($0) ?? .distantFuture) < (familyDeadline($1) ?? .distantFuture) }
+    }
+
+    @ViewBuilder private func taskGroup(_ title: String, values: [TaskItem]) -> some View {
+        if !values.isEmpty {
+            DisclosureGroup(isExpanded: Binding(get: { expandedTaskGroups.contains(title) }, set: {
+                if $0 { expandedTaskGroups.insert(title) } else { expandedTaskGroups.remove(title) }
+            })) {
+                ForEach(values) { task in
+                    VStack(alignment: .leading, spacing: 4) {
+                        sourceTask(task)
+                        if !task.steps.isEmpty {
+                            DisclosureGroup(task.stepSummary) {
+                                ForEach(task.steps.filter { !$0.isCompleted }) { step in sourceTask(step) }
+                            }.font(.system(size: 10))
                         }
-                        ForEach(proposal.anchors) { anchor in
-                            Text("\(anchor.startDate.formatted(.dateTime.weekday(.abbreviated).hour().minute())) · \(anchor.title)")
-                                .font(.system(size: 10))
-                        }
-                    }
+                    }.padding(8).listThemeSurface(.outer, radius: 7).listTheme(task.reminderListIdentifier)
                 }
-                Button("Confirm Weekly Plan") {
-                    if coordinator.confirmWeek(proposal) {
-                        currentStatus("Weekly plan confirmed and saved durably.")
-                        Task { await refresh() }
-                    } else {
-                        currentStatus(store.calendarError ?? "The weekly plan could not be saved.")
-                    }
-                }
-                .buttonStyle(PrimaryButtonStyle(color: .primaryBlue))
-            } else {
-                Divider()
-                Text("Active pool")
-                    .font(.system(size: 13, weight: .semibold))
-                if store.plans.isEmpty {
-                    Text("Mark a Reminder as Long-Term when it is classified.")
-                        .captionStyle()
-                } else {
-                    ForEach(store.plans.filter { $0.state != .completed }.prefix(6)) { plan in
-                        HStack {
-                            Circle().fill(listThemes.colorHex(for: plan.taskTypeListIdentifier).map(Color.init(hex:)) ?? .textSecondary).frame(width: 7, height: 7)
-                            Text(plan.title).font(.system(size: 11)).lineLimit(2)
-                            Spacer()
-                            Text("\(plan.desiredAnchorsPerWeek)/wk").captionStyle()
-                        }
-                    }
-                }
+            } label: {
+                HStack { Text(title); Spacer(); Text("\(values.count)").foregroundColor(.textSecondary) }.font(.system(size: 12, weight: .semibold))
             }
-            if let statusMessage {
-                Text(statusMessage).captionStyle().foregroundColor(.textSecondary)
-            }
-            Spacer()
         }
-        .padding(Spacing.md)
-        .background(Color.cardBackground.opacity(0.45))
+    }
+
+    private func sourceTask(_ task: TaskItem) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .top) {
+                Text(task.title).font(.system(size: 12, weight: .semibold)).lineLimit(2)
+                Spacer(minLength: 3)
+                Button { editTask(task) } label: { Image(systemName: "plus") }.buttonStyle(.plain).help("Choose a planned date and time")
+            }
+            if let step = task.steps.filter({ !$0.isCompleted && $0.dueDate != nil }).min(by: { $0.dueDate! < $1.dueDate! }),
+               let due = step.dueDate, due < (task.dueDate ?? .distantFuture) {
+                Text("Step due \(due.formatted(date: .abbreviated, time: .omitted))").font(.system(size: 10)).foregroundColor(.textSecondary)
+            }
+            if let planned = dailyPlan.nextPlannedBlock(for: task.id) {
+                Text("Planned \(planned.startDate.formatted(date: .abbreviated, time: .shortened))").font(.system(size: 10)).foregroundColor(.primaryBlue)
+            }
+            HStack {
+                if let due = task.dueDate { Text("Due \(due.formatted(date: .abbreviated, time: task.dueDateHasTime ? .shortened : .omitted))") }
+                else { Text("No deadline") }
+                Spacer(minLength: 0)
+                Text("\(task.durationMinutes)m")
+            }.font(.system(size: 10)).foregroundColor(.textSecondary)
+        }.contentShape(Rectangle())
+        .onDrag { NSItemProvider(object: ("taskreminder-plan:" + task.id) as NSString) }
+        .contextMenu { Button("Choose time…") { editTask(task) } }
+        .accessibilityAction(named: Text("Choose time")) { editTask(task) }
+    }
+
+    private var longTermPlanning: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if calendar.isDate(weekStart, inSameDayAs: LongTermPlanningRules.mondayStart(for: Date())), let risk = coordinator.weeklyRiskMessage {
+                Text(risk).captionStyle().foregroundColor(.primaryOrange)
+            }
+            Button("Prepare \(weekStart.formatted(.dateTime.month(.abbreviated).day())) Week") {
+                do { _ = try coordinator.prepareWeek(containing: navigation.selectedDate, snapshots: browsing.events) }
+                catch { currentStatus(error.localizedDescription) }
+            }.disabled(!health.canUseLocalData || browsing.health != .synced || calendar.date(byAdding: .day, value: 7, to: weekStart)! <= Date())
+            if let proposal = coordinator.currentProposal {
+                Text("Suggestions for \(proposal.weekStart.formatted(date: .abbreviated, time: .omitted))").captionStyle()
+                ForEach(proposal.anchors) { anchor in
+                    Text("\(anchor.startDate.formatted(.dateTime.weekday(.abbreviated).hour().minute())) · \(anchor.title)")
+                        .font(.system(size: 10))
+                }
+                HStack {
+                    Button("Discard") { coordinator.discardProposal() }
+                    Button("Apply suggestions") {
+                        if coordinator.confirmWeek(proposal) { Task { await refresh() } }
+                        else { currentStatus(store.calendarError ?? "The suggested plan could not be saved.") }
+                    }.buttonStyle(PrimaryButtonStyle(color: .primaryBlue))
+                }
+            } else {
+                ForEach(store.plans.filter { $0.state != .completed }.prefix(6)) { plan in
+                    HStack {
+                        Text(plan.title).font(.system(size: 11)).lineLimit(2)
+                        Spacer()
+                        Text("\(plan.desiredAnchorsPerWeek)/wk").captionStyle()
+                    }
+                }
+                if store.plans.isEmpty { Text("Long-term tasks appear here after classification.").captionStyle() }
+            }
+        }.padding(.top, 8)
     }
 
     @ViewBuilder private var calendarStatusIcon: some View {
-        switch coordinator.calendarHealth {
-        case .idle: Image(systemName: "circle").foregroundColor(.textSecondary)
+        switch browsing.health {
+        case .idle: EmptyView()
         case .syncing: ProgressView().controlSize(.small)
-        case .synced: Image(systemName: "checkmark.circle.fill").foregroundColor(.primaryGreen)
-        case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.primaryOrange)
+        case .synced: Image(systemName: "checkmark.circle").foregroundColor(.primaryGreen).help("Calendar up to date")
+        case let .failed(message): Image(systemName: "exclamationmark.triangle").foregroundColor(.primaryOrange).help(message)
         }
-    }
-
-    private var weekDates: [Date] {
-        (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: weekStart) }
     }
 
     private var weekRangeText: String {
-        guard let last = weekDates.last else { return "" }
-        return "\(weekStart.formatted(date: .abbreviated, time: .omitted)) – \(last.formatted(date: .abbreviated, time: .omitted))"
+        let end = calendar.date(byAdding: .day, value: 6, to: weekStart)!
+        return "\(weekStart.formatted(.dateTime.month(.abbreviated).day()))–\(end.formatted(.dateTime.month(.abbreviated).day().year()))"
+    }
+    private var defaultStart: Date {
+        let minute = calendar.isDateInToday(navigation.selectedDate) ? CalendarGridRules.minute(Date()) + 15 : 9 * 60
+        return CalendarGridRules.date(on: navigation.selectedDate, minute: minute)
     }
 
-    private var preferredNewEventDate: Date {
-        let now = Date()
-        return weekDates.contains { calendar.isDate($0, inSameDayAs: now) } ? now : weekStart
+    private func markDisplayedTodayReviewed() {
+        if usesLiveData && calendar.isDateInToday(navigation.selectedDate) { dailyPlan.markPlanShown() }
     }
-
-    private func moveWeek(_ amount: Int) {
-        weekStart = calendar.date(byAdding: .day, value: amount * 7, to: weekStart) ?? weekStart
-        Task { await refresh() }
-    }
-
     private func refresh() async {
-        await coordinator.refreshCalendar(for: weekStart)
+        guard usesLiveData else { return }
+        await browsing.load(week: weekStart) { try await coordinator.calendarEvents(for: $0) }
         if let lists = try? await ReminderStore.shared.fetchAllLists() {
-            listThemes.receive(lists)
-            taskTypeChoices = lists.sorted {
-                $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
-            }
+            listThemes.receive(lists); taskTypeChoices = lists.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
         }
-        do {
-            calendarChoices = try await QuickTodoCalendarSyncService.shared.listEventCalendars(
-                selectedIDs: store.selectedCalendarIDs
-            )
-        } catch {
-            statusMessage = "External calendars unavailable: \(error.localizedDescription)"
-        }
+        if let choices = try? await QuickTodoCalendarSyncService.shared.listEventCalendars(selectedIDs: store.selectedCalendarIDs) { calendarChoices = choices }
     }
-
     private func toggleCalendar(_ id: String) {
         var selected = store.selectedCalendarIDs
         if selected.contains(id) { selected.remove(id) } else { selected.insert(id) }
         store.selectedCalendarIDs = selected
-        Task { await refresh() }
+        Task { await refresh(); await coordinator.refreshCalendar() }
     }
-
-    private func createEvent(on date: Date, minutesFromFirstHour: Int? = nil) {
-        let defaultMinutes = max(0, (9 - firstHour) * 60)
-        let snapped = max(0, min(minutesFromFirstHour ?? defaultMinutes, (lastHour - firstHour) * 60))
-        let start = calendar.date(
-            bySettingHour: firstHour + snapped / 60,
-            minute: snapped % 60,
-            second: 0,
-            of: date
-        ) ?? date
-        editingEvent = ScheduleEvent(
-            title: "New event",
-            startDate: start,
-            endDate: start.addingTimeInterval(60 * 60)
-        )
-        editingOccurrenceStart = nil
-        editScope = .allEvents
+    private func createEvent(on date: Date, end: Date? = nil, allDay: Bool = false) {
+        editingEvent = ScheduleEvent(title: "", startDate: date, endDate: end ?? date.addingTimeInterval(allDay ? 86400 : 3600), isAllDay: allDay)
+        editingOccurrenceStart = nil; editingEventOriginal = nil; editScope = .allEvents
     }
-
-    private func createAvailability(on date: Date, startY: CGFloat, endY: CGFloat) {
-        let lower = min(startY, endY)
-        let upper = max(startY, endY)
-        let startMinutes = max(
-            0,
-            min(
-                snapMinutes(lower / hourHeight * 60),
-                (lastHour - firstHour) * 60
-            )
-        )
-        let draggedMinutes = snapMinutes((upper - lower) / hourHeight * 60)
-        let durationMinutes = max(draggedMinutes, 60)
-        let start = calendar.date(
-            bySettingHour: firstHour + startMinutes / 60,
-            minute: startMinutes % 60,
-            second: 0,
-            of: date
-        ) ?? date
-        let endOfGrid = calendar.date(
-            bySettingHour: lastHour + 1,
-            minute: 0,
-            second: 0,
-            of: date
-        ) ?? start.addingTimeInterval(Double(durationMinutes * 60))
-        let end = min(
-            start.addingTimeInterval(Double(durationMinutes * 60)),
-            endOfGrid
-        )
-        editingAvailability = AvailabilityBlock(
-            startDate: start,
-            endDate: end,
-            taskTypeListIDs: []
-        )
+    private func createAvailability(start: Date, end: Date) {
+        editingAvailability = AvailabilityBlock(startDate: start, endDate: end, taskTypeListIDs: [])
     }
-
     private func beginEditing(_ occurrence: ScheduleOccurrence) {
         editScope = occurrence.event.recurrence == .weekly ? .thisEvent : .allEvents
-        editingOccurrenceStart = occurrence.startDate
-        var editable = occurrence.event
-        editable.startDate = occurrence.startDate
-        editable.endDate = occurrence.endDate
-        editingEvent = editable
+        editingOccurrenceStart = occurrence.recurrenceIdentity
+        var editable = occurrence.event; editable.startDate = occurrence.startDate; editable.endDate = occurrence.endDate
+        editingEventOriginal = editable; editingEvent = editable
     }
-
+    private func editTask(_ task: TaskItem) {
+        let existing = dailyPlan.nextPlannedBlock(for: task.id)
+        originalDailyBlock = existing
+        editingDailyBlock = existing ?? DailyPlanBlock(task: task, startDate: defaultStart, durationMinutes: min(240, max(15, DailyPlanRules.snappedMinutes(Double(task.durationMinutes)))))
+    }
+    private func editTask(_ block: DailyPlanBlock) {
+        guard block.state != .started && block.state != .completed else { return }
+        originalDailyBlock = block; editingDailyBlock = block
+    }
+    @discardableResult private func saveTask(_ value: DailyPlanBlock?, replacing old: DailyPlanBlock?) -> Bool {
+        guard health.canUseLocalData, health.hasReminderSnapshot else { history.error = "Wait for Reminders to finish loading before planning."; return false }
+        let saved = history.editTask(value, replacing: old, manager: dailyPlan, tasks: { ReminderSyncEngine.shared.allTasks }, undoManager: undoManager)
+        if saved { currentStatus(nil); if let value { navigation.selectedDate = value.startDate }; TaskScheduler.shared.evaluateNow() }
+        return saved
+    }
+    private func placeTask(_ id: String, _ start: Date) {
+        guard let task = planningTasks.first(where: { $0.id == id }) else { return }
+        let old = dailyPlan.nextPlannedBlock(for: id)
+        let value = DailyPlanBlock(task: task, startDate: start, durationMinutes: old?.durationMinutes ?? min(240, max(15, DailyPlanRules.snappedMinutes(Double(task.durationMinutes)))))
+        _ = saveTask(value, replacing: old)
+    }
+    private func changeTask(_ block: DailyPlanBlock, to interval: DateInterval) {
+        var value = block; value.startDate = interval.start; value.durationMinutes = Int(interval.duration / 60)
+        _ = saveTask(value, replacing: block)
+    }
+    private func changeEvent(_ occurrence: ScheduleOccurrence, to interval: DateInterval) {
+        var old = occurrence.event; old.startDate = occurrence.startDate; old.endDate = occurrence.endDate
+        var value = old; value.startDate = interval.start; value.endDate = interval.end
+        _ = saveEvent(value, replacing: old, scope: old.recurrence == .weekly ? .thisEvent : .allEvents, occurrence: occurrence.recurrenceIdentity)
+    }
+    @discardableResult private func saveEvent(_ value: ScheduleEvent, replacing old: ScheduleEvent?, scope: RecurringEditScope, occurrence: Date?) -> Bool {
+        guard health.canUseLocalData, store.saveScheduleEvent(value, scope: scope, occurrenceStartDate: occurrence) else { currentStatus(store.calendarError); return false }
+        currentStatus(nil)
+        history.record("Edit Event", in: undoManager) {
+            if let old { _ = saveEvent(old, replacing: value, scope: scope, occurrence: occurrence) }
+            else if store.deleteScheduleEvent(id: value.id) {
+                history.record("Create Event", in: undoManager) { _ = saveEvent(value, replacing: nil, scope: .allEvents, occurrence: nil) }
+            }
+        }
+        Task { await refresh() }; return true
+    }
+    @discardableResult private func saveAvailability(_ value: AvailabilityBlock, replacing old: AvailabilityBlock?) -> Bool {
+        guard health.canUseLocalData, store.saveAvailabilityBlock(value) else { currentStatus(store.calendarError); return false }
+        currentStatus(nil)
+        history.record("Edit Availability", in: undoManager) {
+            if let old { _ = saveAvailability(old, replacing: value) }
+            else if store.deleteAvailabilityBlock(id: value.id) {
+                history.record("Create Availability", in: undoManager) { _ = saveAvailability(value, replacing: nil) }
+            }
+        }
+        return true
+    }
+    @discardableResult private func changeAnchor(_ old: LongTermAnchor, to interval: DateInterval, manual: Bool = true) -> Bool {
+        guard let current = store.anchors.first(where: { $0.id == old.id }), current == old,
+              [.planned, .needsReplan].contains(current.state) else { currentStatus("The focus block changed. Select it again."); return false }
+        var value = old; value.startDate = interval.start; value.endDate = interval.end; value.isManuallyScheduled = manual ? true : nil
+        value.state = .planned; value.reminderCount = 0; value.lastReminderAt = nil; value.updatedAt = Date()
+        guard value.startDate >= Date(), interval.duration >= 25 * 60, store.saveAnchor(value) else { currentStatus(store.calendarError ?? "Choose a future time and at least 25 minutes."); return false }
+        currentStatus(nil)
+        history.record("Move Focus Block", in: undoManager) {
+            if let current = store.anchors.first(where: { $0.id == old.id }),
+               current.startDate == value.startDate, current.endDate == value.endDate,
+               current.state == value.state, current.reminderCount == value.reminderCount,
+               current.lastReminderAt == value.lastReminderAt, current.activeSeconds == value.activeSeconds {
+                changeAnchor(current, to: DateInterval(start: old.startDate, end: old.endDate), manual: old.isManuallyScheduled == true)
+            } else { currentStatus("End the focus session before undoing this move.") }
+        }
+        return true
+    }
     private func localOccurrences(on date: Date) -> [ScheduleOccurrence] {
         CalendarScheduleRules.occurrences(events: store.scheduleEvents, exceptions: store.scheduleExceptions, on: date, calendar: calendar)
     }
-
-    private func saveDailyBlock(_ value: DailyPlanBlock, on day: Date) -> String? {
-        guard calendar.isDate(value.startDate, inSameDayAs: day) else { return "Keep this task within its planned day." }
-        if value.state == .started || value.state == .completed { return "End this task's focus session before editing its plan." }
-        var blocks = dailyPlan.calendarBlocks(on: day)
-        blocks.removeAll { $0.taskID == value.taskID }; blocks.append(value)
-        return dailyPlan.saveCalendarPlan(blocks, on: day, tasks: ReminderSyncEngine.shared.allTasks)
-    }
-
     private func availabilityOccurrences(on date: Date) -> [AvailabilityOccurrence] {
         store.availabilityBlocks.compactMap { block in
-            guard let interval = AvailabilityRules.occurrence(
-                for: block,
-                on: date,
-                calendar: calendar
-            ) else { return nil }
-            return AvailabilityOccurrence(
-                id: block.id.uuidString + "-" + String(interval.start.timeIntervalSinceReferenceDate),
-                block: block,
-                interval: interval
-            )
+            guard let interval = AvailabilityRules.occurrence(for: block, on: date, calendar: calendar) else { return nil }
+            return AvailabilityOccurrence(id: block.id.uuidString + "-\(date.timeIntervalSince1970)", block: block, interval: interval)
         }
     }
-
-    private func taskTypeNames(for block: AvailabilityBlock) -> [String] {
-        let namesByID = Dictionary(
-            uniqueKeysWithValues: taskTypeChoices.map {
-                ($0.calendarIdentifier, $0.title)
-            }
-        )
-        return block.taskTypeListIDs.sorted().map { namesByID[$0] ?? $0 }
-    }
-
     private func externalEvents(on date: Date) -> [CalendarEventSnapshot] {
-        store.externalCalendarEvents.filter { event in
-            event.endDate > calendar.startOfDay(for: date) &&
-                event.startDate < (calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: date)) ?? date)
-        }
+        let day = calendar.startOfDay(for: date), end = calendar.date(byAdding: .day, value: 1, to: date)!
+        return browsing.events.filter { $0.startDate < end && $0.endDate > day }
     }
-
     private func anchors(on date: Date) -> [LongTermAnchor] {
-        store.anchors.filter { calendar.isDate($0.startDate, inSameDayAs: date) }
+        let suggestions = coordinator.currentProposal?.anchors ?? []
+        return (store.anchors + suggestions).filter { calendar.isDate($0.startDate, inSameDayAs: date) }
     }
-
-    private func yOffset(for date: Date) -> CGFloat {
-        let minutes = calendar.component(.hour, from: date) * 60 + calendar.component(.minute, from: date)
-        return CGFloat(minutes - firstHour * 60) / 60 * hourHeight
+    private func clipped(_ interval: DateInterval, on day: Date) -> DateInterval {
+        let start = calendar.startOfDay(for: day)
+        let end = calendar.date(byAdding: .day, value: 1, to: start)!
+        return DateInterval(start: max(start, interval.start), end: min(end, interval.end))
     }
-
-    private func snapMinutes(_ raw: CGFloat) -> Int {
-        Int((raw / 15).rounded()) * 15
+    private func yOffset(for date: Date) -> CGFloat { CGFloat(CalendarGridRules.minute(date)) / 60 * hourHeight }
+    private func currentStatus(_ text: String?) { statusMessage = text; if text == nil { history.error = nil } }
+    private func timeSelection(date: Date, origin: CGFloat, gesture: DragGesture.Value, snapping: Bool = true) -> CalendarTimeSelection {
+        let lower = min(gesture.startLocation.y, gesture.location.y) - origin
+        let upper = max(gesture.startLocation.y, gesture.location.y) - origin
+        let start = CalendarGridRules.date(on: date, minute: Double(lower / hourHeight * 60), snapping: snapping)
+        let end = max(start.addingTimeInterval(900), CalendarGridRules.date(on: date, minute: Double(upper / hourHeight * 60), snapping: snapping))
+        return CalendarTimeSelection(start: start, end: end)
     }
+}
 
-    private func timeText(_ start: Date, _ end: Date) -> String {
-        "\(start.formatted(date: .omitted, time: .shortened))–\(end.formatted(date: .omitted, time: .shortened))"
+private struct CalendarAnchorEditor: View {
+    let anchor: LongTermAnchor
+    let onSave: (DateInterval) -> Void
+    let onClose: () -> Void
+    let error: String?
+    @State private var start: Date
+    @State private var duration: Int
+    init(anchor: LongTermAnchor, onSave: @escaping (DateInterval) -> Void, onClose: @escaping () -> Void, error: String?) {
+        self.anchor = anchor; self.onSave = onSave; self.onClose = onClose; self.error = error
+        _start = State(initialValue: anchor.startDate)
+        _duration = State(initialValue: Int(anchor.endDate.timeIntervalSince(anchor.startDate) / 60))
     }
-
-    private func currentStatus(_ text: String?) { statusMessage = text }
-
-    private func adjustSidebarWidth(by delta: CGFloat, availableWidth: CGFloat) {
-        preferredSidebarWidth = Double(
-            WeeklyCalendarSplitLayout.sidebarWidth(
-                proposed: CGFloat(preferredSidebarWidth) + delta,
-                availableWidth: availableWidth
-            )
-        )
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(anchor.title).font(.headline).lineLimit(2)
+            HStack { Text("Date"); Spacer(); CompactHoverDateWheel(date: $start, accessibilityLabel: "Focus block date") }.zIndex(3)
+            HStack { Text("Start"); Spacer(); CompactHoverTimeWheel(date: $start, accessibilityLabel: "Focus block start") }.zIndex(2)
+            HStack {
+                Text("Duration"); Spacer()
+                CompactHoverDurationWheel(totalMinutes: $duration, minimumMinutes: 25, maximumMinutes: 1440, compactWidth: 108, labelStyle: .duration, accessibilityLabel: "Focus block duration")
+            }.zIndex(1)
+            if let error { Text(error).captionStyle().foregroundColor(.primaryRed) }
+            HStack { Button("Cancel", action: onClose); Spacer(); Button("Save") { onSave(DateInterval(start: start, duration: Double(duration * 60))) } }
+        }.padding(16).frame(width: 340)
     }
+}
 
-    private func adjustAllDayHeight(by delta: CGFloat) {
-        preferredAllDayHeight = Double(
-            WeeklyCalendarSplitLayout.allDayHeight(proposed: CGFloat(preferredAllDayHeight) + delta)
-        )
-    }
-
-    private func resetPanelSizes() {
-        preferredSidebarWidth = Double(WeeklyCalendarSplitLayout.defaultSidebarWidth)
-        preferredAllDayHeight = Double(WeeklyCalendarSplitLayout.defaultAllDayHeight)
-    }
-
-    @ViewBuilder
-    private func currentTimeIndicator(at date: Date, width: CGFloat) -> some View {
-        let y = yOffset(for: date)
-        let gridHeight = CGFloat(lastHour - firstHour + 1) * hourHeight
-        if y >= 0, y <= gridHeight {
-            HStack(spacing: 0) {
-                Circle()
-                    .fill(Color.primaryRed)
-                    .frame(width: 6, height: 6)
-                Rectangle()
-                    .fill(Color.primaryRed.opacity(0.9))
-                    .frame(height: 1)
-            }
-            .frame(width: width, alignment: .leading)
-            .offset(y: y - 3)
-            .accessibilityHidden(true)
-        }
-    }
+private struct CalendarTimeSelection: Identifiable {
+    var id: Date { start }
+    let start: Date
+    let end: Date
 }
 
 enum AvailabilityEditorRules {
@@ -1404,18 +1330,18 @@ private struct ScheduleEventEditor: View {
     let onSave: (ScheduleEvent, RecurringEditScope) -> Void
     let onDelete: (ScheduleEvent, RecurringEditScope) -> Void
     let onCancel: () -> Void
+    var onAvailability: ((ScheduleEvent) -> Void)? = nil
 
     @State private var isConfirmingDelete = false
+    @State private var showsDetails = false
 
     private let colors = ["#5B8DEF", "#34C759", "#FF9500", "#AF52DE", "#FF3B30", "#00A7A7"]
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
-            Text(isExisting ? "Edit Schedule Event" : "New Schedule Event")
+            Text(isExisting ? "Edit event" : "New event")
                 .font(.system(size: 22, weight: .bold))
             TextField("Title", text: $event.title)
-            TextField("Location", text: $event.location)
-            TextField("Notes", text: $event.notes, axis: .vertical).lineLimit(2...4)
             Toggle("All day", isOn: $event.isAllDay)
             HStack {
                 Text("Starts")
@@ -1435,39 +1361,66 @@ private struct ScheduleEventEditor: View {
                 }
             }
             .zIndex(190)
-            Picker(
-                "Repeat",
-                selection: Binding(
-                    get: { event.recurrence },
-                    set: {
-                        event = ScheduleEventEditorRules.updatingRecurrence($0, in: event)
-                    }
-                )
-            ) {
-                Text("One time").tag(ScheduleRecurrence.none)
-                Text("Every week").tag(ScheduleRecurrence.weekly)
-            }
-            .pickerStyle(.segmented)
-            if event.recurrence == .weekly {
-                Text("Repeat on").font(.system(size: 12, weight: .semibold))
-                HStack(spacing: 5) {
-                    ForEach(Weekday.mondayFirst, id: \.self) { day in
-                        Toggle(
-                            shortName(day),
-                            isOn: Binding(
-                                get: { event.weekdays.contains(day) },
-                                set: {
-                                    event = ScheduleEventEditorRules.updatingWeekday(
-                                        day,
-                                        isSelected: $0,
-                                        in: event
-                                    )
-                                }
+            DisclosureGroup("More details", isExpanded: $showsDetails) {
+                TextField("Location", text: $event.location)
+                TextField("Notes", text: $event.notes, axis: .vertical).lineLimit(2...4)
+                Picker(
+                    "Repeat",
+                    selection: Binding(
+                        get: { event.recurrence },
+                        set: {
+                            event = ScheduleEventEditorRules.updatingRecurrence($0, in: event)
+                        }
+                    )
+                ) {
+                    Text("One time").tag(ScheduleRecurrence.none)
+                    Text("Every week").tag(ScheduleRecurrence.weekly)
+                }
+                .pickerStyle(.segmented)
+                if event.recurrence == .weekly {
+                    Text("Repeat on").font(.system(size: 12, weight: .semibold))
+                    HStack(spacing: 5) {
+                        ForEach(Weekday.mondayFirst, id: \.self) { day in
+                            Toggle(
+                                shortName(day),
+                                isOn: Binding(
+                                    get: { event.weekdays.contains(day) },
+                                    set: {
+                                        event = ScheduleEventEditorRules.updatingWeekday(
+                                            day,
+                                            isSelected: $0,
+                                            in: event
+                                        )
+                                    }
+                                )
                             )
-                        )
-                        .toggleStyle(.button)
-                        .tint(.primaryBlue)
-                        .accessibilityValue(event.weekdays.contains(day) ? "Selected" : "Not selected")
+                            .toggleStyle(.button)
+                            .tint(.primaryBlue)
+                            .accessibilityValue(event.weekdays.contains(day) ? "Selected" : "Not selected")
+                        }
+                    }
+                }
+                HStack {
+                    Text("Apple Calendar alert")
+                    Spacer()
+                    CompactHoverWheelPicker(selection: $event.alertOffsetMinutes,
+                        options: [HoverWheelOption(value: Int?.none, title: "None")] + [5, 10, 15, 30].map {
+                            HoverWheelOption(value: Int?.some($0), title: "\($0) min before")
+                        }, compactWidth: 116, accessibilityLabel: "Apple Calendar alert")
+                }
+                .zIndex(180)
+                HStack {
+                    Text("Color")
+                    ForEach(colors, id: \.self) { hex in
+                        Button {
+                            event.colorHex = hex
+                        } label: {
+                            Circle().fill(Color(hex: hex)).frame(width: 22, height: 22)
+                                .overlay(Circle().stroke(Color.primary, lineWidth: event.colorHex == hex ? 2 : 0))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Use color \(hex)")
+                        .accessibilityValue(event.colorHex == hex ? "Selected" : "Not selected")
                     }
                 }
             }
@@ -1476,28 +1429,8 @@ private struct ScheduleEventEditor: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(.primaryRed)
             }
-            HStack {
-                Text("Apple Calendar alert")
-                Spacer()
-                CompactHoverWheelPicker(selection: $event.alertOffsetMinutes,
-                    options: [HoverWheelOption(value: Int?.none, title: "None")] + [5, 10, 15, 30].map {
-                        HoverWheelOption(value: Int?.some($0), title: "\($0) min before")
-                    }, compactWidth: 116, accessibilityLabel: "Apple Calendar alert")
-            }
-            .zIndex(180)
-            HStack {
-                Text("Color")
-                ForEach(colors, id: \.self) { hex in
-                    Button {
-                        event.colorHex = hex
-                    } label: {
-                        Circle().fill(Color(hex: hex)).frame(width: 22, height: 22)
-                            .overlay(Circle().stroke(Color.primary, lineWidth: event.colorHex == hex ? 2 : 0))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Use color \(hex)")
-                    .accessibilityValue(event.colorHex == hex ? "Selected" : "Not selected")
-                }
+            if !isExisting, let onAvailability {
+                Button("Use this time as availability…") { onAvailability(event) }.font(.system(size: 11))
             }
             if event.recurrence == .weekly && isExisting {
                 Picker("Apply to", selection: $scope) {
@@ -1519,7 +1452,7 @@ private struct ScheduleEventEditor: View {
             }
         }
         .padding(Spacing.xl)
-        .frame(width: 520)
+        .frame(width: 460)
         .confirmationDialog(
             "Delete “\(event.title)”?",
             isPresented: $isConfirmingDelete,

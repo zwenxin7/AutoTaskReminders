@@ -277,6 +277,11 @@ final class LongTermStore: ObservableObject {
                (try mapScheduleEvent(existing)).recurrence == .weekly,
                scope != .allEvents,
                let occurrenceStartDate {
+                for prior in try fetchEntities("ScheduleEventExceptionEntity") where
+                    prior.value(forKey: "scheduleEventID") as? UUID == event.id &&
+                    prior.value(forKey: "originalStartDate") as? Date == occurrenceStartDate {
+                    context.delete(prior)
+                }
                 let exception = ScheduleEventException(
                     id: UUID(),
                     scheduleEventID: event.id,
@@ -342,10 +347,16 @@ final class LongTermStore: ObservableObject {
                     context.delete(exceptionEntity)
                 }
             } else {
+                let originalStart = occurrenceStartDate ?? event.startDate
+                for prior in try fetchEntities("ScheduleEventExceptionEntity") where
+                    prior.value(forKey: "scheduleEventID") as? UUID == id &&
+                    prior.value(forKey: "originalStartDate") as? Date == originalStart {
+                    context.delete(prior)
+                }
                 let exception = ScheduleEventException(
                     id: UUID(),
                     scheduleEventID: id,
-                    originalStartDate: occurrenceStartDate ?? event.startDate,
+                    originalStartDate: originalStart,
                     kind: scope == .thisEvent ? .cancelled : .cancelledFuture,
                     createdAt: Date()
                 )
@@ -365,14 +376,15 @@ final class LongTermStore: ObservableObject {
     @discardableResult
     func saveWeek(
         commitments: [LongTermWeekCommitment],
-        anchors newAnchors: [LongTermAnchor]
+        anchors newAnchors: [LongTermAnchor],
+        updateActivePool: Bool = true
     ) -> Bool {
         do {
             let dates = newAnchors.map { Calendar.current.startOfDay(for: $0.startDate) }
             guard Set(dates).count == dates.count else { throw LongTermStoreError.duplicateAnchorDay }
             let selectedPlanIDs = Set(commitments.filter(\.isActive).map(\.planID))
             let planEntities = try fetchEntities("LongTermPlanEntity")
-            for entity in planEntities {
+            for entity in updateActivePool ? planEntities : [] {
                 guard let planID = entity.value(forKey: "id") as? UUID,
                       let stateRaw = entity.value(forKey: "stateRaw") as? String,
                       stateRaw != LongTermPlanState.completed.rawValue,
@@ -484,6 +496,7 @@ final class LongTermStore: ObservableObject {
                   let entity = try findEntity("LongTermAnchorEntity", id: id) else { return }
             var value = try mapAnchor(entity)
             if let snapshot {
+                if value.startDate != snapshot.startDate || value.endDate != snapshot.endDate { value.isManuallyScheduled = true }
                 value.startDate = snapshot.startDate
                 value.endDate = snapshot.endDate
                 value.calendarEventID = snapshot.eventID
@@ -749,6 +762,9 @@ final class LongTermStore: ObservableObject {
         entity.setValue(anchor.progressAfter, forKey: "progressAfter")
         entity.setValue(anchor.milestoneEvidence, forKey: "milestoneEvidence")
         entity.setValue(try? encoder.encode(anchor.sessionDedupeKeys), forKey: "sessionDedupeKeysData")
+        if entity.entity.attributesByName["isManuallyScheduled"] != nil {
+            entity.setValue(anchor.isManuallyScheduled, forKey: "isManuallyScheduled")
+        }
         entity.setValue(anchor.createdAt, forKey: "createdAt")
         entity.setValue(anchor.updatedAt, forKey: "updatedAt")
     }
@@ -783,6 +799,7 @@ final class LongTermStore: ObservableObject {
             progressBaseline: (entity.value(forKey: "progressBaseline") as? NSNumber)?.doubleValue ?? 0,
             progressAfter: (entity.value(forKey: "progressAfter") as? NSNumber)?.doubleValue,
             milestoneEvidence: entity.value(forKey: "milestoneEvidence") as? String,
+            isManuallyScheduled: entity.entity.attributesByName["isManuallyScheduled"] == nil ? nil : entity.value(forKey: "isManuallyScheduled") as? Bool,
             sessionDedupeKeys: keysData.flatMap { try? decoder.decode(Set<String>.self, from: $0) } ?? [],
             createdAt: entity.value(forKey: "createdAt") as? Date ?? Date(),
             updatedAt: entity.value(forKey: "updatedAt") as? Date ?? Date()
@@ -799,7 +816,7 @@ final class LongTermStore: ObservableObject {
         let plansByID = Dictionary(uniqueKeysWithValues: plans.map { ($0.id, $0) })
         var changed = false
         for anchor in anchors where
-            anchor.startDate > now && (anchor.state == .planned || anchor.state == .started) {
+            anchor.isManuallyScheduled != true && anchor.startDate > now && (anchor.state == .planned || anchor.state == .started) {
             let remainsCovered = plansByID[anchor.planID]?.taskTypeListIdentifier.map {
                 AvailabilityRules.covers(
                     DateInterval(start: anchor.startDate, end: anchor.endDate),

@@ -39,6 +39,8 @@ struct ScheduleOccurrence: Identifiable {
     var event: ScheduleEvent
     var startDate: Date
     var endDate: Date
+    var originalStartDate: Date? = nil
+    var recurrenceIdentity: Date { originalStartDate ?? startDate }
 }
 
 /// Shared occurrence expansion for Weekly Calendar, Plan Today and conflict validation.
@@ -102,7 +104,7 @@ enum CalendarScheduleRules {
                     end = calendar.date(bySettingHour: endParts.hour ?? 0, minute: endParts.minute ?? 0, second: 0, of: endDay)!
                 }
                 guard start < nextDay, end > day else { continue }
-                result.append(ScheduleOccurrence(id: event.id.uuidString + "-" + String(baseStart.timeIntervalSinceReferenceDate), event: value, startDate: start, endDate: max(end, start.addingTimeInterval(900))))
+                result.append(ScheduleOccurrence(id: event.id.uuidString + "-" + String(baseStart.timeIntervalSinceReferenceDate), event: value, startDate: start, endDate: max(end, start.addingTimeInterval(900)), originalStartDate: baseStart))
             }
         }
         return result.sorted { $0.startDate < $1.startDate }
