@@ -65,6 +65,18 @@ enum TaskHierarchyError: LocalizedError {
 }
 
 enum TaskHierarchyRules {
+    /// Ranking can use a child's earlier deadline without rewriting the parent's real date.
+    static func rankingTask(_ task: TaskItem) -> TaskItem {
+        let dated = ([task] + task.steps.filter { !$0.isCompleted }).filter { $0.dueDate != nil }
+        guard let earliest = dated.min(by: {
+            DeadlineColumnRules.deadline(for: $0)! < DeadlineColumnRules.deadline(for: $1)!
+        }) else { return task }
+        var result = task
+        result.dueDate = earliest.dueDate
+        result.dueDateHasTime = earliest.dueDateHasTime
+        return result
+    }
+
     static func grouped(_ tasks: [TaskItem], completed: [TaskItem] = []) -> [TaskItem] {
         let all = tasks + completed.filter { done in !tasks.contains { $0.id == done.id } }
         // Copied reminders may carry the same notes. Do not guess which copy owns the children.

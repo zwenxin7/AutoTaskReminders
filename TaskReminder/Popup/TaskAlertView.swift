@@ -48,7 +48,8 @@ struct TaskAlertView: View {
     var body: some View {
         if let parent = sync.task(withID: task.id), !parent.steps.isEmpty {
             StepTaskAlertView(parentID: task.id, onStart: onStart, onSnooze: onSnooze,
-                onComplete: onComplete, onShuffle: onShuffle, plannedBlock: plannedBlock, onReplan: onReplan)
+                onComplete: onComplete, onShuffle: onShuffle, plannedBlock: plannedBlock, onReplan: onReplan,
+                onSelectStandalone: { receive($0) })
         } else {
         VStack(spacing: 0) {
             ScrollView {
@@ -341,5 +342,12 @@ struct TaskAlertView: View {
             : plannedBlock == nil
                 ? "The change could not be saved locally. This alert will stay open so you can try again."
                 : "The planned time may have changed or ended, or the update could not be saved. Replan or retry."
+    }
+
+    private func receive(_ next: TaskItem) {
+        task = next; priority = next.priority; category = next.category
+        durationMinutes = next.durationMinutes; progress = next.progress; difficulty = next.difficulty
+        dueDate = next.dueDate; dueDateHasTime = next.dueDateHasTime; reminderMinutesPrior = next.reminderMinutesPrior
+        saveError = nil; shuffleMessage = nil
     }
 }

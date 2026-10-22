@@ -28,14 +28,14 @@ struct DailyPlanView: View {
     }
 
     private var tasks: [TaskItem] {
-        health.hasReminderSnapshot ? sync.allTasks : initialToday + initialLater
+        health.hasReminderSnapshot ? sync.planningTasks : initialToday + initialLater
     }
     private var context: DailyPlanCalendarContext { DailyPlanCalendarContext(on: day) }
     private var unplanned: [TaskItem] { tasks.filter { task in !task.isCompleted && !blocks.contains { $0.taskID == task.id } } }
     private var cutoff: Date { DeadlineColumnRules.cutoff(for: useDate ? .through(throughDate, hasTime: false) : .nextDays(days), now: now, calendar: calendar) }
     private var deadlines: (overdue: [TaskItem], upcoming: [TaskItem]) { DeadlineColumnRules.tasks(unplanned, through: cutoff, now: now, calendar: calendar) }
     private var moreTasks: [TaskItem] { unplanned.filter { task in
-        task.dueDate == nil || (DeadlineColumnRules.deadline(for: task, calendar: calendar).map { $0 > cutoff } ?? false)
+        task.hierarchy?.parentID == nil && (task.dueDate == nil || (DeadlineColumnRules.deadline(for: task, calendar: calendar).map { $0 > cutoff } ?? false))
     } }
 
     var body: some View {
@@ -87,13 +87,20 @@ struct DailyPlanView: View {
                 DisclosureGroup("More tasks · No deadline or due later", isExpanded: $showMoreTasks) {
                     ScrollView(.horizontal) {
                         HStack { ForEach(moreTasks) { task in
-                            Text(task.title).font(.system(size: 11)).padding(6).listThemeSurface(.outer, radius: 6).listTheme(task.reminderListIdentifier)
+                            VStack(alignment: .leading, spacing: 4) {
+                                draggableTask(task)
+                                if !task.steps.isEmpty {
+                                    DisclosureGroup(task.stepSummary) {
+                                        ForEach(task.steps.filter { !$0.isCompleted }) { step in draggableTask(step) }
+                                    }.font(.system(size: 10))
+                                }
+                            }.padding(6).listThemeSurface(.outer, radius: 6).listTheme(task.reminderListIdentifier)
                                 .help("Drag to any time on the timeline")
                                 .onDrag { NSItemProvider(object: ("taskreminder-plan:" + task.id) as NSString) }
                                 .contextMenu { Button("Choose time…") { editTime(task) } }
                                 .accessibilityAction(named: Text("Choose time")) { editTime(task) }
                         } }
-                    }.frame(height: 40)
+                    }.frame(maxHeight: 110)
                 }.font(.system(size: 11)).foregroundColor(.textSecondary)
             }
             DailyPlanCalendarView(day: day, context: context, blocks: blocks, onPlace: { id, start in
@@ -138,6 +145,13 @@ struct DailyPlanView: View {
                     ForEach(values) { task in
                         VStack(alignment: .leading, spacing: 7) {
                             Text(task.title).font(.system(size: 13, weight: .semibold)).lineLimit(2)
+                            if let parent = task.hierarchy?.parentTitle, task.hierarchy?.parentID != nil {
+                                Text("↳ \(parent)").captionStyle()
+                            } else if !task.steps.isEmpty {
+                                DisclosureGroup(task.stepSummary) {
+                                    ForEach(task.steps.filter { !$0.isCompleted }) { step in draggableTask(step) }
+                                }.font(.system(size: 11))
+                            }
                             Text("\(TaskRanker.shared.reminderTier(for: task).displayName) · \(task.reminderListName ?? task.category.displayName) · D\(task.difficulty)").captionStyle()
                             if let due = task.dueDate { Text("Due \(due.formatted(date: .abbreviated, time: task.dueDateHasTime ? .shortened : .omitted))").captionStyle().foregroundColor(overdue ? .primaryRed : .textSecondary) }
                             HStack { Text("\(task.durationMinutes) min estimated").captionStyle(); Spacer(); Image(systemName: "hand.draw").foregroundColor(.textSecondary) }
@@ -154,6 +168,13 @@ struct DailyPlanView: View {
     }
 
     private func normalizedDuration(_ minutes: Int) -> Int { min(240, max(15, DailyPlanRules.snappedMinutes(Double(minutes)))) }
+    private func draggableTask(_ task: TaskItem) -> some View {
+        Text(task.title).font(.system(size: 11)).lineLimit(2).padding(.vertical, 4)
+            .contentShape(Rectangle())
+            .onDrag { NSItemProvider(object: ("taskreminder-plan:" + task.id) as NSString) }
+            .contextMenu { Button("Choose time…") { editTime(task) } }
+            .accessibilityAction(named: Text("Choose time")) { editTime(task) }
+    }
     private func editTime(_ task: TaskItem) {
         let start = Date(timeIntervalSinceReferenceDate: ceil(now.timeIntervalSinceReferenceDate / 900) * 900)
         editing = DailyPlanBlock(task: task, startDate: start, durationMinutes: normalizedDuration(task.durationMinutes))

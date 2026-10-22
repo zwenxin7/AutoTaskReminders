@@ -122,6 +122,9 @@ class ReminderSyncEngine: ObservableObject {
     func groupTask(for task: TaskItem) -> TaskItem {
         topLevelTasks.first { $0.id == task.id || $0.steps.contains { $0.id == task.id } } ?? task
     }
+    func groupID(for taskID: String) -> String {
+        topLevelTasks.first { $0.id == taskID || $0.steps.contains { $0.id == taskID } }?.id ?? taskID
+    }
     @Published var isSyncing: Bool = false
     @Published private(set) var lastSyncTime: Date?
     @Published private(set) var lastSyncError: String?

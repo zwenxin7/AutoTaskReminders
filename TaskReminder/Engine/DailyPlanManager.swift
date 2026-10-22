@@ -190,7 +190,8 @@ class DailyPlanManager: ObservableObject {
         let reservedIDs = Set(calendarBlocks(on: now).filter {
             [.pending, .started].contains($0.state) && $0.endDate > now
         }.map(\.taskID))
-        return tasks.filter { !$0.isCompleted && !reservedIDs.contains($0.id) }
+        return tasks.filter { !$0.isCompleted && !reservedIDs.contains($0.id) &&
+            !$0.steps.contains { reservedIDs.contains($0.id) } }
     }
 
     func scheduledBlock(for taskID: String) -> DailyPlanBlock? { calendarBlocks(on: nowProvider()).first { $0.taskID == taskID } }

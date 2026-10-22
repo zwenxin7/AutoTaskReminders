@@ -31,7 +31,7 @@ class TaskRanker {
     }
     
     func reminderTier(for task: TaskItem, at now: Date = Date()) -> ReminderTier {
-        let task = normalizedTask(task)
+        let task = TaskHierarchyRules.rankingTask(normalizedTask(task))
         guard !task.isCompleted else { return .passive }
         if task.status == .inProgress { return .passive }
         
@@ -69,7 +69,7 @@ class TaskRanker {
     }
     
     func score(task: TaskItem, at now: Date = Date()) -> Double {
-        let task = normalizedTask(task)
+        let task = TaskHierarchyRules.rankingTask(normalizedTask(task))
         guard !task.isCompleted else { return -1.0 }
         
         if let assessment = task.priorityAssessment {
@@ -120,7 +120,7 @@ class TaskRanker {
         _ tasks: [TaskItem], at now: Date, calendar: Calendar = .autoupdatingCurrent
     ) -> [TaskItem] {
         let cutoff = DeadlineColumnRules.cutoff(for: .nextDays(5), now: now, calendar: calendar)
-        let deadlines = DeadlineColumnRules.tasks(tasks, through: cutoff, now: now, calendar: calendar)
+        let deadlines = DeadlineColumnRules.tasks(tasks.map(TaskHierarchyRules.rankingTask), through: cutoff, now: now, calendar: calendar)
         let overdueIDs = Set(deadlines.overdue.map(\.id))
         let upcomingIDs = Set(deadlines.upcoming.map(\.id))
         return tasks.filter { overdueIDs.contains($0.id) } + tasks.filter { upcomingIDs.contains($0.id) }
@@ -157,6 +157,7 @@ class TaskRanker {
     }
     
     func deadlineUrgency(for task: TaskItem, at now: Date = Date(), calendar: Calendar = .autoupdatingCurrent) -> Double? {
+        let task = TaskHierarchyRules.rankingTask(task)
         guard let deadline = DeadlineColumnRules.deadline(for: task, calendar: calendar) else { return nil }
         let hours = deadline.timeIntervalSince(now) / 3600
         if hours < 0 { return 0.7 }

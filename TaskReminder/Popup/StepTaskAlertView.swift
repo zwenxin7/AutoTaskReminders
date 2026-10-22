@@ -8,6 +8,7 @@ struct StepTaskAlertView: View {
     let onShuffle: ((String) -> TaskItem?)?
     let plannedBlock: DailyPlanBlock?
     let onReplan: (() -> Void)?
+    let onSelectStandalone: (TaskItem) -> Void
     @ObservedObject private var sync = ReminderSyncEngine.shared
     @State private var selectedID: String?
     @State private var showSteps = false
@@ -95,7 +96,7 @@ struct StepTaskAlertView: View {
                     Button("Shuffle") {
                         guard let other = onShuffle(parent.id) else { error = "No other task is available."; return }
                         // The parent alert can also shuffle to a standalone reminder.
-                        if other.steps.isEmpty { accept(onStart(other)) }
+                        if other.steps.isEmpty { onSelectStandalone(other) }
                         else { parentID = other.id; selectedID = nil; error = nil }
                     }
                 } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).fixedSize()
