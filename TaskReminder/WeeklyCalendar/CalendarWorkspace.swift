@@ -6,6 +6,32 @@ enum CalendarDisplayMode: String, CaseIterable {
     case day = "Day", week = "Week"
 }
 
+/// Build all sidebar sections together; never regroup or sort from inside a per-task filter.
+struct CalendarTaskSections {
+    var overdue: [TaskItem] = []
+    var upcoming: [TaskItem] = []
+    var later: [TaskItem] = []
+
+    init(tasks: [TaskItem], search: String, now: Date, cutoff: Date, calendar: Calendar = .autoupdatingCurrent) {
+        let dated = tasks.filter { task in
+            !task.isCompleted && (search.isEmpty || task.title.localizedCaseInsensitiveContains(search) ||
+                task.steps.contains { $0.title.localizedCaseInsensitiveContains(search) })
+        }.map { task in
+            (task, ([task] + task.steps.filter { !$0.isCompleted }).compactMap {
+                DeadlineColumnRules.deadline(for: $0, calendar: calendar)
+            }.min())
+        }.sorted {
+            let lhs = $0.1 ?? .distantFuture, rhs = $1.1 ?? .distantFuture
+            return lhs == rhs ? $0.0.id < $1.0.id : lhs < rhs
+        }
+        for (task, deadline) in dated {
+            if let deadline, deadline < now { overdue.append(task) }
+            else if let deadline, deadline <= cutoff { upcoming.append(task) }
+            else { later.append(task) }
+        }
+    }
+}
+
 @MainActor
 final class CalendarNavigation: ObservableObject {
     static let shared = CalendarNavigation()

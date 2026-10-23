@@ -589,34 +589,23 @@ struct WeeklyCalendarView: View {
     }
 
     private var taskSidebar: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let now = Date()
+        let cutoff = max(calendar.date(byAdding: .day, value: 7, to: now)!, calendar.date(byAdding: .day, value: 7, to: weekStart)!)
+        let sections = CalendarTaskSections(tasks: sync.topLevelTasks, search: search, now: now, cutoff: cutoff, calendar: calendar)
+        return VStack(alignment: .leading, spacing: 10) {
             Text("Tasks").font(.system(size: 17, weight: .bold))
             TextField("Search tasks", text: $search).textFieldStyle(.roundedBorder)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
-                    taskGroup("Overdue", values: sidebarDeadlines.overdue)
-                    taskGroup("Upcoming", values: sidebarDeadlines.upcoming)
-                    taskGroup("Later · No deadline", values: sidebarTasks.filter { task in !(sidebarDeadlines.overdue + sidebarDeadlines.upcoming).contains { $0.id == task.id } })
+                    taskGroup("Overdue", values: sections.overdue)
+                    taskGroup("Upcoming", values: sections.upcoming)
+                    taskGroup("Later · No deadline", values: sections.later)
                     Divider()
                     DisclosureGroup("Long-term planning", isExpanded: $showLongTerm) { longTermPlanning }
                         .font(.system(size: 12, weight: .semibold))
                 }
             }
         }.padding(12).background(Color.cardBackground.opacity(0.3))
-    }
-
-    private func familyDeadline(_ task: TaskItem) -> Date? {
-        ([task] + task.steps.filter { !$0.isCompleted }).compactMap { DeadlineColumnRules.deadline(for: $0, calendar: calendar) }.min()
-    }
-    private var sidebarDeadlines: (overdue: [TaskItem], upcoming: [TaskItem]) {
-        let now = Date()
-        return (sidebarTasks.filter { familyDeadline($0).map { $0 < now } ?? false },
-                sidebarTasks.filter { familyDeadline($0).map { $0 >= now && $0 <= taskCutoff } ?? false })
-    }
-    private var taskCutoff: Date { max(Date().addingTimeInterval(7 * 86400), calendar.date(byAdding: .day, value: 7, to: weekStart)!) }
-    private var sidebarTasks: [TaskItem] {
-        planningTasks.filter { $0.hierarchy?.parentID == nil && (search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) || $0.steps.contains { $0.title.localizedCaseInsensitiveContains(search) }) }
-            .sorted { (familyDeadline($0) ?? .distantFuture) < (familyDeadline($1) ?? .distantFuture) }
     }
 
     @ViewBuilder private func taskGroup(_ title: String, values: [TaskItem]) -> some View {
