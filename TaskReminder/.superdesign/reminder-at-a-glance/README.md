@@ -11,7 +11,7 @@ Local interaction prototype, October 25, 2026. Open `prototype.html` directly or
 - One footer: Shuffle, Snooze with adjacent duration, conditional Replan, Save progress/Complete, Start. Start is the single emphasized default action.
 - Step variant keeps parent context, completed count and current step visible. Start and completion target the step. Full history and arbitrary step lists open on demand; empty notes have no placeholder.
 - No scrolling for ordinary fields, populated example notes, planned times or inline errors. Long titles wrap. Unbounded text/list content needs a separate readable detail surface rather than silent clipping.
-- Hover alone never edits. Wheel and precise input adjust durations; the compact map supports pointer and arrow keys. Dates open precise native-style editing and support wheel day adjustment.
+- Hover alone never edits. Wheel and precise input adjust durations; the compact map supports pointer and arrow keys. Deadline date and time are separate inline hover-scroll fields: one day or one minute per scroll step. Click/focus for precise YYYY-MM-DD or HH:mm input, Enter to commit, Escape to cancel. Empty time means All day. Hover/focus alone never enables a time; the first intentional time scroll enables 18:00. Date edits preserve an existing time; time wraps without moving the date. No calendar dialog is required.
 
 ## Source inventory for the approved implementation
 
