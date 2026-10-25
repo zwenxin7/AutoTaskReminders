@@ -1991,7 +1991,7 @@ struct DashboardTaskRow: View {
     private func persistEdits(_ edited: TaskItem) -> Bool {
         guard let latest = currentTask else { return false }
         let updated = DashboardTaskEdit.applyingEdits(edited, to: latest)
-        if updated.progress != latest.progress { return TaskScheduler.shared.updateTask(updated) }
+        if updated.progress != latest.progress { return TaskScheduler.shared.updateTask(updated, status: latest.status) }
         return ReminderSyncEngine.shared.updateTask(updated, status: latest.status)
     }
 
