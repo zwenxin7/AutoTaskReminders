@@ -47,7 +47,7 @@ struct TaskAlertView: View {
                                 } else { accept(onSnooze(task, snoozeMinutes)) }
                             }
                             CompactHoverDurationWheel(totalMinutes: $snoozeMinutes, minimumMinutes: 1, maximumMinutes: 1_440,
-                                compactWidth: 76, labelStyle: .duration, accessibilityLabel: "Snooze duration", panelAlignment: .leading)
+                                compactWidth: 76, labelStyle: .duration, accessibilityLabel: "Snooze duration", panelAlignment: .bottomLeading)
                             if let onReplan { Button("Replan", action: onReplan) }
                         }.buttonStyle(.borderless)
                     } primary: {

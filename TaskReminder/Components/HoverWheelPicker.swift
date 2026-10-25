@@ -245,6 +245,7 @@ private struct HoverWheelField<Content: View>: View {
                         Image(systemName: "chevron.up.chevron.down")
                             .font(.system(size: 8, weight: .bold))
                             .foregroundColor(.textSecondary)
+                            .opacity(fieldHovered || panelHovered || isExpanded ? 1 : 0)
                     }
                     .frame(width: compactWidth, height: HoverWheelRules.fieldHeight)
                 }

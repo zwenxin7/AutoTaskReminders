@@ -5,6 +5,7 @@ struct ProgressNotesHistoryView: View {
     var maximumCount = 3
     var showEmptyState = true
     var compact = false
+    var maximumNoteLines: Int? = 3
 
     private var visibleNotes: [ProgressSegment] {
         Array(notes.sorted { $0.timestamp < $1.timestamp }.suffix(maximumCount).reversed())
@@ -33,7 +34,7 @@ struct ProgressNotesHistoryView: View {
                             Text(note.note)
                                 .font(.system(size: compact ? 10 : 11))
                                 .foregroundColor(.textPrimary)
-                                .lineLimit(compact ? 1 : 3)
+                                .lineLimit(compact ? 1 : maximumNoteLines)
                             Spacer(minLength: 4)
                             Text(note.timestamp.formatted(date: compact ? .omitted : .abbreviated, time: .shortened))
                                 .font(.system(size: 9))

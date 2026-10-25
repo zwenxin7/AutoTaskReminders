@@ -30,6 +30,14 @@ struct StepTaskAlertView: View {
         return TaskHierarchyRules.inheriting(task: edited, from: parentDraft ?? self.parent ?? parent)
     }
 
+    private func context(for parent: TaskItem) -> String {
+        var value = "\(parent.title) · \(parent.stepSummary)"
+        if let date = parent.dueDate {
+            value += " · Parent due \(date.formatted(date: .abbreviated, time: parent.dueDateHasTime ? .shortened : .omitted))"
+        }
+        return value
+    }
+
     var body: some View {
         Group {
             if let parent {
@@ -37,7 +45,7 @@ struct StepTaskAlertView: View {
                     if next(in: parent) == nil { parentDraft = $0 } else { draft = $0 }
                 }),
                     classificationTask: Binding(get: { parentDraft ?? parent }, set: { parentDraft = $0 }),
-                    context: "\(parent.title) · \(parent.stepSummary)",
+                    context: context(for: parent),
                     progressTitle: next(in: parent) == nil ? "Overall progress" : "Step progress",
                     plannedBlock: plannedBlock, now: now, message: error,
                     onShowSteps: { if saveEdits(in: parent) { showSteps = true } }) {
@@ -86,7 +94,7 @@ struct StepTaskAlertView: View {
                 accept(onSnooze(target, snoozeMinutes))
             }
             CompactHoverDurationWheel(totalMinutes: $snoozeMinutes, minimumMinutes: 1, maximumMinutes: 1_440,
-                compactWidth: 76, labelStyle: .duration, accessibilityLabel: "Snooze duration", panelAlignment: .leading)
+                compactWidth: 76, labelStyle: .duration, accessibilityLabel: "Snooze duration", panelAlignment: .bottomLeading)
             if let onReplan {
                 Button("Replan") { if saveEdits(in: parent) { onReplan() } }
             }

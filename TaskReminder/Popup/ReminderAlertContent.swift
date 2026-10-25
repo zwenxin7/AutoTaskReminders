@@ -77,6 +77,7 @@ enum ReminderDeadlineRules {
 
 /// The same content and typography serve standalone, planned and current-step reminders.
 struct ReminderAlertContent<Actions: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Binding var task: TaskItem
     var classificationTask: Binding<TaskItem>? = nil
     var context: String? = nil
@@ -145,8 +146,8 @@ struct ReminderAlertContent<Actions: View>: View {
                 }
                 if let status = ReminderDeadlineRules.status(for: task, now: now) {
                     Text(status).font(.system(size: 11, weight: .semibold)).fixedSize()
-                        .foregroundColor(.textPrimary).padding(.horizontal, 7).padding(.vertical, 4)
-                        .background(Color.textSecondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 5))
+                        .foregroundColor(deadlineColor).padding(.horizontal, 7).padding(.vertical, 4)
+                        .background(deadlineColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 5))
                 }
             }
             if let block = plannedBlock {
@@ -154,6 +155,12 @@ struct ReminderAlertContent<Actions: View>: View {
                     .font(.system(size: 12)).foregroundColor(.primaryBlue)
             }
         }
+    }
+
+    private var deadlineColor: Color {
+        guard let date = task.dueDate,
+              date < (task.dueDateHasTime ? now : Calendar.current.startOfDay(for: now)) else { return .textSecondary }
+        return Color(hex: colorScheme == .dark ? "#FF6266" : "#C42E36")
     }
 
     private var routineFields: some View {
@@ -216,7 +223,7 @@ struct ReminderAlertContent<Actions: View>: View {
                 .buttonStyle(.plain).accessibilityLabel("View progress history")
                 .popover(isPresented: $showHistory) {
                     ScrollView {
-                        ProgressNotesHistoryView(notes: task.progressNotes, maximumCount: Int.max, showEmptyState: false)
+                        ProgressNotesHistoryView(notes: task.progressNotes, maximumCount: Int.max, showEmptyState: false, maximumNoteLines: nil)
                             .padding(16)
                     }.frame(width: 460, height: 300)
                 }
@@ -288,11 +295,12 @@ struct ReminderAlertActions<Secondary: View, Primary: View>: View {
 struct ReminderAlertButtonStyle: ButtonStyle {
     var primary = false
     @Environment(\.listTheme) private var theme
+    @Environment(\.colorScheme) private var colorScheme
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.system(size: 13, weight: primary ? .semibold : .regular))
-            .foregroundColor(primary ? (theme?.accentText ?? .white) : .textPrimary)
+            .foregroundColor(primary ? (theme?.accentText ?? (colorScheme == .dark ? .black : .white)) : .textPrimary)
             .padding(.horizontal, 10).padding(.vertical, 7)
-            .background(primary ? (theme?.accent ?? .primaryBlue) : .cardBackground,
+            .background(primary ? (theme?.accent ?? Color(hex: colorScheme == .dark ? "#69ADFF" : "#0065CF")) : .cardBackground,
                         in: RoundedRectangle(cornerRadius: 7))
             .overlay(RoundedRectangle(cornerRadius: 7).stroke(primary ? Color.clear : .borderColor))
             .opacity(configuration.isPressed ? 0.75 : 1)
