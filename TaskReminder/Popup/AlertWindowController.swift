@@ -93,13 +93,20 @@ class AlertWindowController: NSObject, NSWindowDelegate {
             onReplan: onReplan.map { action in { [weak self] in self?.closePopup(for: id); action() } }
         )
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let hasSteps = ReminderSyncEngine.shared.topLevelTasks.contains {
-            !$0.steps.isEmpty && ($0.id == task.id || $0.steps.contains { $0.id == task.id })
-        }
-        let size = hasSteps ? NSSize(width: 580, height: 320)
-            : NSSize(width: screen.width * 0.70, height: screen.height * 0.58)
-        showPanel(id: id, view: view, size: size)
+        let width = ReminderAlertSizing.width(in: screen)
+        let fitted = FittingReminderAlert(width: width, onHeightChange: { [weak self] height in
+            self?.resizeTaskAlert(id: id, contentHeight: height)
+        }) { view }
+        showPanel(id: id, view: fitted, size: NSSize(width: width, height: 330), tracksContentSize: true)
         return activeWindows[id]?.isVisible == true
+    }
+
+    private func resizeTaskAlert(id: String, contentHeight: CGFloat) {
+        guard let panel = activeWindows[id], panel.isVisible,
+              let screen = panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame else { return }
+        let frame = ReminderAlertSizing.frame(for: panel.frame, contentHeight: contentHeight, in: screen)
+        guard abs(panel.frame.height - frame.height) > 0.5 else { return }
+        panel.setFrame(frame, display: true)
     }
     
     func showHabitAlert(for habit: HabitItem, onStart: @escaping (HabitItem) -> Void, onSkip: @escaping (HabitItem) -> Void, onComplete: @escaping (HabitItem) -> Void) {
@@ -353,7 +360,8 @@ class AlertWindowController: NSObject, NSWindowDelegate {
         view: T,
         size: NSSize,
         placement: PanelPlacement = .center,
-        hidesOnDeactivate: Bool = false
+        hidesOnDeactivate: Bool = false,
+        tracksContentSize: Bool = false
     ) {
         guard Thread.isMainThread else {
             DispatchQueue.main.async {
@@ -362,7 +370,8 @@ class AlertWindowController: NSObject, NSWindowDelegate {
                     view: view,
                     size: size,
                     placement: placement,
-                    hidesOnDeactivate: hidesOnDeactivate
+                    hidesOnDeactivate: hidesOnDeactivate,
+                    tracksContentSize: tracksContentSize
                 )
             }
             return
@@ -374,6 +383,7 @@ class AlertWindowController: NSObject, NSWindowDelegate {
             return
         }
         let hostingView = NSHostingView(rootView: view)
+        if tracksContentSize { hostingView.sizingOptions = [] }
         hostingView.frame = NSRect(origin: .zero, size: size)
         let panel = InteractivePanel(
             contentRect: NSRect(origin: .zero, size: size),

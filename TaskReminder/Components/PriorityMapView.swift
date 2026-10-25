@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct PriorityMapView: View {
-    enum Presentation { case classification, compact }
+    enum Presentation { case classification, compact, reminder }
     @Binding var assessment: PriorityAssessment?
     var presentation: Presentation = .classification
     @Environment(\.listTheme) private var theme
@@ -11,7 +11,7 @@ struct PriorityMapView: View {
     @FocusState private var hasKeyboardFocus: Bool
 
     private var accent: Color { theme?.accent ?? .primaryBlue }
-    private var isCompact: Bool { presentation == .compact }
+    private var isCompact: Bool { presentation != .classification }
     private var displayed: PriorityAssessment? {
         if dragPreview != nil, isDragCancelled { return assessment }
         return dragPreview ?? preview ?? assessment
@@ -20,13 +20,13 @@ struct PriorityMapView: View {
     var body: some View {
         if isCompact {
             VStack(spacing: 3) {
-                plot.frame(width: 180, height: 84)
+                plot.frame(width: 180, height: presentation == .reminder ? 88 : 84)
                 HStack {
                     Text("Urgency ↑")
                     Spacer()
                     Text("Importance →")
                 }
-                .font(.system(size: 8)).foregroundColor(.textSecondary)
+                .font(.system(size: presentation == .reminder ? 11 : 8)).foregroundColor(.textSecondary)
             }
             .frame(width: 180)
         } else {
@@ -155,7 +155,7 @@ struct PriorityMapView: View {
                 }
             }
         }
-        .frame(height: isCompact ? 84 : 220)
+        .frame(height: isCompact ? (presentation == .reminder ? 88 : 84) : 220)
         .focusable()
         .focused($hasKeyboardFocus)
         .onMoveCommand { direction in move(direction) }
@@ -179,7 +179,7 @@ struct PriorityMapView: View {
 
     private func quadrant(_ title: String, alignment: Alignment) -> some View {
         Text(title)
-            .font(.system(size: isCompact ? 9 : 11, weight: .medium))
+            .font(.system(size: presentation == .reminder ? 10 : isCompact ? 9 : 11, weight: .medium))
             .foregroundColor(.textSecondary)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
             .padding(isCompact ? 6 : 12)

@@ -185,8 +185,20 @@ enum HoverWheelRules {
     }
 }
 
+private struct HoverWheelFontKey: EnvironmentKey {
+    static let defaultValue = Font.system(size: 12, weight: .medium, design: .rounded)
+}
+
+extension EnvironmentValues {
+    var hoverWheelFont: Font {
+        get { self[HoverWheelFontKey.self] }
+        set { self[HoverWheelFontKey.self] = newValue }
+    }
+}
+
 /// Shared field/overlay lifecycle keeps every picker equally compact and editable.
 private struct HoverWheelField<Content: View>: View {
+    @Environment(\.hoverWheelFont) private var fieldFont
     let title: String
     let compactWidth: CGFloat
     let panelWidth: CGFloat
@@ -258,7 +270,7 @@ private struct HoverWheelField<Content: View>: View {
                 }
             }
         }
-        .font(.system(size: 12, weight: .medium, design: .rounded))
+        .font(fieldFont)
         .monospacedDigit()
         .foregroundColor(.textPrimary)
         .frame(width: compactWidth, height: HoverWheelRules.fieldHeight)
@@ -325,7 +337,7 @@ private struct HoverWheelField<Content: View>: View {
 
     private func scrollCompactField(_ delta: CGFloat) {
         guard !isEditing else { return }
-        setExpanded(true)
+        if showsAdjustmentPanel { setExpanded(true) }
         compactScrollOffset += delta
         while abs(compactScrollOffset) >= HoverWheelRules.rowHeight {
             let direction = compactScrollOffset > 0 ? -1 : 1
@@ -440,6 +452,37 @@ struct CompactHoverWheelPicker<Value: Hashable>: View {
     private func step(_ delta: Int) {
         guard !options.isEmpty else { return }
         select(options[min(max(selectedIndex + delta, 0), options.count - 1)].value)
+    }
+}
+
+/// Optional deadline time retains all-day intent until an explicit edit or scroll.
+struct CompactHoverOptionalTimeWheel: View {
+    @Binding var minutesSinceMidnight: Int?
+    var compactWidth: CGFloat = 76
+    let accessibilityLabel: String
+
+    private var title: String {
+        minutesSinceMidnight.map { String(format: "%02d:%02d", $0 / 60, $0 % 60) } ?? "All day"
+    }
+
+    var body: some View {
+        HoverWheelField(title: title, compactWidth: compactWidth, panelWidth: compactWidth,
+            showsAdjustmentPanel: false, accessibilityLabel: accessibilityLabel,
+            exactValue: { minutesSinceMidnight == nil ? "" : title }, exactHint: "HH:mm; blank for all day",
+            onExactSubmit: { text in
+                if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    minutesSinceMidnight = nil
+                    return true
+                }
+                guard let value = HoverWheelRules.exactTimeMinutes(text) else { return false }
+                minutesSinceMidnight = value
+                return true
+            }, onStep: { delta in
+                minutesSinceMidnight = minutesSinceMidnight.map {
+                    HoverWheelRules.normalizedMinutesSinceMidnight($0 + delta)
+                } ?? DueDateEditorRules.defaultReminderHour * 60
+            }
+        ) { _, _, _ in EmptyView() }
     }
 }
 

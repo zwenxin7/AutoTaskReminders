@@ -12,122 +12,130 @@ struct StepTaskAlertView: View {
     var requestedStepID: String? = nil
     @ObservedObject private var sync = ReminderSyncEngine.shared
     @State private var selectedID: String?
+    @State private var draft: TaskItem?
+    @State private var parentDraft: TaskItem?
     @State private var showSteps = false
     @State private var snoozeMinutes = SettingsManager.shared.settings.snoozeDelayMinutes
     @State private var error: String?
     @State private var now = Date()
 
     private var parent: TaskItem? { sync.task(withID: parentID) }
-    private var next: TaskItem? {
-        parent?.steps.first { $0.id == (selectedID ?? requestedStepID) && !$0.isCompleted } ?? parent?.nextStep
+    private func next(in parent: TaskItem) -> TaskItem? {
+        parent.steps.first { $0.id == (selectedID ?? requestedStepID) && !$0.isCompleted } ?? parent.nextStep
+    }
+    private func current(in parent: TaskItem) -> TaskItem {
+        let selected = next(in: parent) ?? parent
+        if selected.id == parent.id { return parentDraft ?? parent }
+        let edited = draft?.id == selected.id ? draft! : selected
+        return TaskHierarchyRules.inheriting(task: edited, from: parentDraft ?? self.parent ?? parent)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        Group {
             if let parent {
-                ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                Text(parent.title).font(.system(size: 17, weight: .semibold)).lineLimit(3)
-                HStack(spacing: 8) {
-                    Text(parent.stepSummary)
-                    if let block = plannedBlock {
-                        Text("· \(block.startDate.formatted(date: .omitted, time: .shortened))–\(block.endDate.formatted(date: .omitted, time: .shortened))")
-                    } else if let due = parent.dueDate { Text("· Due \(due.formatted(date: .abbreviated, time: .omitted))") }
-                }.font(.system(size: 11)).foregroundColor(.textSecondary)
-                if let next {
-                    HStack(alignment: .top) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(next.title).font(.system(size: 23, weight: .semibold))
-                            if let date = next.dueDate {
-                                Text("Step due \(date.formatted(date: .abbreviated, time: next.dueDateHasTime ? .shortened : .omitted))")
-                                    .font(.system(size: 11)).foregroundColor(.textSecondary)
-                            }
-                            if let note = next.progressNotes.last { Text(note.note).font(.system(size: 12)).lineLimit(3) }
-                        }
-                        Spacer(minLength: 8)
-                        CompactHoverDurationWheel(totalMinutes: Binding(get: { next.durationMinutes }, set: { value in
-                            guard var step = sync.task(withID: next.id) else { return }
-                            step.durationMinutes = value
-                            accept(sync.updateTask(step, status: step.status))
-                        }), minimumMinutes: 5, maximumMinutes: 480, compactWidth: 82,
-                            labelStyle: .duration, accessibilityLabel: "Step duration", panelAlignment: .trailing)
+                ReminderAlertContent(task: Binding(get: { current(in: parent) }, set: {
+                    if next(in: parent) == nil { parentDraft = $0 } else { draft = $0 }
+                }),
+                    classificationTask: Binding(get: { parentDraft ?? parent }, set: { parentDraft = $0 }),
+                    context: "\(parent.title) · \(parent.stepSummary)",
+                    progressTitle: next(in: parent) == nil ? "Overall progress" : "Step progress",
+                    plannedBlock: plannedBlock, now: now, message: error,
+                    onShowSteps: { if saveEdits(in: parent) { showSteps = true } }) {
+                    ReminderAlertActions {
+                        secondaryActions(parent)
+                    } primary: {
+                        primaryActions(parent)
                     }
-                    DisclosureGroup(isExpanded: $showSteps) {
-                        TaskStepsView(parentID: parentID, allowsEditing: false)
-                    } label: {
-                        HStack {
-                            Text("All steps")
-                            Spacer()
-                            Menu("Choose step") {
-                                ForEach(parent.steps.filter { !$0.isCompleted }) { step in
-                                    Button(step.title) { selectedID = step.id }
+                }
+                .popover(isPresented: $showSteps) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Menu("Choose step") {
+                            ForEach(parent.steps.filter { !$0.isCompleted }) { step in
+                                Button(step.title) {
+                                    guard saveEdits(in: parent) else { return }
+                                    selectedID = step.id; draft = nil; showSteps = false
                                 }
-                            }.menuStyle(.borderlessButton).fixedSize()
-                        }
-                    }.font(.system(size: 11))
-                } else {
-                    Text("All steps are done. Is the big task finished?")
-                        .font(.system(size: 20, weight: .medium))
-                    TaskStepsView(parentID: parentID)
+                            }
+                        }.fixedSize()
+                        ScrollView { TaskStepsView(parentID: parentID, allowsEditing: false) }
+                    }.padding(16).frame(width: 480, height: 340)
                 }
-                }.frame(maxWidth: .infinity, alignment: .leading)
-                }
-                if let error { Text(error).font(.system(size: 11)).foregroundColor(.primaryRed) }
-                Divider()
-                ViewThatFits(in: .horizontal) {
-                    HStack { secondaryActions(parent); Spacer(minLength: 6); primaryActions(parent) }
-                    VStack(alignment: .leading, spacing: 8) { primaryActions(parent); secondaryActions(parent) }
-                }
-            } else { Text("This task is no longer available.").foregroundColor(.textSecondary) }
+            } else {
+                Text("This task is no longer available.").font(.system(size: 13)).foregroundColor(.textSecondary).padding(20)
+            }
         }
-        .padding(22).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .solidPanelStyle(cornerRadius: 16).listTheme(parent?.reminderListIdentifier)
         .onReceive(Timer.publish(every: 15, on: .main, in: .common).autoconnect()) { now = $0 }
     }
 
     private func secondaryActions(_ parent: TaskItem) -> some View {
-        HStack(spacing: 7) {
-            Button("Snooze") {
-                if let block = plannedBlock, now.addingTimeInterval(Double(snoozeMinutes) * 60) >= block.endDate {
-                    error = "Choose a shorter snooze or replan this block."
-                } else {
-                    let target = plannedBlock.flatMap { sync.task(withID: $0.taskID) } ?? parent
-                    accept(onSnooze(target, snoozeMinutes))
+        HStack(spacing: 6) {
+            if let onShuffle {
+                Button("Shuffle") {
+                    guard saveEdits(in: parent) else { return }
+                    guard let other = onShuffle(parent.id) else { error = "No other task is available."; return }
+                    if other.steps.isEmpty { onSelectStandalone(other) }
+                    else { parentID = other.id; selectedID = nil; draft = nil; parentDraft = nil; error = nil }
                 }
             }
-            CompactHoverDurationWheel(totalMinutes: $snoozeMinutes, minimumMinutes: 1, maximumMinutes: 1_440,
-                compactWidth: 72, labelStyle: .duration, accessibilityLabel: "Snooze duration", panelAlignment: .leading)
-            if let onReplan { Button("Replan", action: onReplan) }
-            if let onShuffle {
-                Menu {
-                    Button("Shuffle") {
-                        guard let other = onShuffle(parent.id) else { error = "No other task is available."; return }
-                        // The parent alert can also shuffle to a standalone reminder.
-                        if other.steps.isEmpty { onSelectStandalone(other) }
-                        else { parentID = other.id; selectedID = nil; error = nil }
-                    }
-                } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).fixedSize()
+            Button("Snooze") {
+                guard plannedBlock.map({ now.addingTimeInterval(Double(snoozeMinutes) * 60) < $0.endDate }) ?? true else {
+                    error = "Choose a shorter snooze or replan this block."; return
+                }
+                guard saveEdits(in: parent) else { return }
+                let target = plannedBlock.flatMap { sync.task(withID: $0.taskID) } ?? sync.task(withID: parent.id) ?? parent
+                accept(onSnooze(target, snoozeMinutes))
             }
-        }.buttonStyle(.borderless).font(.system(size: 12))
+            CompactHoverDurationWheel(totalMinutes: $snoozeMinutes, minimumMinutes: 1, maximumMinutes: 1_440,
+                compactWidth: 76, labelStyle: .duration, accessibilityLabel: "Snooze duration", panelAlignment: .leading)
+            if let onReplan {
+                Button("Replan") { if saveEdits(in: parent) { onReplan() } }
+            }
+        }.buttonStyle(.borderless)
     }
 
     private func primaryActions(_ parent: TaskItem) -> some View {
-        HStack(spacing: 7) {
-            if let next {
+        HStack(spacing: 6) {
+            if next(in: parent) != nil {
                 Button("Step done") {
-                    if plannedBlock?.taskID == next.id { accept(onComplete(next)) }
-                    else { accept(TaskScheduler.shared.completeTask(next)) }
-                    selectedID = nil
-                }.buttonStyle(SecondaryButtonStyle())
-                Button("Start step") { accept(onStart(next)) }.buttonStyle(PrimaryButtonStyle())
+                    guard saveParentEdits() else { return }
+                    let value = current(in: parent)
+                    let accepted = plannedBlock?.taskID == value.id ? onComplete(value) : TaskScheduler.shared.completeTask(value)
+                    accept(accepted)
+                    if accepted { selectedID = nil; draft = nil }
+                }.buttonStyle(ReminderAlertButtonStyle())
+                Button("Start step") {
+                    guard saveParentEdits() else { return }
+                    accept(onStart(current(in: parent)))
+                }.buttonStyle(ReminderAlertButtonStyle(primary: true))
                     .disabled(plannedBlock.map { now >= $0.endDate } ?? false)
             } else {
-                Button("Complete big task") { accept(onComplete(parent)) }.buttonStyle(PrimaryButtonStyle())
+                Button("Complete big task") { accept(onComplete(current(in: parent))) }
+                    .buttonStyle(ReminderAlertButtonStyle(primary: true))
             }
         }
     }
 
-    private func accept(_ result: Bool) {
+    /// Switching steps or snoozing must not throw away edits to the current step or its parent classification.
+    private func saveEdits(in parent: TaskItem) -> Bool {
+        guard saveParentEdits() else { return false }
+        guard let draft, draft.id == current(in: parent).id else { return true }
+        let value = current(in: parent)
+        guard value != sync.task(withID: value.id) else { self.draft = nil; return true }
+        guard accept(TaskScheduler.shared.updateTask(value, status: value.status)) else { return false }
+        self.draft = nil
+        return true
+    }
+
+    private func saveParentEdits() -> Bool {
+        guard let parentDraft else { return true }
+        guard accept(sync.updateTask(parentDraft, status: parentDraft.status)) else { return false }
+        self.parentDraft = nil
+        return true
+    }
+
+    @discardableResult
+    private func accept(_ result: Bool) -> Bool {
         error = result ? nil : sync.lastSyncError ?? "The change could not be saved. Retry, or replan if this block has ended."
+        return result
     }
 }
