@@ -9,34 +9,38 @@ const { chromium } = require('/Users/zhangwenxin/.npm/_npx/e41f203b7505f1fb/node
     const errors = [];
     page.on('pageerror', error => errors.push(String(error)));
     await page.goto('file://' + path.join(__dirname, 'prototype.html'));
-    for (const width of [1000, 640, 570]) {
-      await page.setViewportSize({ width, height: 800 });
-      for (const scene of ['standard', 'planned', 'steps', 'plannedSteps']) {
-        await page.locator(`[data-scene="${scene}"]`).click();
-        for (const stress of [false, true]) {
-          if ((await page.locator('#stress').getAttribute('aria-pressed') === 'true') !== stress) await page.locator('#stress').click();
-          await page.locator('#snooze-duration').fill('480');
-          await page.locator('#snooze').click();
-          const layout = await page.locator('.window').evaluate(window => {
-            const box = window.getBoundingClientRect();
-            const visible = el => el.getClientRects().length > 0;
-            return {
-              size: [box.width, box.height],
-              overflow: [...window.querySelectorAll('button,input,.title,.note,.map,.feedback,.priority-summary')].filter(visible).filter(el => {
-                const r = el.getBoundingClientRect();
-                return r.top < box.top || r.bottom > box.bottom || r.left < box.left || r.right > box.right;
-              }).map(el => el.id || el.className),
-              bodyOverlap: [...window.querySelectorAll('.left > *, .right > *')].filter(visible).some(el => el.getBoundingClientRect().bottom > window.querySelector('.feedback').getBoundingClientRect().top + 1),
-              footerOverflow: window.querySelector('.footer').scrollWidth > window.querySelector('.footer').clientWidth + 1,
-              scrollable: window.scrollHeight > window.clientHeight + 1
-            };
-          });
-          assert.deepEqual(layout.overflow, [], `${width}/${scene}/${stress}: clipped ${JSON.stringify(layout)}`);
-          assert.equal(layout.footerOverflow, false, `${width}/${scene}: footer overflow`);
-          assert.equal(layout.bodyOverlap, false, `${width}/${scene}/${stress}: body overlaps feedback`);
-          assert.equal(layout.scrollable, false, `${width}/${scene}/${stress}: window scrolls`);
+    for (const theme of ['light', 'dark']) {
+      if ((await page.locator('body').getAttribute('class') === 'dark') !== (theme === 'dark')) await page.locator('#theme').click();
+      for (const width of [1000, 640, 570]) {
+        await page.setViewportSize({ width, height: 800 });
+        for (const scene of ['standard', 'planned', 'steps', 'plannedSteps']) {
+          await page.locator(`[data-scene="${scene}"]`).click();
+          for (const stress of [false, true]) {
+            if ((await page.locator('#stress').getAttribute('aria-pressed') === 'true') !== stress) await page.locator('#stress').click();
+            await page.locator('#snooze-duration').fill('480');
+            await page.locator('#snooze').click();
+            const layout = await page.locator('.window').evaluate(window => {
+              const box = window.getBoundingClientRect();
+              const visible = el => el.getClientRects().length > 0;
+              return {
+                size: [box.width, box.height],
+                overflow: [...window.querySelectorAll('button,input,.title,.note,.map,.feedback,.priority-summary,.label,.quadrant,.axes span,.status')].filter(visible).filter(el => {
+                  const r = el.getBoundingClientRect();
+                  return r.top < box.top || r.bottom > box.bottom || r.left < box.left || r.right > box.right;
+                }).map(el => el.id || el.className),
+                bodyOverlap: [...window.querySelectorAll('.left > *, .right > *')].filter(visible).some(el => el.getBoundingClientRect().bottom > window.querySelector('.feedback').getBoundingClientRect().top + 1),
+                footerOverflow: window.querySelector('.footer').scrollWidth > window.querySelector('.footer').clientWidth + 1,
+                scrollable: window.scrollHeight > window.clientHeight + 1
+              };
+            });
+            assert.deepEqual(layout.overflow, [], `${width}/${scene}/${stress}: clipped ${JSON.stringify(layout)}`);
+            assert.equal(layout.footerOverflow, false, `${width}/${scene}: footer overflow`);
+            assert.equal(layout.bodyOverlap, false, `${width}/${scene}/${stress}: body overlaps feedback`);
+            assert.equal(layout.scrollable, false, `${width}/${scene}/${stress}: window scrolls`);
+          }
         }
       }
+      if (theme === 'dark') await page.screenshot({ path: '/tmp/reminder-typography-narrow.png' });
     }
     await page.setViewportSize({ width: 1000, height: 800 });
     await page.locator('[data-scene="standard"]').click();
@@ -90,6 +94,6 @@ const { chromium } = require('/Users/zhangwenxin/.npm/_npx/e41f203b7505f1fb/node
     await page.screenshot({ path: '/tmp/reminder-at-a-glance-stress.png' });
     assert.deepEqual(errors, []);
     console.log(`Ordinary reminder: ${compactSize.width} × ${compactSize.height}px; empty feedback collapsed.`);
-    console.log('PASS: 24 layout states; no clipping, scrolling, or footer overflow; hover, wheel, precise input, bounds, progress, priority keyboard, date editing, planned snooze error, step choice; light/dark screenshots.');
+    console.log('PASS: 48 light/dark layout states; no clipping, scrolling, or footer overflow; hover, wheel, precise input, bounds, progress, priority keyboard, date editing, planned snooze error, step choice; light/dark screenshots.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exit(1); });

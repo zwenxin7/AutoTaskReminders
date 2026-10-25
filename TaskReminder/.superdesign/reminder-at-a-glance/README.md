@@ -5,10 +5,10 @@ Local interaction prototype, October 25, 2026. Open `prototype.html` directly or
 ## Layout proposal
 
 - 620 pt baseline width, 540 pt minimum preview width; height follows visible content with no reserved blank body or empty feedback row. The ordinary short-title popup targets about 320 pt high, expanding only for actual notes, wrapped titles, planned times or messages. Keep system typography and the existing list accent.
-- Task title and deadline status lead; planned work time is separate from the task deadline.
+- Task title and deadline status lead; planned work time is separate from the task deadline. Typography uses a 20 pt semibold title, 18 pt progress, 13 pt controls/values, 12 pt field labels and summaries, 11 pt secondary metadata/axes and 10 pt map captions. Dates and durations share a 60 pt label column. Footer actions keep 13 pt type at narrow widths rather than shrinking labels.
 - Left: editable deadline, duration and difficulty on one row, progress, latest populated note.
-- Right: existing compact priority map, semantic summary, task type and reminder tier. Classification instructions stay in classification.
-- One footer: Shuffle, Snooze with adjacent duration, conditional Replan, Update Progress/Complete, Start. Start is the single emphasized default action.
+- Right: existing compact priority map, short semantic summary (without repeating classification explanations), task type and reminder tier. Classification instructions stay in classification.
+- One footer: Shuffle, Snooze with adjacent duration, conditional Replan, Save progress/Complete, Start. Start is the single emphasized default action.
 - Step variant keeps parent context, completed count and current step visible. Start and completion target the step. Full history and arbitrary step lists open on demand; empty notes have no placeholder.
 - No scrolling for ordinary fields, populated example notes, planned times or inline errors. Long titles wrap. Unbounded text/list content needs a separate readable detail surface rather than silent clipping.
 - Hover alone never edits. Wheel and precise input adjust durations; the compact map supports pointer and arrow keys. Dates open precise native-style editing and support wheel day adjustment.
