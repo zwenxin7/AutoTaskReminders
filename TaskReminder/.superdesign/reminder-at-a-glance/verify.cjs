@@ -75,6 +75,10 @@ const { chromium } = require('/Users/zhangwenxin/.npm/_npx/e41f203b7505f1fb/node
     await page.locator('#step-save').click();
     assert.equal(await page.locator('#title').textContent(), 'Review incorrect answers');
     await page.reload();
+    const compactSize = await page.locator('.window').evaluate(el => ({ width: el.offsetWidth, height: el.offsetHeight }));
+    assert.equal(compactSize.width, 620);
+    assert.ok(compactSize.height <= 340, 'Ordinary reminder must not reserve blank body space');
+    assert.equal(await page.locator('#feedback').isVisible(), false, 'Empty feedback must not reserve space');
     await page.screenshot({ path: '/tmp/reminder-at-a-glance-light.png' });
     await page.locator('.window').screenshot({ path: '/tmp/reminder-at-a-glance-window.png' });
     await page.locator('#theme').click();
@@ -85,6 +89,7 @@ const { chromium } = require('/Users/zhangwenxin/.npm/_npx/e41f203b7505f1fb/node
     await page.locator('#snooze').click();
     await page.screenshot({ path: '/tmp/reminder-at-a-glance-stress.png' });
     assert.deepEqual(errors, []);
+    console.log(`Ordinary reminder: ${compactSize.width} × ${compactSize.height}px; empty feedback collapsed.`);
     console.log('PASS: 24 layout states; no clipping, scrolling, or footer overflow; hover, wheel, precise input, bounds, progress, priority keyboard, date editing, planned snooze error, step choice; light/dark screenshots.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exit(1); });

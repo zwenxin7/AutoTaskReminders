@@ -4,7 +4,7 @@ Local interaction prototype, October 25, 2026. Open `prototype.html` directly or
 
 ## Layout proposal
 
-- 680 × 420 pt baseline; 540–690 pt wide compact preview uses 450 pt height. Keep system typography and the existing list accent.
+- 620 pt baseline width, 540 pt minimum preview width; height follows visible content with no reserved blank body or empty feedback row. The ordinary short-title popup targets about 320 pt high, expanding only for actual notes, wrapped titles, planned times or messages. Keep system typography and the existing list accent.
 - Task title and deadline status lead; planned work time is separate from the task deadline.
 - Left: editable deadline, duration and difficulty on one row, progress, latest populated note.
 - Right: existing compact priority map, semantic summary, task type and reminder tier. Classification instructions stay in classification.
