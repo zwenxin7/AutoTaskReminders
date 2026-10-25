@@ -287,6 +287,84 @@ final class DashboardTaskEditTests: XCTestCase {
         XCTAssertEqual(afterSync.durationMinutes, latest.durationMinutes)
         XCTAssertEqual(DeadlineColumnRules.tasks(engine.allTasks, through: cutoff, now: now, calendar: calendar).upcoming.map(\.id), [original.id])
     }
+
+    func testSyncedDeadlineChangeSurvivesUnsavedReminderOffsetDraft() {
+        let original = TaskItem(
+            id: "sync-deadline", dueDate: date(15, hour: 18), dueDateHasTime: true, reminderMinutesPrior: 15
+        )
+        var edit = DashboardTaskEdit(task: original, initiallyExpanded: true)
+        edit.task.reminderMinutesPrior = 30
+        var latest = original
+        latest.dueDate = date(18, hour: 9)
+        latest.lastModifiedAt = date(17, hour: 8)
+        edit.receive(latest)
+
+        XCTAssertEqual(edit.task.dueDate, date(18, hour: 9), "A synced deadline must survive an unsaved offset draft")
+        XCTAssertTrue(edit.task.dueDateHasTime)
+        XCTAssertEqual(edit.task.reminderMinutesPrior, 30)
+
+        let saved = DashboardTaskEdit.applyingEdits(edit.preparedTask, to: latest)
+        XCTAssertEqual(saved.dueDate, date(18, hour: 9))
+        XCTAssertTrue(saved.dueDateHasTime)
+        XCTAssertEqual(saved.reminderMinutesPrior, 30)
+    }
+
+    func testSyncedReminderOffsetSurvivesUnsavedDeadlineDraft() {
+        let original = TaskItem(
+            id: "sync-offset", dueDate: date(15, hour: 18), dueDateHasTime: true, reminderMinutesPrior: 15
+        )
+        var edit = DashboardTaskEdit(task: original, initiallyExpanded: true)
+        edit.task.dueDate = date(20, hour: 18)
+        var latest = original
+        latest.reminderMinutesPrior = 60
+        edit.receive(latest)
+
+        XCTAssertEqual(edit.task.dueDate, date(20, hour: 18), "The deadline draft must stay in the editor")
+        XCTAssertEqual(edit.task.reminderMinutesPrior, 60, "A synced offset must survive an unsaved deadline draft")
+
+        let saved = DashboardTaskEdit.applyingEdits(edit.preparedTask, to: latest)
+        XCTAssertEqual(saved.dueDate, date(20, hour: 18))
+        XCTAssertEqual(saved.reminderMinutesPrior, 60)
+    }
+
+    func testExternallyRemovedDeadlineIsNotResurrectedByOffsetDraft() {
+        let original = TaskItem(
+            id: "removed-deadline", dueDate: date(15, hour: 18), dueDateHasTime: true, reminderMinutesPrior: 15
+        )
+        var edit = DashboardTaskEdit(task: original, initiallyExpanded: true)
+        edit.task.reminderMinutesPrior = 30
+        var latest = original
+        latest.dueDate = nil
+        latest.dueDateHasTime = false
+        latest.reminderMinutesPrior = nil
+        edit.receive(latest)
+
+        XCTAssertNil(edit.task.dueDate, "A deadline removed elsewhere must not be resurrected by an offset draft")
+        XCTAssertFalse(edit.task.dueDateHasTime)
+        XCTAssertNil(edit.preparedTask.reminderMinutesPrior)
+
+        let saved = DashboardTaskEdit.applyingEdits(edit.preparedTask, to: latest)
+        XCTAssertNil(saved.dueDate)
+        XCTAssertFalse(saved.dueDateHasTime)
+        XCTAssertNil(saved.reminderMinutesPrior)
+    }
+
+    func testFailedSaveKeepsOffsetDraftWithoutRevertingSyncedDeadline() {
+        let original = TaskItem(
+            id: "failed-save", dueDate: date(15, hour: 18), dueDateHasTime: true, reminderMinutesPrior: 15
+        )
+        var edit = DashboardTaskEdit(task: original, initiallyExpanded: true)
+        edit.task.reminderMinutesPrior = 30
+        var latest = original
+        latest.dueDate = date(18, hour: 9)
+        edit.receive(latest)
+
+        XCTAssertFalse(edit.saveChanges { _ in false })
+        XCTAssertNotNil(edit.saveError)
+        XCTAssertTrue(edit.hasChanges)
+        XCTAssertEqual(edit.task.dueDate, date(18, hour: 9), "A failed save must keep the synced deadline")
+        XCTAssertEqual(edit.task.reminderMinutesPrior, 30, "A failed save must keep the offset draft")
+    }
 }
 
 private actor TaskEditReminderService: ReminderServicing, ReminderStateApplying {

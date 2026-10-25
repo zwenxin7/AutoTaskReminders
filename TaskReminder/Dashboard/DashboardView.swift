@@ -1590,10 +1590,11 @@ struct DashboardTaskEdit {
         if task.durationMinutes != savedTask.durationMinutes { updated.durationMinutes = task.durationMinutes }
         if task.difficulty != savedTask.difficulty { updated.difficulty = task.difficulty }
         if task.progress != savedTask.progress { updated.progress = task.progress }
-        if task.dueDate != savedTask.dueDate || task.dueDateHasTime != savedTask.dueDateHasTime ||
-            task.reminderMinutesPrior != savedTask.reminderMinutesPrior {
+        if task.dueDate != savedTask.dueDate || task.dueDateHasTime != savedTask.dueDateHasTime {
             updated.dueDate = task.dueDate
             updated.dueDateHasTime = task.dueDateHasTime
+        }
+        if task.reminderMinutesPrior != savedTask.reminderMinutesPrior {
             updated.reminderMinutesPrior = task.reminderMinutesPrior
         }
         task = updated
