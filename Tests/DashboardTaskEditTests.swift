@@ -110,6 +110,40 @@ final class DashboardTaskEditTests: XCTestCase {
         XCTAssertFalse(edit.hasChanges)
     }
 
+    func testExplicitSaveCommitsMultipleAdjustmentsAndRefreshKeepsEditorOpen() {
+        let original = TaskItem(id: "explicit-save", dueDate: date(20), durationMinutes: 30)
+        var edit = DashboardTaskEdit(task: original, initiallyExpanded: true)
+        edit.task.durationMinutes = 31
+        edit.task.durationMinutes = 32
+        edit.task.dueDate = date(22)
+        edit.task.progress = 0.4
+        var latest = original
+        latest.title = "Synced while editing"
+        latest.lastModifiedAt = date(21, hour: 12)
+        edit.receive(latest)
+        XCTAssertTrue(edit.isExpanded)
+        XCTAssertTrue(edit.hasChanges)
+        XCTAssertEqual(latest.durationMinutes, 30, "Adjustments must remain in the draft")
+
+        var writes = 0
+        XCTAssertTrue(edit.saveChanges { updated in
+            writes += 1
+            latest = DashboardTaskEdit.applyingEdits(updated, to: latest)
+            latest.lastModifiedAt = date(21, hour: 13)
+            return true
+        })
+        edit.receive(latest)
+        XCTAssertEqual(latest.durationMinutes, 32)
+        XCTAssertEqual(latest.dueDate, date(22))
+        XCTAssertEqual(latest.progress, 0.4)
+        XCTAssertEqual(edit.task.title, "Synced while editing")
+        XCTAssertTrue(edit.isExpanded, "Save and its sync refresh must keep details open")
+        XCTAssertFalse(edit.hasChanges)
+        edit.toggleExpanded { _ in writes += 1; return true }
+        XCTAssertFalse(edit.isExpanded)
+        XCTAssertEqual(writes, 1, "Closing after Save must not write twice")
+    }
+
     func testLiveProgressUpdatesKeepUnsavedDeadlineEditsAndInspectorOpen() {
         let original = TaskItem(id: "live", dueDate: date(15), progress: 0.1)
         var edit = DashboardTaskEdit(task: original, initiallyExpanded: true)

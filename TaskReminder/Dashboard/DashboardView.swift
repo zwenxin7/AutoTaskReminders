@@ -807,7 +807,6 @@ private struct DashboardTaskListCard: View {
             .dashboardEntrance(order: 3, pop: false)
             ForEach(Array(group.tasks.enumerated()), id: \.element.id) { index, task in
                 DashboardTaskRow(task: task)
-                    .id("\(task.id)-\(task.lastModifiedAt.timeIntervalSinceReferenceDate)")
                     .dashboardEntrance(order: 4 + index)
             }
         }
@@ -1650,7 +1649,6 @@ struct DashboardTaskRow: View {
     @ObservedObject private var sync = ReminderSyncEngine.shared
     @State private var editor: DashboardTaskEdit
     @State private var secondary: Secondary?
-    @State private var isAdjustingProgress = false
     @State private var showsNoteEditor = false
     @State private var showsOlderNotes = false
     @State private var showsStepEditor = false
@@ -1669,7 +1667,6 @@ struct DashboardTaskRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button {
-                // Closing also flushes an edit before the debounce has elapsed.
                 if editor.isExpanded, !saveEdits() { return }
                 editor.toggleExpanded(using: persistEdits)
             } label: {
@@ -1768,18 +1765,11 @@ struct DashboardTaskRow: View {
             }
         }
         .onChange(of: task) { editor.receive($0) }
-        .onDisappear { _ = saveEdits() }
         .task(id: didSave) {
             guard didSave else { return }
             do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
             guard !Task.isCancelled else { return }
             didSave = false
-        }
-        .task(id: editor.task) {
-            guard editor.hasChanges, !isAdjustingProgress else { return }
-            do { try await Task.sleep(nanoseconds: 350_000_000) } catch { return }
-            guard !Task.isCancelled else { return }
-            _ = saveEdits()
         }
     }
 
@@ -1800,10 +1790,7 @@ struct DashboardTaskRow: View {
             }
             .zIndex(100)
             HStack(spacing: 6) {
-                Slider(value: $editor.task.progress, in: 0...1, onEditingChanged: { editing in
-                    isAdjustingProgress = editing
-                    if !editing { _ = saveEdits() }
-                })
+                Slider(value: $editor.task.progress, in: 0...1)
                 .tint(.primaryGreen).frame(minWidth: 65)
                 .accessibilityLabel("Task progress")
                 .accessibilityValue("\(Int(editor.task.progress * 100)) percent")
@@ -1893,9 +1880,13 @@ struct DashboardTaskRow: View {
                 .help("Add progress note").accessibilityLabel("Add progress note")
             Spacer(minLength: 0)
             if editor.saveError == nil {
-                Text(editor.hasChanges ? "Saving…" : didSave ? "Saved" : "")
+                Text(didSave && !editor.hasChanges ? "Saved" : "")
                     .font(.system(size: 9)).foregroundColor(.textSecondary)
             }
+            Button("Save") { _ = saveEdits() }
+                .disabled(!editor.hasChanges)
+                .help("Save task changes")
+                .accessibilityIdentifier("task-save-\(task.id)")
             Menu {
                 if task.hierarchy?.parentID == nil {
                     Button("Add steps") { showsStepEditor = true }
@@ -1981,7 +1972,6 @@ struct DashboardTaskRow: View {
     }
 
     private func toggleSecondary(_ value: Secondary) {
-        guard saveEdits() else { return }
         secondary = secondary == value ? nil : value
     }
 
