@@ -127,7 +127,6 @@ struct WeeklyCalendarView: View {
     @State private var showDatePicker = false
     @State private var showLongTerm = false
     @State private var search = ""
-    @State private var expandedTaskGroups: Set<String> = ["Overdue", "Upcoming"]
     @State private var expandedAllDayDate: Date?
     @GestureState private var rangePreview: CalendarTimeSelection?
     @State private var sidebarDragOrigin: CGFloat?
@@ -589,70 +588,17 @@ struct WeeklyCalendarView: View {
     }
 
     private var taskSidebar: some View {
-        let now = Date()
-        let cutoff = max(calendar.date(byAdding: .day, value: 7, to: now)!, calendar.date(byAdding: .day, value: 7, to: weekStart)!)
-        let sections = CalendarTaskSections(tasks: sync.topLevelTasks, search: search, now: now, cutoff: cutoff, calendar: calendar)
-        return VStack(alignment: .leading, spacing: 10) {
-            Text("Tasks").font(.system(size: 17, weight: .bold))
-            TextField("Search tasks", text: $search).textFieldStyle(.roundedBorder)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
-                    taskGroup("Overdue", values: sections.overdue)
-                    taskGroup("Upcoming", values: sections.upcoming)
-                    taskGroup("Later · No deadline", values: sections.later)
-                    Divider()
-                    DisclosureGroup("Long-term planning", isExpanded: $showLongTerm) { longTermPlanning }
-                        .font(.system(size: 12, weight: .semibold))
-                }
-            }
-        }.padding(12).background(Color.cardBackground.opacity(0.3))
-    }
-
-    @ViewBuilder private func taskGroup(_ title: String, values: [TaskItem]) -> some View {
-        if !values.isEmpty {
-            DisclosureGroup(isExpanded: Binding(get: { expandedTaskGroups.contains(title) }, set: {
-                if $0 { expandedTaskGroups.insert(title) } else { expandedTaskGroups.remove(title) }
-            })) {
-                ForEach(values) { task in
-                    VStack(alignment: .leading, spacing: 4) {
-                        sourceTask(task)
-                        if !task.steps.isEmpty {
-                            DisclosureGroup(task.stepSummary) {
-                                ForEach(task.steps.filter { !$0.isCompleted }) { step in sourceTask(step) }
-                            }.font(.system(size: 10))
-                        }
-                    }.padding(8).listThemeSurface(.outer, radius: 7).listTheme(task.reminderListIdentifier)
-                }
-            } label: {
-                HStack { Text(title); Spacer(); Text("\(values.count)").foregroundColor(.textSecondary) }.font(.system(size: 12, weight: .semibold))
+        DeadlinePanel(search: $search, tasks: sync.topLevelTasks, includesStepDeadlines: true,
+                      showsLater: true, onChooseTime: { editTask($0) }) {
+            VStack(alignment: .leading, spacing: Spacing.md) {
+                Divider()
+                DisclosureGroup("Long-term planning", isExpanded: $showLongTerm) { longTermPlanning }
+                    .font(.system(size: 12, weight: .semibold))
             }
         }
-    }
-
-    private func sourceTask(_ task: TaskItem) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .top) {
-                Text(task.title).font(.system(size: 12, weight: .semibold)).lineLimit(2)
-                Spacer(minLength: 3)
-                Button { editTask(task) } label: { Image(systemName: "plus") }.buttonStyle(.plain).help("Choose a planned date and time")
-            }
-            if let step = task.steps.filter({ !$0.isCompleted && $0.dueDate != nil }).min(by: { $0.dueDate! < $1.dueDate! }),
-               let due = step.dueDate, due < (task.dueDate ?? .distantFuture) {
-                Text("Step due \(due.formatted(date: .abbreviated, time: .omitted))").font(.system(size: 10)).foregroundColor(.textSecondary)
-            }
-            if let planned = dailyPlan.nextPlannedBlock(for: task.id) {
-                Text("Planned \(planned.startDate.formatted(date: .abbreviated, time: .shortened))").font(.system(size: 10)).foregroundColor(.primaryBlue)
-            }
-            HStack {
-                if let due = task.dueDate { Text("Due \(due.formatted(date: .abbreviated, time: task.dueDateHasTime ? .shortened : .omitted))") }
-                else { Text("No deadline") }
-                Spacer(minLength: 0)
-                Text("\(task.durationMinutes)m")
-            }.font(.system(size: 10)).foregroundColor(.textSecondary)
-        }.contentShape(Rectangle())
-        .onDrag { NSItemProvider(object: ("taskreminder-plan:" + task.id) as NSString) }
-        .contextMenu { Button("Choose time…") { editTask(task) } }
-        .accessibilityAction(named: Text("Choose time")) { editTask(task) }
+        .padding(12)
+        .background(Color.cardBackground.opacity(0.3))
+        .accessibilityIdentifier("calendar-task-sidebar")
     }
 
     private var longTermPlanning: some View {

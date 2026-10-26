@@ -27,6 +27,13 @@ final class CalendarWorkspaceTests: XCTestCase {
         XCTAssertFalse(navigation.showsTasks)
         XCTAssertEqual(navigation.selectedDate, selected)
     }
+    func testPlanningDropAcceptsPlanTaskAndStepPayloads() {
+        XCTAssertEqual(CalendarTaskDragPayload.taskID(from: "taskreminder-plan:task-1"), "task-1")
+        XCTAssertEqual(CalendarTaskDragPayload.taskID(from: "taskreminder-step:step-1"), "step-1")
+        XCTAssertEqual(CalendarTaskDragPayload.taskID(from: "taskreminder-task:root-1"), "root-1")
+        XCTAssertNil(CalendarTaskDragPayload.taskID(from: "taskreminder-plan:"))
+        XCTAssertNil(CalendarTaskDragPayload.taskID(from: "Task 1"))
+    }
     func testMixedEventTaskAndAnchorOverlapsUseSharedColumns() {
         let start = date()
         let columns = CalendarGridRules.columns([

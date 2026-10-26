@@ -12,9 +12,10 @@ final class DeadlineColumnTests: XCTestCase {
         calendar.date(from: DateComponents(year: 2026, month: 10, day: day, hour: hour, minute: minute))!
     }
 
-    private func snapshot(_ tasks: [TaskItem], days: Int = 3, now: Date? = nil) -> (overdue: [TaskItem], upcoming: [TaskItem]) {
+    /// The Dashboard column's classification, which is also the shared template's default.
+    private func snapshot(_ tasks: [TaskItem], days: Int = 3, now: Date? = nil) -> DeadlinePanelSections {
         let reference = now ?? date(12, hour: 10, minute: 30)
-        return DeadlineColumnRules.tasks(tasks, through: DeadlineColumnRules.cutoff(
+        return DeadlinePanelSections(tasks: tasks, through: DeadlineColumnRules.cutoff(
             for: .nextDays(days), now: reference, calendar: calendar
         ), now: reference, calendar: calendar)
     }
@@ -65,7 +66,7 @@ final class DeadlineColumnTests: XCTestCase {
             TaskItem(id: "all-day", dueDate: date(15)),
             TaskItem(id: "next-day", dueDate: date(16), dueDateHasTime: true)
         ]
-        let result = DeadlineColumnRules.tasks(tasks, through: cutoff, now: now, calendar: calendar)
+        let result = DeadlinePanelSections(tasks: tasks, through: cutoff, now: now, calendar: calendar)
         XCTAssertEqual(result.upcoming.map(\.id), ["last-second", "all-day"])
         XCTAssertLessThan(cutoff, date(16))
     }
@@ -78,7 +79,7 @@ final class DeadlineColumnTests: XCTestCase {
             TaskItem(id: "later", dueDate: date(15, hour: 10), dueDateHasTime: true),
             TaskItem(id: "all-day", dueDate: date(15))
         ]
-        let result = DeadlineColumnRules.tasks(tasks, through: cutoff, now: now, calendar: calendar)
+        let result = DeadlinePanelSections(tasks: tasks, through: cutoff, now: now, calendar: calendar)
         XCTAssertEqual(result.upcoming.map(\.id), ["at-cutoff"])
     }
 
@@ -107,5 +108,58 @@ final class DeadlineColumnTests: XCTestCase {
 
     func testColumnStartsVisibleByDefault() {
         XCTAssertTrue(DashboardWindowController().isDeadlineColumnVisible)
+    }
+
+    func testUpcomingPaginationShowsFiveUntilShowAll() {
+        let tasks = (1...7).map { TaskItem(id: "task-\($0)", dueDate: date(13)) }
+        XCTAssertEqual(DeadlineColumnRules.visible(tasks, showAll: false).map(\.id),
+                       ["task-1", "task-2", "task-3", "task-4", "task-5"])
+        XCTAssertEqual(DeadlineColumnRules.visible(tasks, showAll: true).count, 7)
+        XCTAssertEqual(DeadlineColumnRules.visible(Array(tasks.prefix(2)), showAll: false).count, 2)
+    }
+
+    /// An undated parent is scheduled by its dated child, and the day heading follows
+    /// that same inherited deadline instead of force-unwrapping a missing parent date.
+    func testUndatedParentGroupsUnderItsDatedChildDeadline() throws {
+        var family = TaskItem(id: "family", title: "Parent")
+        family.steps = [TaskItem(id: "step", title: "Child", dueDate: date(14))]
+        let sections = DeadlinePanelSections(tasks: [family], through: cutoffDays(3), now: date(12, hour: 10),
+            includesStepDeadlines: true, includesUndated: true, calendar: calendar)
+        XCTAssertEqual(sections.upcoming.map(\.id), ["family"])
+        XCTAssertEqual(sections.upcomingEntries.map(\.deadline),
+                       [try XCTUnwrap(DeadlineColumnRules.deadline(for: family.steps[0], calendar: calendar))])
+        XCTAssertEqual(sections.dayGroups(showAll: false, calendar: calendar).map(\.day), [date(14)])
+        XCTAssertEqual(sections.dayGroups(showAll: false, calendar: calendar).first?.tasks.map(\.id), ["family"])
+    }
+
+    /// A parent whose own date is later than its earliest unfinished child groups under the child.
+    func testParentGroupsUnderItsEarliestUnfinishedChildDeadline() {
+        var family = TaskItem(id: "family", title: "Parent", dueDate: date(16))
+        family.steps = [TaskItem(id: "early", title: "Early", dueDate: date(13)),
+                        TaskItem(id: "done", title: "Done", dueDate: date(12), isCompleted: true)]
+        let sections = DeadlinePanelSections(tasks: [family], through: cutoffDays(5), now: date(12, hour: 10),
+            includesStepDeadlines: true, includesUndated: true, calendar: calendar)
+        XCTAssertEqual(sections.dayGroups(showAll: false, calendar: calendar).map(\.day), [date(13)])
+        XCTAssertEqual(sections.dayGroups(showAll: false, calendar: calendar).first?.tasks.map(\.id), ["family"])
+        XCTAssertEqual(sections.upcomingEntries.first?.deadline,
+                       DeadlineColumnRules.deadline(for: family.steps[0], calendar: calendar))
+        XCTAssertEqual(family.dueDate, date(16))
+    }
+
+    private func cutoffDays(_ days: Int) -> Date {
+        DeadlineColumnRules.cutoff(for: .nextDays(days), now: date(12, hour: 10), calendar: calendar)
+    }
+
+    /// The Dashboard column classifies each task by its own deadline; step deadlines
+    /// only move the family in the Calendar sidebar.
+    func testDashboardSnapshotUsesTheTaskDeadlineAndStillSkipsUndatedTasks() {
+        var family = TaskItem(id: "family", dueDate: date(14))
+        family.steps = [TaskItem(id: "step", dueDate: date(11))]
+        let sections = DeadlinePanelSections(tasks: [family, TaskItem(id: "undated")],
+            through: DeadlineColumnRules.cutoff(for: .nextDays(3), now: date(12, hour: 10), calendar: calendar),
+            now: date(12, hour: 10), calendar: calendar)
+        XCTAssertTrue(sections.overdue.isEmpty)
+        XCTAssertEqual(sections.upcoming.map(\.id), ["family"])
+        XCTAssertTrue(sections.later.isEmpty)
     }
 }

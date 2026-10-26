@@ -16,16 +16,19 @@ final class CalendarResponsivenessTests: XCTestCase {
         let later = TaskItem(id: "later", title: "Later", dueDate: cutoff.addingTimeInterval(86400))
         let orphan = TaskItem(id: "orphan", title: "Detached step", hierarchy: TaskHierarchyMetadata(parentID: UUID()))
         let tasks = [later, today, family, orphan, TaskItem(id: "done", isCompleted: true)]
-        let sections = CalendarTaskSections(tasks: tasks, search: "", now: now, cutoff: cutoff, calendar: calendar)
+        let sections = DeadlinePanelSections(tasks: tasks, search: "", through: cutoff, now: now,
+            includesStepDeadlines: true, includesUndated: true, calendar: calendar)
         XCTAssertEqual(sections.overdue.map(\.id), ["family"])
         XCTAssertEqual(sections.upcoming.map(\.id), ["today"])
         XCTAssertEqual(sections.later.map(\.id), ["later", "orphan"])
         XCTAssertEqual(family.dueDate, cutoff.addingTimeInterval(86400))
-        let searched = CalendarTaskSections(tasks: tasks, search: "earlier", now: now, cutoff: cutoff, calendar: calendar)
+        let searched = DeadlinePanelSections(tasks: tasks, search: "earlier", through: cutoff, now: now,
+            includesStepDeadlines: true, includesUndated: true, calendar: calendar)
         XCTAssertEqual(searched.overdue.map(\.id), ["family"])
         XCTAssertTrue(searched.upcoming.isEmpty)
         family.steps[0].isCompleted = true
-        let finished = CalendarTaskSections(tasks: [family], search: "", now: now, cutoff: cutoff, calendar: calendar)
+        let finished = DeadlinePanelSections(tasks: [family], search: "", through: cutoff, now: now,
+            includesStepDeadlines: true, includesUndated: true, calendar: calendar)
         XCTAssertTrue(finished.overdue.isEmpty)
         XCTAssertEqual(finished.later.map(\.id), ["family"])
     }

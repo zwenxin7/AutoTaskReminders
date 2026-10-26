@@ -1640,10 +1640,28 @@ struct DashboardTaskEdit {
     }
 }
 
+/// Only planning rows expose the precise "Choose time" action to assistive technology.
+struct PlanningChooseTimeAction: ViewModifier {
+    let onChooseTime: (() -> Void)?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let onChooseTime {
+            content.accessibilityAction(named: Text("Choose time"), onChooseTime)
+                .contextMenu { Button("Choose time…", action: onChooseTime) }
+        } else {
+            content
+        }
+    }
+}
+
 struct DashboardTaskRow: View {
     enum Presentation { case dashboard, deadlines }
     let task: TaskItem
     private let presentation: Presentation
+    /// When set, this row is a planning source: it drags a plan payload onto the
+    /// Calendar grid and offers the precise "Choose time" action for itself and its steps.
+    private let onChooseTime: ((TaskItem) -> Void)?
     @Environment(\.listTheme) private var theme
     @ObservedObject private var longTermStore = LongTermStore.shared
     @ObservedObject private var miniProgress = MiniProgressController.shared
@@ -1659,9 +1677,11 @@ struct DashboardTaskRow: View {
     @State private var didSave = false
     private enum Secondary { case priority, settings, goal, reminder }
 
-    init(task: TaskItem, initiallyExpanded: Bool = false, presentation: Presentation = .dashboard) {
+    init(task: TaskItem, initiallyExpanded: Bool = false, presentation: Presentation = .dashboard,
+         onChooseTime: ((TaskItem) -> Void)? = nil) {
         self.task = task
         self.presentation = presentation
+        self.onChooseTime = onChooseTime
         _editor = State(initialValue: DashboardTaskEdit(task: task, initiallyExpanded: initiallyExpanded))
     }
 
@@ -1725,7 +1745,7 @@ struct DashboardTaskRow: View {
                 .zIndex(100)
                 if task.hierarchy?.parentID == nil,
                    showsStepEditor || sync.task(withID: task.id)?.steps.isEmpty == false {
-                    TaskStepsView(parentID: task.id)
+                    TaskStepsView(parentID: task.id, onChooseTime: onChooseTime)
                 }
                 notes
                 if showsNoteEditor {
@@ -1759,9 +1779,14 @@ struct DashboardTaskRow: View {
         }
         .padding(10)
         .listThemeSurface(.inner, radius: 9)
-        .onDrag { NSItemProvider(object: ("taskreminder-task:" + task.id) as NSString) }
+        .modifier(PlanningChooseTimeAction(onChooseTime: onChooseTime.map { choose in { choose(task) } }))
+        .onDrag {
+            NSItemProvider(object: ((onChooseTime == nil ? "taskreminder-task:" : CalendarTaskDragPayload.plan) + task.id) as NSString)
+        }
         .onDrop(of: [.text], isTargeted: nil) { providers in
-            TaskStepsView.readTask(providers) { childID in
+            // Planning rows only feed the calendar grid; hierarchy drops stay unchanged elsewhere.
+            guard onChooseTime == nil else { return false }
+            return TaskStepsView.readTask(providers) { childID in
                 actionError = sync.attachStep(childID, to: task.id) ? nil : sync.lastSyncError
             }
         }
@@ -1889,6 +1914,10 @@ struct DashboardTaskRow: View {
                 .help("Save task changes")
                 .accessibilityIdentifier("task-save-\(task.id)")
             Menu {
+                if let onChooseTime {
+                    Button("Choose time…") { onChooseTime(task) }
+                    Divider()
+                }
                 if task.hierarchy?.parentID == nil {
                     Button("Add steps") { showsStepEditor = true }
                 }

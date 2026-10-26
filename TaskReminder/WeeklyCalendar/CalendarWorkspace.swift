@@ -6,29 +6,18 @@ enum CalendarDisplayMode: String, CaseIterable {
     case day = "Day", week = "Week"
 }
 
-/// Build all sidebar sections together; never regroup or sort from inside a per-task filter.
-struct CalendarTaskSections {
-    var overdue: [TaskItem] = []
-    var upcoming: [TaskItem] = []
-    var later: [TaskItem] = []
+/// Payloads a card can drag onto a calendar day. Planning never edits a deadline;
+/// it only creates or moves the task's planned block.
+enum CalendarTaskDragPayload {
+    static let plan = "taskreminder-plan:"
+    private static let hierarchy = "taskreminder-step:"
+    private static let dashboard = "taskreminder-task:"
 
-    init(tasks: [TaskItem], search: String, now: Date, cutoff: Date, calendar: Calendar = .autoupdatingCurrent) {
-        let dated = tasks.filter { task in
-            !task.isCompleted && (search.isEmpty || task.title.localizedCaseInsensitiveContains(search) ||
-                task.steps.contains { $0.title.localizedCaseInsensitiveContains(search) })
-        }.map { task in
-            (task, ([task] + task.steps.filter { !$0.isCompleted }).compactMap {
-                DeadlineColumnRules.deadline(for: $0, calendar: calendar)
-            }.min())
-        }.sorted {
-            let lhs = $0.1 ?? .distantFuture, rhs = $1.1 ?? .distantFuture
-            return lhs == rhs ? $0.0.id < $1.0.id : lhs < rhs
-        }
-        for (task, deadline) in dated {
-            if let deadline, deadline < now { overdue.append(task) }
-            else if let deadline, deadline <= cutoff { upcoming.append(task) }
-            else { later.append(task) }
-        }
+    static func taskID(from text: String) -> String? {
+        let prefixes = [plan, hierarchy, dashboard]
+        guard let prefix = prefixes.first(where: text.hasPrefix) else { return nil }
+        let id = String(text.dropFirst(prefix.count))
+        return id.isEmpty ? nil : id
     }
 }
 
@@ -162,8 +151,7 @@ struct CalendarTaskDropDelegate: DropDelegate {
         let start = CalendarGridRules.date(on: day, minute: Double(info.location.y / hourHeight * 60))
         guard let provider = info.itemProviders(for: [UTType.text]).first else { return false }
         _ = provider.loadObject(ofClass: NSString.self) { object, _ in
-            guard let text = object as? String, text.hasPrefix("taskreminder-plan:") else { return }
-            let id = String(text.dropFirst("taskreminder-plan:".count))
+            guard let text = object as? String, let id = CalendarTaskDragPayload.taskID(from: text) else { return }
             DispatchQueue.main.async { onPlace(id, start) }
         }
         return true
