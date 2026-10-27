@@ -43,11 +43,12 @@ struct DailyPlanBlockEditor: View {
             Text("Choose any time in 15-minute increments. Availability and calendar events are shown for reference.").captionStyle()
             if let error { Text(error).font(.system(size: 12)).foregroundColor(.primaryRed) }
             HStack {
-                if isExisting { Button("Remove", role: .destructive, action: onRemove) }
+                if isExisting { Button("Remove", role: .destructive, action: onRemove).accessibilityIdentifier("calendar-plan-remove") }
                 Spacer()
-                Button("Cancel", action: onClose)
+                Button("Cancel", action: onClose).accessibilityIdentifier("calendar-plan-cancel")
                 Button("Save") { error = onSave(block); if error == nil { onClose() } }
                     .buttonStyle(PrimaryButtonStyle(color: .primaryBlue))
+                    .accessibilityIdentifier("calendar-plan-save")
             }
         }.padding(24).frame(width: 400)
     }

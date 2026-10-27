@@ -119,6 +119,7 @@ struct DeadlinePanel<Footer: View>: View {
     private let includesStepDeadlines: Bool
     private let showsLater: Bool
     private let onChooseTime: ((TaskItem) -> Void)?
+    private let planningManager: DailyPlanManager
     private let footer: Footer
 
     @ObservedObject private var health = AppHealthState.shared
@@ -148,6 +149,7 @@ struct DeadlinePanel<Footer: View>: View {
         includesStepDeadlines: Bool = false,
         showsLater: Bool = false,
         onChooseTime: ((TaskItem) -> Void)? = nil,
+        planningManager: DailyPlanManager = .shared,
         @ViewBuilder footer: () -> Footer
     ) {
         self.onClose = onClose
@@ -156,6 +158,7 @@ struct DeadlinePanel<Footer: View>: View {
         self.includesStepDeadlines = includesStepDeadlines
         self.showsLater = showsLater
         self.onChooseTime = onChooseTime
+        self.planningManager = planningManager
         self.footer = footer()
     }
 
@@ -235,12 +238,14 @@ struct DeadlinePanel<Footer: View>: View {
         }
     }
 
+    private var isSearching: Bool { !(search?.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) }
+
     private var deadlineList: some View {
         let snapshot = DeadlinePanelSections(
             tasks: tasks, search: search?.wrappedValue ?? "", through: cutoff, now: now,
             includesStepDeadlines: includesStepDeadlines, includesUndated: showsLater
         )
-        let groups = snapshot.dayGroups(showAll: showAll)
+        let groups = snapshot.dayGroups(showAll: showAll || isSearching)
         return VStack(alignment: .leading, spacing: Spacing.md) {
             Text(cutoffText).captionStyle()
             Button("Through a date…", action: editCustomDate)
@@ -264,8 +269,8 @@ struct DeadlinePanel<Footer: View>: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityValue(showOverdue ? "Expanded" : "Collapsed")
-                    if showOverdue {
+                    .accessibilityValue(showOverdue || isSearching ? "Expanded" : "Collapsed")
+                    if showOverdue || isSearching {
                         deadlineTaskGroups(snapshot.overdue)
                     }
                 }
@@ -290,7 +295,7 @@ struct DeadlinePanel<Footer: View>: View {
             HStack {
                 Text("\(snapshot.upcoming.count) upcoming").captionStyle()
                 Spacer()
-                if snapshot.upcoming.count > DeadlineColumnRules.collapsedLimit {
+                if snapshot.upcoming.count > DeadlineColumnRules.collapsedLimit && !isSearching {
                     Button(showAll ? "Show fewer" : "Show all \(snapshot.upcoming.count)") { showAll.toggle() }
                         .buttonStyle(.plain)
                         .foregroundColor(.primaryBlue)
@@ -310,7 +315,7 @@ struct DeadlinePanel<Footer: View>: View {
     }
 
     private func laterSection(_ tasks: [TaskItem]) -> some View {
-        DisclosureGroup(isExpanded: $showLater) {
+        DisclosureGroup(isExpanded: Binding(get: { showLater || isSearching }, set: { showLater = $0 })) {
             deadlineTaskGroups(tasks)
         } label: {
             HStack {
@@ -321,7 +326,7 @@ struct DeadlinePanel<Footer: View>: View {
             .font(.system(size: 12, weight: .semibold))
             .contentShape(Rectangle())
         }
-        .accessibilityValue(showLater ? "Expanded" : "Collapsed")
+        .accessibilityValue(showLater || isSearching ? "Expanded" : "Collapsed")
     }
 
     private var rangeSelector: some View {
@@ -421,7 +426,8 @@ struct DeadlinePanel<Footer: View>: View {
                         .fixedSize()
                 }
                 ForEach(group.tasks) { task in
-                    DashboardTaskRow(task: task, presentation: .deadlines, onChooseTime: onChooseTime)
+                    DashboardTaskRow(task: task, presentation: .deadlines, onChooseTime: onChooseTime, planningManager: planningManager)
+                        .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("deadline-task-\(task.id)")
                 }
             }

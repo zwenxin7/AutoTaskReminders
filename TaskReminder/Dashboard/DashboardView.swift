@@ -1655,6 +1655,35 @@ struct PlanningChooseTimeAction: ViewModifier {
     }
 }
 
+/// Calendar actions remain visible even when task details are collapsed.
+struct PlanningTaskButton: View {
+    let task: TaskItem
+    let onChooseTime: (TaskItem) -> Void
+
+    var body: some View {
+        Button { onChooseTime(task) } label: {
+            Image(systemName: "calendar.badge.plus")
+                .font(.system(size: 15)).frame(width: 26, height: 26)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).foregroundColor(.primaryBlue)
+        .help("Choose a planned date and time")
+        .accessibilityLabel("Schedule \(task.title)")
+        .accessibilityIdentifier("calendar-schedule-\(task.id)")
+    }
+}
+
+/// Planning sources must not also advertise hierarchy drop targets.
+struct TaskHierarchyDropTarget: ViewModifier {
+    let enabled: Bool
+    let receive: ([NSItemProvider]) -> Bool
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if enabled { content.onDrop(of: [.text], isTargeted: nil, perform: receive) }
+        else { content }
+    }
+}
+
 struct DashboardTaskRow: View {
     enum Presentation { case dashboard, deadlines }
     let task: TaskItem
@@ -1666,6 +1695,7 @@ struct DashboardTaskRow: View {
     @ObservedObject private var longTermStore = LongTermStore.shared
     @ObservedObject private var miniProgress = MiniProgressController.shared
     @ObservedObject private var sync = ReminderSyncEngine.shared
+    @ObservedObject private var planningManager: DailyPlanManager
     @State private var editor: DashboardTaskEdit
     @State private var secondary: Secondary?
     @State private var showsNoteEditor = false
@@ -1678,58 +1708,53 @@ struct DashboardTaskRow: View {
     private enum Secondary { case priority, settings, goal, reminder }
 
     init(task: TaskItem, initiallyExpanded: Bool = false, presentation: Presentation = .dashboard,
-         onChooseTime: ((TaskItem) -> Void)? = nil) {
+         onChooseTime: ((TaskItem) -> Void)? = nil, planningManager: DailyPlanManager = .shared) {
         self.task = task
         self.presentation = presentation
         self.onChooseTime = onChooseTime
+        self.planningManager = planningManager
         _editor = State(initialValue: DashboardTaskEdit(task: task, initiallyExpanded: initiallyExpanded))
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button {
-                if editor.isExpanded, !saveEdits() { return }
-                editor.toggleExpanded(using: persistEdits)
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: editor.task.priority.sfSymbolName)
-                        .foregroundColor(priorityColor).frame(width: 16)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(task.title).font(.system(size: 14, weight: .semibold))
-                            .lineLimit(editor.isExpanded ? 3 : 1)
-                        if let parent = task.hierarchy?.parentTitle, task.hierarchy?.parentID != nil {
-                            Text("↳ \(parent)").font(.system(size: 10)).foregroundColor(.textSecondary).lineLimit(1)
-                        } else if let current = sync.task(withID: task.id), !current.steps.isEmpty, !editor.isExpanded {
-                            Text("\(current.stepSummary) · \(current.nextStep.map { "Next: " + $0.title } ?? "Ready to finish")")
-                                .font(.system(size: 10)).foregroundColor(.primaryBlue).lineLimit(1)
-                        }
-                        if !editor.isExpanded {
-                            HStack(spacing: 5) {
-                                if let date = editor.task.dueDate {
-                                    Text(date.formatted(date: .abbreviated,
-                                        time: editor.task.dueDateHasTime ? .shortened : .omitted))
-                                        .foregroundColor(DeadlineColumnRules.isOverdue(editor.task, now: Date()) ? .primaryRed : .textSecondary)
-                                    Text("·")
-                                }
-                                Text(HoverWheelRules.durationTitle(minutes: editor.task.durationMinutes))
-                                Text("·")
-                                Text("\(Int(editor.task.progress * 100))%").foregroundColor(.primaryGreen)
-                            }
-                            .font(.system(size: 11)).foregroundColor(.textSecondary)
-                            .lineLimit(1)
-                        }
+            HStack(alignment: .top, spacing: 4) {
+                if onChooseTime != nil {
+                    taskHeading
+                        .contentShape(Rectangle())
+                        .onDrag { NSItemProvider(object: (CalendarTaskDragPayload.plan + task.id) as NSString) }
+                        .onTapGesture(perform: toggleDetails)
+                        .accessibilityIdentifier("calendar-task-drag-\(task.id)")
+                    Button(action: toggleDetails) { disclosureIcon }
+                        .buttonStyle(.plain)
+                        .help(editor.isExpanded ? "Hide task details" : "Edit task details")
+                        .accessibilityLabel("Details for \(task.title)")
+                        .accessibilityValue(editor.isExpanded ? "Details expanded" : "Details collapsed")
+                        .accessibilityIdentifier("dashboard-task-details-\(task.id)")
+                } else {
+                    Button(action: toggleDetails) {
+                        HStack(spacing: 8) { taskHeading; disclosureIcon }.contentShape(Rectangle())
                     }
-                    Spacer(minLength: 0)
-                    Image(systemName: editor.isExpanded ? "chevron.up.circle.fill" : "chevron.down.circle")
-                        .font(.system(size: 19)).foregroundColor(theme?.accent ?? .accentColor)
+                    .buttonStyle(.plain).foregroundColor(.textPrimary)
+                    .help(editor.isExpanded ? "Hide task details" : "Edit task details")
+                    .accessibilityLabel(task.title)
+                    .accessibilityValue(editor.isExpanded ? "Details expanded" : "Details collapsed")
+                    .accessibilityIdentifier("dashboard-task-details-\(task.id)")
                 }
-                .contentShape(Rectangle())
+                if let onChooseTime { PlanningTaskButton(task: task, onChooseTime: onChooseTime) }
             }
-            .buttonStyle(.plain).foregroundColor(.textPrimary)
-            .help(editor.isExpanded ? "Hide task details" : "Edit task details")
-            .accessibilityLabel(task.title)
-            .accessibilityValue(editor.isExpanded ? "Details expanded" : "Details collapsed")
-            .accessibilityIdentifier("dashboard-task-details-\(task.id)")
+            if onChooseTime != nil {
+                if let date = TaskHierarchyRules.rankingTask(task).dueDate,
+                   date < (task.dueDate ?? .distantFuture) {
+                    Text("Step due \(date.formatted(date: .abbreviated, time: .omitted))")
+                        .font(.system(size: 10)).foregroundColor(.textSecondary)
+                }
+                if let planned = planningManager.nextPlannedBlock(for: task.id) {
+                    Text("Planned \(planned.startDate.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.system(size: 10)).foregroundColor(.primaryBlue)
+                        .accessibilityIdentifier("calendar-planned-\(task.id)")
+                }
+            }
 
             if editor.isExpanded {
                 ViewThatFits(in: .horizontal) {
@@ -1745,7 +1770,7 @@ struct DashboardTaskRow: View {
                 .zIndex(100)
                 if task.hierarchy?.parentID == nil,
                    showsStepEditor || sync.task(withID: task.id)?.steps.isEmpty == false {
-                    TaskStepsView(parentID: task.id, onChooseTime: onChooseTime)
+                    TaskStepsView(parentID: task.id, onChooseTime: onChooseTime, planningManager: planningManager)
                 }
                 notes
                 if showsNoteEditor {
@@ -1783,13 +1808,11 @@ struct DashboardTaskRow: View {
         .onDrag {
             NSItemProvider(object: ((onChooseTime == nil ? "taskreminder-task:" : CalendarTaskDragPayload.plan) + task.id) as NSString)
         }
-        .onDrop(of: [.text], isTargeted: nil) { providers in
-            // Planning rows only feed the calendar grid; hierarchy drops stay unchanged elsewhere.
-            guard onChooseTime == nil else { return false }
+        .modifier(TaskHierarchyDropTarget(enabled: onChooseTime == nil) { providers in
             return TaskStepsView.readTask(providers) { childID in
                 actionError = sync.attachStep(childID, to: task.id) ? nil : sync.lastSyncError
             }
-        }
+        })
         .onChange(of: task) { editor.receive($0) }
         .task(id: didSave) {
             guard didSave else { return }
@@ -1797,6 +1820,49 @@ struct DashboardTaskRow: View {
             guard !Task.isCancelled else { return }
             didSave = false
         }
+    }
+
+    private var taskHeading: some View {
+        HStack(spacing: 8) {
+            Image(systemName: editor.task.priority.sfSymbolName)
+                .foregroundColor(priorityColor).frame(width: 16)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(task.title).font(.system(size: 14, weight: .semibold))
+                    .lineLimit(editor.isExpanded ? 3 : onChooseTime != nil ? 2 : 1)
+                if let parent = task.hierarchy?.parentTitle, task.hierarchy?.parentID != nil {
+                    Text("↳ \(parent)").font(.system(size: 10)).foregroundColor(.textSecondary).lineLimit(1)
+                } else if let current = sync.task(withID: task.id), !current.steps.isEmpty, !editor.isExpanded {
+                    Text("\(current.stepSummary) · \(current.nextStep.map { "Next: " + $0.title } ?? "Ready to finish")")
+                        .font(.system(size: 10)).foregroundColor(.primaryBlue).lineLimit(1)
+                }
+                if !editor.isExpanded {
+                    HStack(spacing: 5) {
+                        if let date = editor.task.dueDate {
+                            Text(date.formatted(date: .abbreviated,
+                                time: editor.task.dueDateHasTime ? .shortened : .omitted))
+                                .foregroundColor(DeadlineColumnRules.isOverdue(editor.task, now: Date()) ? .primaryRed : .textSecondary)
+                            Text("·")
+                        }
+                        Text(HoverWheelRules.durationTitle(minutes: editor.task.durationMinutes))
+                        Text("·")
+                        Text("\(Int(editor.task.progress * 100))%").foregroundColor(.primaryGreen)
+                    }
+                    .font(.system(size: 11)).foregroundColor(.textSecondary)
+                    .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var disclosureIcon: some View {
+        Image(systemName: editor.isExpanded ? "chevron.up.circle.fill" : "chevron.down.circle")
+            .font(.system(size: 19)).foregroundColor(theme?.accent ?? .accentColor)
+    }
+
+    private func toggleDetails() {
+        if editor.isExpanded, !saveEdits() { return }
+        editor.toggleExpanded(using: persistEdits)
     }
 
     private var priorityMap: some View {

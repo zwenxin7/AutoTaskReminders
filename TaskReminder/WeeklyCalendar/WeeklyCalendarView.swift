@@ -104,7 +104,7 @@ private struct AvailabilityOccurrence: Identifiable {
 struct WeeklyCalendarView: View {
     @ObservedObject private var navigation: CalendarNavigation
     private let usesLiveData: Bool
-    @ObservedObject private var dailyPlan = DailyPlanManager.shared
+    @ObservedObject private var dailyPlan: DailyPlanManager
     @ObservedObject private var store = LongTermStore.shared
     @ObservedObject private var coordinator = LongTermCoordinator.shared
     @ObservedObject private var sync = ReminderSyncEngine.shared
@@ -139,8 +139,9 @@ struct WeeklyCalendarView: View {
     private var weekDates: [Date] { navigation.visibleDates }
     private var planningTasks: [TaskItem] { sync.planningTasks.filter { !$0.isCompleted } }
 
-    init(navigation: CalendarNavigation? = nil, usesLiveData: Bool = true) {
+    init(navigation: CalendarNavigation? = nil, usesLiveData: Bool = true, dailyPlan: DailyPlanManager = .shared) {
         self.navigation = navigation ?? .shared; self.usesLiveData = usesLiveData
+        self.dailyPlan = dailyPlan
     }
 
     var body: some View {
@@ -589,7 +590,7 @@ struct WeeklyCalendarView: View {
 
     private var taskSidebar: some View {
         DeadlinePanel(search: $search, tasks: sync.topLevelTasks, includesStepDeadlines: true,
-                      showsLater: true, onChooseTime: { editTask($0) }) {
+                      showsLater: true, onChooseTime: { editTask($0) }, planningManager: dailyPlan) {
             VStack(alignment: .leading, spacing: Spacing.md) {
                 Divider()
                 DisclosureGroup("Long-term planning", isExpanded: $showLongTerm) { longTermPlanning }
@@ -598,6 +599,7 @@ struct WeeklyCalendarView: View {
         }
         .padding(12)
         .background(Color.cardBackground.opacity(0.3))
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("calendar-task-sidebar")
     }
 
@@ -696,7 +698,7 @@ struct WeeklyCalendarView: View {
     @discardableResult private func saveTask(_ value: DailyPlanBlock?, replacing old: DailyPlanBlock?) -> Bool {
         guard health.canUseLocalData, health.hasReminderSnapshot else { history.error = "Wait for Reminders to finish loading before planning."; return false }
         let saved = history.editTask(value, replacing: old, manager: dailyPlan, tasks: { ReminderSyncEngine.shared.allTasks }, undoManager: undoManager)
-        if saved { currentStatus(nil); if let value { navigation.selectedDate = value.startDate }; TaskScheduler.shared.evaluateNow() }
+        if saved { currentStatus(nil); if let value { navigation.selectedDate = value.startDate }; if usesLiveData { TaskScheduler.shared.evaluateNow() } }
         return saved
     }
     private func placeTask(_ id: String, _ start: Date) {

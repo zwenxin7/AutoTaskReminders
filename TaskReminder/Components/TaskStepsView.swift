@@ -8,6 +8,7 @@ struct TaskStepsView: View {
     var allowsEditing = true
     /// Supplied by the Calendar sidebar so a step can be planned at a precise time.
     var onChooseTime: ((TaskItem) -> Void)? = nil
+    @ObservedObject var planningManager: DailyPlanManager = .shared
     @ObservedObject private var sync = ReminderSyncEngine.shared
     @State private var draft = ""
     @State private var identities: [UUID] = []
@@ -43,12 +44,21 @@ struct TaskStepsView: View {
                                 Text("\(index + 1). \(step.title)")
                                     .strikethrough(step.isCompleted).foregroundColor(step.isCompleted ? .textSecondary
                                         : parent?.nextStep?.id == step.id ? .primaryBlue : .textPrimary)
+                                if onChooseTime != nil {
+                                    Text(HoverWheelRules.durationTitle(minutes: step.durationMinutes))
+                                        .font(.system(size: 10)).foregroundColor(.textSecondary)
+                                }
                                 if let date = step.dueDate {
                                     Text(date.formatted(date: .abbreviated, time: step.dueDateHasTime ? .shortened : .omitted))
                                         .font(.system(size: 10)).foregroundColor(.textSecondary)
                                 }
+                                if onChooseTime != nil, let planned = planningManager.nextPlannedBlock(for: step.id) {
+                                    Text("Planned \(planned.startDate.formatted(date: .abbreviated, time: .shortened))")
+                                        .font(.system(size: 10)).foregroundColor(.primaryBlue)
+                                        .accessibilityIdentifier("calendar-planned-\(step.id)")
+                                }
                             }.frame(maxWidth: .infinity, alignment: .leading)
-                            if !step.isCompleted {
+                            if !step.isCompleted, onChooseTime == nil {
                                 CompactHoverDurationWheel(totalMinutes: Binding(get: { step.durationMinutes }, set: { minutes in
                                     guard var latest = sync.task(withID: step.id) else { return }
                                     latest.durationMinutes = minutes
@@ -58,9 +68,15 @@ struct TaskStepsView: View {
                                 Button { accept(TaskScheduler.shared.startTask(step)) } label: { Image(systemName: "play.fill") }
                                     .buttonStyle(.plain).help("Start this step").accessibilityLabel("Start \(step.title)")
                             }
+                            if let onChooseTime, !step.isCompleted {
+                                PlanningTaskButton(task: step, onChooseTime: onChooseTime)
+                            }
                             if allowsEditing {
                                 Menu {
-                                    if let onChooseTime, !step.isCompleted { Button("Choose time…") { onChooseTime(step) } }
+                                    if let onChooseTime, !step.isCompleted {
+                                        Button("Choose time…") { onChooseTime(step) }
+                                        Button("Start now") { accept(TaskScheduler.shared.startTask(step)) }
+                                    }
                                     if !step.isCompleted { Button("Edit details") { expandedStep = expandedStep == step.id ? nil : step.id } }
                                     Button("Move up") { accept(sync.moveStep(step.id, by: -1)) }.disabled(index == 0)
                                     Button("Move down") { accept(sync.moveStep(step.id, by: 1)) }.disabled(index == steps.count - 1)
@@ -71,17 +87,17 @@ struct TaskStepsView: View {
                         }
                         .font(.system(size: 11)).padding(.vertical, 4).contentShape(Rectangle())
                         .onDrag { NSItemProvider(object: ("taskreminder-step:" + step.id) as NSString) }
-                        .onDrop(of: [UTType.text], isTargeted: nil) { providers in
+                        .modifier(TaskHierarchyDropTarget(enabled: onChooseTime == nil) { providers in
                             Self.readTask(providers) { id in
                                 if sync.groupID(for: id) != parentID,
                                    !sync.attachStep(id, to: parentID) { accept(false); return }
                                 accept(sync.moveStep(id, before: step.id))
                             }
-                        }
+                        })
                         .modifier(PlanningChooseTimeAction(
                             onChooseTime: step.isCompleted ? nil : onChooseTime.map { choose in { choose(step) } }))
                         if expandedStep == step.id, !step.isCompleted {
-                            AnyView(DashboardTaskRow(task: step, initiallyExpanded: true, presentation: .deadlines, onChooseTime: onChooseTime))
+                            AnyView(DashboardTaskRow(task: step, initiallyExpanded: true, presentation: .deadlines, onChooseTime: onChooseTime, planningManager: planningManager))
                         }
                     }
                 }
