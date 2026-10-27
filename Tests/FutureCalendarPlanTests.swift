@@ -49,16 +49,16 @@ final class FutureCalendarPlanTests: XCTestCase {
             XCTAssertEqual(t.dueDate, date(3))
         }
     }
-    func testMoveIntoExistingSessionRejectsWithoutOverwritingEitherSession() throws {
+    func testMoveOntoDayWithAnotherSessionPreservesBothSessions() throws {
         try withManager { manager, _, _, _ in
             let t = task(), first = DailyPlanBlock(task: task(), startDate: date(), durationMinutes: 30)
             let second = DailyPlanBlock(task: t, startDate: date(1), durationMinutes: 60)
             XCTAssertNil(manager.saveCalendarPlan([first], on: first.startDate, tasks: [t]))
             XCTAssertNil(manager.saveCalendarPlan([second], on: second.startDate, tasks: [t]))
             var moved = first; moved.startDate = second.startDate
-            XCTAssertNotNil(manager.editCalendarBlock(moved, replacing: first, tasks: [t]))
-            XCTAssertEqual(manager.calendarBlocks(on: first.startDate), [first])
-            XCTAssertEqual(manager.calendarBlocks(on: second.startDate), [second])
+            XCTAssertNil(manager.editCalendarBlock(moved, replacing: first, tasks: [t]))
+            XCTAssertTrue(manager.calendarBlocks(on: first.startDate).isEmpty)
+            XCTAssertEqual(Set(manager.calendarBlocks(on: second.startDate).map(\.id)), [first.id, second.id])
         }
     }
     func testFuturePlanningDoesNotReviewTodayAndActivatesAfterMidnight() throws {
@@ -110,4 +110,94 @@ final class FutureCalendarPlanTests: XCTestCase {
             XCTAssertEqual(manager.scheduledBlock(for: t.id)?.state, .started)
         }
     }
+    func testSameTaskSessionsPersistAndMoveRemoveIndependentlyWithUndo() throws {
+        try withManager { manager, defaults, _, clock in
+            let t = task()
+            let morning = DailyPlanBlock(task: t, startDate: date(), durationMinutes: 30)
+            let afternoon = DailyPlanBlock(task: t, startDate: date(hour: 14), durationMinutes: 60)
+            XCTAssertNotEqual(morning.id, afternoon.id)
+            XCTAssertNil(manager.editCalendarBlock(morning, replacing: nil, tasks: [t]))
+            XCTAssertNil(manager.editCalendarBlock(afternoon, replacing: nil, tasks: [t]))
+            let restored = DailyPlanManager(defaults: defaults, nowProvider: clock, calendar: calendar)
+            XCTAssertEqual(restored.calendarBlocks(on: date()), [morning, afternoon])
+            var moved = afternoon; moved.startDate = date(hour: 15); moved.durationMinutes = 45
+            XCTAssertNil(restored.editCalendarBlock(moved, replacing: afternoon, tasks: [t]))
+            XCTAssertEqual(restored.calendarBlocks(on: date()), [morning, moved])
+            XCTAssertNil(restored.editCalendarBlock(nil, replacing: morning, tasks: [t]))
+            XCTAssertEqual(restored.calendarBlocks(on: date()), [moved])
+            XCTAssertNil(restored.editCalendarBlock(morning, replacing: nil, tasks: [t]))
+            XCTAssertEqual(restored.calendarBlocks(on: date()), [morning, moved])
+            XCTAssertEqual(t.dueDate, date(3))
+        }
+    }
+
+    func testNotificationsSnoozeAndStartedStateTargetExactSession() throws {
+        try withManager { manager, _, set, _ in
+            let t = task()
+            let first = DailyPlanBlock(task: t, startDate: date(), durationMinutes: 60)
+            let second = DailyPlanBlock(task: t, startDate: date(hour: 10, minute: 15), durationMinutes: 30)
+            XCTAssertNil(manager.saveCalendarPlan([first, second], on: date(), tasks: [t]))
+            set(date(hour: 10, minute: 15))
+            manager.markScheduledNotification(second, at: date(hour: 10, minute: 15))
+            XCTAssertNil(manager.scheduledBlock(id: first.id)?.lastNotifiedAt)
+            XCTAssertNotNil(manager.scheduledBlock(id: second.id)?.lastNotifiedAt)
+            XCTAssertTrue(manager.snoozeScheduledBlock(id: second.id, until: date(hour: 10, minute: 30)))
+            XCTAssertNil(manager.scheduledBlock(id: first.id)?.snoozedUntil)
+            XCTAssertEqual(manager.scheduledBlock(id: second.id)?.snoozedUntil, date(hour: 10, minute: 30))
+            manager.markScheduledState(blockID: second.id, state: .started)
+            XCTAssertEqual(manager.scheduledBlock(for: t.id)?.id, second.id)
+            manager.markScheduledState(taskID: t.id, state: .needsReplan)
+            XCTAssertEqual(manager.scheduledBlock(id: first.id)?.state, .pending)
+            XCTAssertEqual(manager.scheduledBlock(id: second.id)?.state, .needsReplan)
+        }
+    }
+
+    func testLaterSessionBecomesDueAfterEarlierSessionWasDelivered() throws {
+        try withManager { manager, _, set, _ in
+            let t = task()
+            let first = DailyPlanBlock(task: t, startDate: date(), durationMinutes: 30)
+            let second = DailyPlanBlock(task: t, startDate: date(hour: 14), durationMinutes: 30)
+            XCTAssertNil(manager.saveCalendarPlan([first, second], on: date(), tasks: [t]))
+            set(date()); manager.markScheduledNotification(first, at: date())
+            set(date(hour: 14)); manager.reconcileCalendarPlan(tasks: [t], at: date(hour: 14))
+            XCTAssertEqual(manager.nextScheduledBlock(at: date(hour: 14))?.id, second.id)
+            XCTAssertEqual(manager.scheduledBlock(for: t.id)?.id, second.id)
+            XCTAssertTrue(manager.snoozeScheduledTask(taskID: t.id, until: date(hour: 14, minute: 15)))
+            XCTAssertNil(manager.scheduledBlock(id: first.id)?.snoozedUntil)
+        }
+    }
+
+    func testLegacySessionIdentityIsStableAndPreservesDeliveryState() throws {
+        let t = task()
+        var block = DailyPlanBlock(task: t, startDate: date(), durationMinutes: 45)
+        block.lastNotifiedAt = date(); block.snoozedUntil = date(hour: 10, minute: 15)
+        let data = try JSONEncoder().encode(block)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        object.removeValue(forKey: "id")
+        let legacy = try JSONSerialization.data(withJSONObject: object)
+        let first = try JSONDecoder().decode(DailyPlanBlock.self, from: legacy)
+        let second = try JSONDecoder().decode(DailyPlanBlock.self, from: legacy)
+        XCTAssertEqual(first, second)
+        XCTAssertEqual(first.lastNotifiedAt, block.lastNotifiedAt)
+        XCTAssertEqual(first.snoozedUntil, block.snoozedUntil)
+        XCTAssertEqual(try JSONDecoder().decode(DailyPlanBlock.self, from: JSONEncoder().encode(first)), first)
+    }
+
+    func testRunningSessionDoesNotPreventAddingOrEditingAnotherSession() throws {
+        try withManager { manager, _, _, _ in
+            let t = task()
+            let first = DailyPlanBlock(task: t, startDate: date(), durationMinutes: 30)
+            let second = DailyPlanBlock(task: t, startDate: date(hour: 14), durationMinutes: 30)
+            XCTAssertNil(manager.editCalendarBlock(first, replacing: nil, tasks: [t]))
+            manager.markScheduledState(blockID: first.id, state: .started)
+            XCTAssertNil(manager.editCalendarBlock(second, replacing: nil, tasks: [t]))
+            var moved = second; moved.startDate = date(hour: 15)
+            XCTAssertNil(manager.editCalendarBlock(moved, replacing: second, tasks: [t]))
+            XCTAssertEqual(manager.scheduledBlock(id: first.id)?.state, .started)
+            XCTAssertNotNil(manager.editCalendarBlock(nil, replacing: manager.scheduledBlock(id: first.id), tasks: [t]))
+            XCTAssertNil(manager.editCalendarBlock(nil, replacing: moved, tasks: [t]))
+            XCTAssertEqual(manager.calendarBlocks(on: date()).count, 1)
+        }
+    }
+
 }

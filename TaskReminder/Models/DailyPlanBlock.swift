@@ -2,7 +2,7 @@ import Foundation
 
 struct DailyPlanBlock: Identifiable, Codable, Equatable {
     enum State: String, Codable { case pending, started, completed, needsReplan }
-    var id: String { taskID }
+    var id: String
     var taskID: String
     var title: String
     var taskTypeListID: String?
@@ -15,11 +15,32 @@ struct DailyPlanBlock: Identifiable, Codable, Equatable {
     var interval: DateInterval { DateInterval(start: startDate, end: endDate) }
 
     init(task: TaskItem, startDate: Date, durationMinutes: Int) {
+        id = UUID().uuidString
         taskID = task.id
         title = task.focusTitle
         taskTypeListID = task.reminderListIdentifier
         self.startDate = startDate
         self.durationMinutes = durationMinutes
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, taskID, title, taskTypeListID, startDate, durationMinutes, state, lastNotifiedAt, snoozedUntil
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        taskID = try values.decode(String.self, forKey: .taskID)
+        title = try values.decode(String.self, forKey: .title)
+        taskTypeListID = try values.decodeIfPresent(String.self, forKey: .taskTypeListID)
+        startDate = try values.decode(Date.self, forKey: .startDate)
+        durationMinutes = try values.decode(Int.self, forKey: .durationMinutes)
+        state = try values.decodeIfPresent(State.self, forKey: .state) ?? .pending
+        lastNotifiedAt = try values.decodeIfPresent(Date.self, forKey: .lastNotifiedAt)
+        snoozedUntil = try values.decodeIfPresent(Date.self, forKey: .snoozedUntil)
+        // Legacy plans had one block per task/day. Keep their identity stable across reads
+        // until the next save writes the new explicit ID.
+        id = try values.decodeIfPresent(String.self, forKey: .id)
+            ?? "legacy-\(taskID)-\(startDate.timeIntervalSinceReferenceDate)"
     }
 
     func isDue(at now: Date) -> Bool {

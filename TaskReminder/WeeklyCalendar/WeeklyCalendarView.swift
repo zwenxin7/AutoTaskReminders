@@ -510,6 +510,7 @@ struct WeeklyCalendarView: View {
             Button("Remove from plan") { _ = saveTask(nil, replacing: block) }.disabled(!editable)
         }
         .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("calendar-block-\(block.id)")
         .accessibilityLabel("\(block.title), \(block.startDate.formatted()), \(block.durationMinutes) minutes")
         .accessibilityAction(named: Text("Edit time")) { editTask(block) }
     }
@@ -687,9 +688,8 @@ struct WeeklyCalendarView: View {
         editingEventOriginal = editable; editingEvent = editable
     }
     private func editTask(_ task: TaskItem) {
-        let existing = dailyPlan.nextPlannedBlock(for: task.id)
-        originalDailyBlock = existing
-        editingDailyBlock = existing ?? DailyPlanBlock(task: task, startDate: defaultStart, durationMinutes: min(240, max(15, DailyPlanRules.snappedMinutes(Double(task.durationMinutes)))))
+        originalDailyBlock = nil
+        editingDailyBlock = DailyPlanBlock(task: task, startDate: defaultStart, durationMinutes: min(240, max(15, DailyPlanRules.snappedMinutes(Double(task.durationMinutes)))))
     }
     private func editTask(_ block: DailyPlanBlock) {
         guard block.state != .started && block.state != .completed else { return }
@@ -703,9 +703,8 @@ struct WeeklyCalendarView: View {
     }
     private func placeTask(_ id: String, _ start: Date) {
         guard let task = planningTasks.first(where: { $0.id == id }) else { return }
-        let old = dailyPlan.nextPlannedBlock(for: id)
-        let value = DailyPlanBlock(task: task, startDate: start, durationMinutes: old?.durationMinutes ?? min(240, max(15, DailyPlanRules.snappedMinutes(Double(task.durationMinutes)))))
-        _ = saveTask(value, replacing: old)
+        let value = DailyPlanBlock(task: task, startDate: start, durationMinutes: min(240, max(15, DailyPlanRules.snappedMinutes(Double(task.durationMinutes)))))
+        _ = saveTask(value, replacing: nil)
     }
     private func changeTask(_ block: DailyPlanBlock, to interval: DateInterval) {
         var value = block; value.startDate = interval.start; value.durationMinutes = Int(interval.duration / 60)

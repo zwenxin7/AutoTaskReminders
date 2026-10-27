@@ -31,7 +31,10 @@ class DailyPlanManager: ObservableObject {
     
     var todayTaskIDs: [String] {
         get {
-            if let plan = calendarPlan(on: nowProvider()) { return plan.blocks.map(\.taskID) }
+            if let plan = calendarPlan(on: nowProvider()) {
+                var seen = Set<String>()
+                return plan.blocks.compactMap { seen.insert($0.taskID).inserted ? $0.taskID : nil }
+            }
             resetIfNeeded(); return defaults.stringArray(forKey: todayTaskIDsKey) ?? []
         }
         set { defaults.set(newValue, forKey: todayTaskIDsKey) }
@@ -117,6 +120,10 @@ class DailyPlanManager: ObservableObject {
     @discardableResult
     func saveCalendarPlan(_ blocks: [DailyPlanBlock], on day: Date, tasks: [TaskItem]) -> String? {
         do {
+            let otherIDs = Set(storedCalendarPlans.filter { !samePlanDay($0, as: day) }.flatMap(\.blocks).map(\.id))
+            guard !blocks.contains(where: { otherIDs.contains($0.id) }) else {
+                return "This block already exists on another day. Move it instead."
+            }
             let plan = try validatedPlan(blocks, on: day, tasks: tasks, old: calendarBlocks(on: day))
             persistCalendarPlan(plan)
             if calendar.isDate(day, inSameDayAs: nowProvider()) { saveTodayTaskIDs(plan.blocks.map(\.taskID)) }
@@ -143,7 +150,7 @@ class DailyPlanManager: ObservableObject {
         let dates = [original?.startDate, replacement?.startDate].compactMap { $0 }
         let days = Set(dates.map { calendar.startOfDay(for: $0) })
         if let original {
-            guard let current = calendarBlocks(on: original.startDate).first(where: { $0.taskID == original.taskID }), current == original else {
+            guard let current = calendarBlocks(on: original.startDate).first(where: { $0.id == original.id }), current == original else {
                 return "This plan changed. Select the task again before editing or undoing."
             }
             guard current.state != .started && current.state != .completed else {
@@ -151,9 +158,9 @@ class DailyPlanManager: ObservableObject {
             }
         }
         if let replacement {
-            guard replacement.taskID == (original?.taskID ?? replacement.taskID) else { return "Choose the same task when moving a block." }
-            if let occupied = calendarBlocks(on: replacement.startDate).first(where: { $0.taskID == replacement.taskID }), occupied != original {
-                return "This task already has a block on that day. Move that block instead."
+            guard replacement.taskID == (original?.taskID ?? replacement.taskID), replacement.id == (original?.id ?? replacement.id) else { return "Choose the same task when moving a block." }
+            if plannedCalendarBlocks.contains(where: { $0.id == replacement.id && $0 != original }) {
+                return "This block already exists. Select it again before editing."
             }
         }
         do {
@@ -161,7 +168,7 @@ class DailyPlanManager: ObservableObject {
                 let old = calendarBlocks(on: day)
                 var blocks = old
                 if let original, calendar.isDate(original.startDate, inSameDayAs: day) {
-                    blocks.removeAll { $0.taskID == original.taskID }
+                    blocks.removeAll { $0.id == original.id }
                 }
                 if let replacement, calendar.isDate(replacement.startDate, inSameDayAs: day) { blocks.append(replacement) }
                 let plan = try validatedPlan(blocks, on: day, tasks: tasks, old: old)
@@ -174,21 +181,21 @@ class DailyPlanManager: ObservableObject {
     }
 
     private func validatedPlan(_ blocks: [DailyPlanBlock], on day: Date, tasks: [TaskItem], old: [DailyPlanBlock]) throws -> DailyCalendarPlan {
-        guard Set(blocks.map(\.taskID)).count == blocks.count else {
-            throw CalendarPlanEditError.invalid("This task is already on this day. Drag its block to move it.")
+        guard Set(blocks.map(\.id)).count == blocks.count else {
+            throw CalendarPlanEditError.invalid("This block is duplicated in the plan.")
         }
-        if old.contains(where: { current in current.state == .started && !blocks.contains { $0.taskID == current.taskID } }) {
+        if old.contains(where: { current in current.state == .started && !blocks.contains { $0.id == current.id } }) {
             throw CalendarPlanEditError.invalid("End the focus session before removing this task from the plan.")
         }
         var confirmed: [DailyPlanBlock] = []
         for var block in blocks.sorted(by: { $0.startDate < $1.startDate }) {
             guard let task = tasks.first(where: { $0.id == block.taskID }) else { throw CalendarPlanEditError.invalid("A planned task is no longer available.") }
-            if let existing = old.first(where: { $0.taskID == block.taskID }),
+            if let existing = old.first(where: { $0.id == block.id }),
                [.started, .completed].contains(existing.state),
                (existing.startDate != block.startDate || existing.durationMinutes != block.durationMinutes) {
                 throw CalendarPlanEditError.invalid("Finish or end the focus session before editing this task's plan.")
             }
-            if let existing = old.first(where: { $0.taskID == block.taskID && $0.startDate == block.startDate && $0.durationMinutes == block.durationMinutes }) {
+            if let existing = old.first(where: { $0.id == block.id && $0.startDate == block.startDate && $0.durationMinutes == block.durationMinutes }) {
                 block = existing // Preserve delivery/focus state across an unchanged confirmation.
             } else {
                 block.state = .pending; block.lastNotifiedAt = nil; block.snoozedUntil = nil
@@ -198,7 +205,7 @@ class DailyPlanManager: ObservableObject {
             if block.state == .pending {
                 if let error = DailyPlanRules.validation(block, task: task, on: day, calendar: calendar) { throw CalendarPlanEditError.invalid(error) }
                 if block.startDate < nowProvider(), !old.contains(where: {
-                    $0.taskID == block.taskID && $0.startDate == block.startDate &&
+                    $0.id == block.id && $0.startDate == block.startDate &&
                         ($0.durationMinutes == block.durationMinutes || ($0.state == .pending && $0.endDate > nowProvider() && block.endDate > nowProvider()))
                 }) {
                     throw CalendarPlanEditError.invalid("Choose a future start time for a new or moved task.")
@@ -252,30 +259,55 @@ class DailyPlanManager: ObservableObject {
             !$0.steps.contains { reservedIDs.contains($0.id) } }
     }
 
-    func scheduledBlock(for taskID: String) -> DailyPlanBlock? { calendarBlocks(on: nowProvider()).first { $0.taskID == taskID } }
+    func scheduledBlock(id: String) -> DailyPlanBlock? {
+        plannedCalendarBlocks.first { $0.id == id }
+    }
+
+    /// Focus controls target the running session; reminders target the current window.
+    /// Fall back to the next/last block for older task-based callers.
+    func scheduledBlock(for taskID: String) -> DailyPlanBlock? {
+        let blocks = plannedCalendarBlocks.filter { $0.taskID == taskID }
+        let now = nowProvider()
+        return blocks.first { $0.state == .started }
+            ?? blocks.first { $0.state == .pending && now >= $0.startDate && now < $0.endDate }
+            ?? blocks.first { $0.state == .pending && $0.startDate > now }
+            ?? calendarBlocks(on: now).last { $0.taskID == taskID }
+    }
 
     func markScheduledNotification(_ block: DailyPlanBlock, at now: Date) {
-        updateScheduledBlock(block.taskID) { current in
+        updateScheduledBlock(id: block.id) { current in
             guard current.startDate == block.startDate, current.durationMinutes == block.durationMinutes, current.isDue(at: now) else { return }
             current.lastNotifiedAt = now; current.snoozedUntil = nil
         }
     }
 
     func markScheduledState(taskID: String, state: DailyPlanBlock.State) {
-        updateScheduledBlock(taskID) { $0.state = state }
+        guard let block = scheduledBlock(for: taskID) else { return }
+        markScheduledState(blockID: block.id, state: state)
+    }
+
+    func markScheduledState(blockID: String, state: DailyPlanBlock.State) {
+        updateScheduledBlock(id: blockID) { $0.state = state }
     }
 
     @discardableResult
     func snoozeScheduledTask(taskID: String, until deadline: Date) -> Bool {
-        guard let block = scheduledBlock(for: taskID), block.state == .pending,
+        guard let block = scheduledBlock(for: taskID) else { return false }
+        return snoozeScheduledBlock(id: block.id, until: deadline)
+    }
+
+    @discardableResult
+    func snoozeScheduledBlock(id: String, until deadline: Date) -> Bool {
+        guard let block = scheduledBlock(id: id), block.state == .pending,
               nowProvider() >= block.startDate, nowProvider() < block.endDate,
               deadline > nowProvider(), deadline < block.endDate else { return false }
-        updateScheduledBlock(taskID) { $0.snoozedUntil = deadline }
+        updateScheduledBlock(id: id) { $0.snoozedUntil = deadline }
         return true
     }
 
-    private func updateScheduledBlock(_ taskID: String, change: (inout DailyPlanBlock) -> Void) {
-        guard var plan = calendarPlan(on: nowProvider()), let index = plan.blocks.firstIndex(where: { $0.taskID == taskID }) else { return }
+    private func updateScheduledBlock(id: String, change: (inout DailyPlanBlock) -> Void) {
+        guard let block = scheduledBlock(id: id), var plan = calendarPlan(on: block.startDate),
+              let index = plan.blocks.firstIndex(where: { $0.id == id }) else { return }
         change(&plan.blocks[index]); persistCalendarPlan(plan)
     }
 

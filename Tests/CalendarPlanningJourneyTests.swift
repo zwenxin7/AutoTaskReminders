@@ -80,6 +80,13 @@ final class CalendarPlanningJourneyTests: XCTestCase {
         try run(window, manager, navigation, undo)
     }
 
+    private func editBlock(_ block: DailyPlanBlock, in window: NSWindow) throws {
+        let node = try find("calendar-block-\(block.id)", in: window)
+        let action = try XCTUnwrap((node.accessibilityCustomActions?() ?? []).first { $0.name == "Edit time" })
+        XCTAssertTrue(action.handler?() ?? false)
+        settle()
+    }
+
     func testCalendarNativeCreateCancelSaveReopenUndoRedoAndRemove() throws {
         let task = TaskItem(id: "journey-root", title: "Plan through the real Calendar", dueDate: Date(), durationMinutes: 45)
         try withCalendar([task]) { window, manager, navigation, undo in
@@ -106,12 +113,41 @@ final class CalendarPlanningJourneyTests: XCTestCase {
             XCTAssertTrue(manager.plannedCalendarBlocks.isEmpty)
             undo.redo(); settle()
             XCTAssertEqual(manager.plannedCalendarBlocks, [saved])
-            try press("calendar-schedule-\(task.id)", in: window)
+            try editBlock(saved, in: window)
             try press("calendar-plan-save", in: window)
-            XCTAssertEqual(manager.plannedCalendarBlocks, [saved], "Reopening a plan must edit it, not duplicate it")
-            try press("calendar-schedule-\(task.id)", in: window)
+            XCTAssertEqual(manager.plannedCalendarBlocks, [saved], "Editing a block preserves its identity")
+            try editBlock(saved, in: window)
             try press("calendar-plan-remove", in: window)
             XCTAssertTrue(manager.plannedCalendarBlocks.isEmpty)
+            XCTAssertEqual(ReminderSyncEngine.shared.task(withID: task.id)?.dueDate, task.dueDate)
+        }
+    }
+
+    func testNativeScheduleSameTaskTwiceAndEditRemoveOnlySecondSession() throws {
+        let task = TaskItem(id: "repeat-session", title: "Study twice", dueDate: Date(), durationMinutes: 45)
+        try withCalendar([task]) { window, manager, navigation, undo in
+            for mode in [CalendarDisplayMode.day, .week] {
+                navigation.mode = mode; settle()
+                try press("calendar-schedule-\(task.id)", in: window)
+                try press("calendar-plan-save", in: window)
+            }
+            let blocks = manager.plannedCalendarBlocks
+            XCTAssertEqual(blocks.count, 2)
+            XCTAssertEqual(Set(blocks.map(\.id)).count, 2)
+            let first = try XCTUnwrap(blocks.first), second = try XCTUnwrap(blocks.last)
+            try editBlock(second, in: window)
+            let field = try XCTUnwrap(elements(try XCTUnwrap(window.attachedSheet)).first { $0.accessibilityLabel?() == "Planned start time" })
+            XCTAssertTrue(field.accessibilityPerformIncrement?() ?? false); settle()
+            try press("calendar-plan-save", in: window)
+            XCTAssertEqual(manager.scheduledBlock(id: first.id), first)
+            let moved = try XCTUnwrap(manager.scheduledBlock(id: second.id))
+            XCTAssertNotEqual(moved.startDate, second.startDate)
+            try editBlock(moved, in: window)
+            try press("calendar-plan-remove", in: window)
+            XCTAssertEqual(manager.plannedCalendarBlocks, [first])
+            undo.undo(); settle()
+            XCTAssertEqual(manager.plannedCalendarBlocks.count, 2)
+            XCTAssertEqual(manager.scheduledBlock(id: first.id), first)
             XCTAssertEqual(ReminderSyncEngine.shared.task(withID: task.id)?.dueDate, task.dueDate)
         }
     }

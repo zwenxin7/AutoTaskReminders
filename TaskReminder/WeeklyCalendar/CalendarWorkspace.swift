@@ -7,7 +7,7 @@ enum CalendarDisplayMode: String, CaseIterable {
 }
 
 /// Payloads a card can drag onto a calendar day. Planning never edits a deadline;
-/// it only creates or moves the task's planned block.
+/// it creates another planned block. Existing blocks move through their own gestures.
 enum CalendarTaskDragPayload {
     static let plan = "taskreminder-plan:"
     private static let hierarchy = "taskreminder-step:"
@@ -87,7 +87,7 @@ final class CalendarEditHistory: ObservableObject {
         error = manager.editCalendarBlock(replacement, replacing: original, tasks: tasks())
         guard error == nil else { return false }
         // Capture the normalized stored version, never a pre-validation notification state.
-        let saved = replacement.flatMap { value in manager.calendarBlocks(on: value.startDate).first { $0.taskID == value.taskID } }
+        let saved = replacement.flatMap { value in manager.calendarBlocks(on: value.startDate).first { $0.id == value.id } }
         record("Plan Task", in: undoManager) { [weak self, weak undoManager] in
             _ = self?.editTask(original, replacing: saved, manager: manager, tasks: tasks, undoManager: undoManager)
         }
@@ -146,7 +146,7 @@ struct CalendarTaskDropDelegate: DropDelegate {
     let day: Date
     let hourHeight: CGFloat
     let onPlace: (String, Date) -> Void
-    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .copy) }
     func performDrop(info: DropInfo) -> Bool {
         let start = CalendarGridRules.date(on: day, minute: Double(info.location.y / hourHeight * 60))
         guard let provider = info.itemProviders(for: [UTType.text]).first else { return false }
