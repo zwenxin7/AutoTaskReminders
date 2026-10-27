@@ -540,7 +540,7 @@ struct WeeklyCalendarView: View {
         }.padding(4).frame(width: max(18, width - 2), alignment: .topLeading)
         .background(Color.primaryGreen.opacity(0.10))
         .overlay(RoundedRectangle(cornerRadius: 5).stroke(navigation.selection == "availability-" + occurrence.id ? Color.primaryGreen : Color.clear))
-        .modifier(interaction(occurrence.interval, day: day, dayWidth: width, id: "availability-" + occurrence.id, headerOnly: true, editOnSingleClick: true,
+        .modifier(interaction(occurrence.interval, day: day, dayWidth: width, id: "availability-" + occurrence.id, editOnSingleClick: true,
             onEdit: { editingAvailability = occurrence.block }, onCommit: { interval in
                 var value = occurrence.block
                 value.startDate = interval.start; value.endDate = interval.end
