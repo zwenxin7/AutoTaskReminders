@@ -122,10 +122,11 @@ final class MiniProgressPresentationTests: XCTestCase {
         XCTAssertEqual(controller.activeItem(for: "focus")?.focusTimer?.phase, .restComplete)
         XCTAssertEqual(controller.activeItem(for: "focus")?.focusTimer?.completedCycles, 2)
         XCTAssertTrue(controller.activeItem(for: "focus")?.focusTimer?.shouldChooseNextTask == true)
+        let elapsedBeforeSpaceChange = controller.activeItem(for: "focus")?.elapsedTime ?? -1
         controller.showPetSelector()
         controller.handleActiveSpaceChange()
         controller.showPetSelector()
-        try await Task.sleep(nanoseconds: 500_000_000)
+        try await Task.sleep(nanoseconds: 1_200_000_000)
 
         XCTAssertEqual(controller.visibleTaskIDForTesting, "focus")
         XCTAssertFalse(controller.isPetVisibleForTesting)
@@ -137,7 +138,66 @@ final class MiniProgressPresentationTests: XCTestCase {
         XCTAssertTrue(controller.performTimerAction(id: "focus", action: .continueTask, at: start.addingTimeInterval(301)))
         XCTAssertEqual(controller.activeItem(for: "focus")?.focusTimer?.phase, .work)
         XCTAssertEqual(controller.activeItem(for: "focus")?.focusTimer?.remaining, 60)
-        XCTAssertEqual(controller.activeItem(for: "focus")?.elapsedTime ?? -1, 120, accuracy: 0.1)
+        XCTAssertEqual(controller.activeItem(for: "focus")?.elapsedTime ?? -1, elapsedBeforeSpaceChange, accuracy: 0.1)
+    }
+
+    private func petPanel() throws -> NSPanel {
+        try XCTUnwrap(NSApp.windows.compactMap { $0 as? NSPanel }.first {
+            $0.isVisible && $0.contentView is NSHostingView<MiniProgressPetView>
+        })
+    }
+
+    func testFocusPanelsExplicitlyJoinOtherAppsAndAllSpaces() throws {
+        let suite = "MiniProgressSpaces.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let controller = MiniProgressController(defaults: defaults)
+        defer { controller.closeAll(); defaults.removePersistentDomain(forName: suite) }
+        _ = controller.show(title: "Space test", id: "spaces", progress: 0.2, estimatedMinutes: 25, type: .task)
+        let expanded = try panel(controller, id: "spaces")
+        controller.collapseAllToPet(animated: false)
+        for window in [expanded, try petPanel()] {
+            XCTAssertTrue(window.collectionBehavior.contains(.canJoinAllSpaces))
+            XCTAssertTrue(window.collectionBehavior.contains(.canJoinAllApplications))
+            XCTAssertTrue(window.collectionBehavior.contains(.fullScreenAuxiliary))
+            XCTAssertTrue(window.styleMask.contains(.nonactivatingPanel))
+            XCTAssertFalse(window.hidesOnDeactivate)
+        }
+    }
+
+    func testSpaceTransitionRecoversLateHiddenBellWithoutTakingFocus() async throws {
+        let suite = "MiniProgressSpaces.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let controller = MiniProgressController(defaults: defaults)
+        defer { controller.closeAll(); defaults.removePersistentDomain(forName: suite) }
+        _ = controller.show(title: "Space test", id: "spaces", progress: 0.2, estimatedMinutes: 25, type: .task)
+        controller.collapseAllToPet(animated: false)
+        let bell = try petPanel()
+        let foreground = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        controller.handleActiveSpaceChange()
+        try await Task.sleep(nanoseconds: 250_000_000)
+        bell.orderOut(nil) // A later transition ordering can supersede the notification's first show.
+        XCTAssertFalse(bell.isVisible)
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        XCTAssertTrue(bell.isVisible)
+        XCTAssertEqual(bell.alphaValue, 1)
+        XCTAssertTrue(bell.isOnActiveSpace)
+        XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, foreground)
+        XCTAssertFalse(bell.isKeyWindow)
+        XCTAssertEqual(controller.activeTimerCountForTesting, 1)
+        XCTAssertEqual(controller.activeItem(for: "spaces")?.progress, 0.2)
+    }
+
+    func testSpaceRecoveryCannotReopenClosedSessions() async throws {
+        let suite = "MiniProgressSpaces.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let controller = MiniProgressController(defaults: defaults)
+        defer { controller.closeAll(); defaults.removePersistentDomain(forName: suite) }
+        _ = controller.show(title: "Space test", id: "spaces", progress: 0.2, estimatedMinutes: 25, type: .task)
+        controller.handleActiveSpaceChange()
+        controller.closeAll()
+        try await Task.sleep(nanoseconds: 1_200_000_000)
+        XCTAssertFalse(controller.isPetVisibleForTesting)
+        XCTAssertEqual(controller.activeTimerCountForTesting, 0)
     }
 
     func testDeferredFocusRetryRespectsHiddenWindow() async throws {

@@ -30,6 +30,13 @@ final class MiniProgressViewModel: ObservableObject {
     }
 }
 
+/// Floating focus controls must join ordinary desktops and other apps' full-screen Spaces.
+enum MiniProgressWindowPolicy {
+    static let collectionBehavior: NSWindow.CollectionBehavior = [
+        .canJoinAllSpaces, .canJoinAllApplications, .stationary, .fullScreenAuxiliary
+    ]
+}
+
 struct MiniProgressLayout {
     static let expandedSize = NSSize(width: 340, height: 320)
     static let petIconSize = NSSize(width: 56, height: 56)
@@ -226,7 +233,7 @@ class MiniProgressController: NSObject, ObservableObject {
         panel.isFloatingPanel = true
         panel.level = .floating
         panel.hidesOnDeactivate = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
+        panel.collectionBehavior = MiniProgressWindowPolicy.collectionBehavior
         panel.titlebarAppearsTransparent = true
         panel.titleVisibility = .hidden
         panel.isMovableByWindowBackground = true
@@ -705,10 +712,25 @@ class MiniProgressController: NSObject, ObservableObject {
     }
 
     func handleActiveSpaceChange() {
-        collapseAllToPet()
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.petPanel?.isVisible == true else { return }
-            self.petPanel?.setFrame(self.petFrame(selectorVisible: false), display: true)
+        hoverWorkItem?.cancel()
+        petViewModel.isHoverVisible = false
+        // AppKit is already animating the Space transition. A second window animation
+        // can leave the panel ordered behind the destination Space.
+        collapseAllToPet(animated: false)
+        let generation = presentationGeneration
+        // The notification can precede the final window ordering. Reassert the passive
+        // bell after the transition, without activating the app or making it key.
+        for delay in [0.15, 0.5, 1.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.presentationGeneration == generation,
+                      !self.miniItems.isEmpty, self.visibleTaskID == nil,
+                      !self.petViewModel.isSelectorVisible,
+                      let panel = self.petPanel else { return }
+                panel.collectionBehavior = MiniProgressWindowPolicy.collectionBehavior
+                panel.setFrame(self.petFrame(selectorVisible: false), display: true)
+                panel.alphaValue = 1
+                panel.orderFrontRegardless()
+            }
         }
     }
 
@@ -784,7 +806,7 @@ class MiniProgressController: NSObject, ObservableObject {
         panel.isFloatingPanel = true
         panel.level = .floating
         panel.hidesOnDeactivate = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
+        panel.collectionBehavior = MiniProgressWindowPolicy.collectionBehavior
         panel.isReleasedWhenClosed = false
         panel.isMovableByWindowBackground = false
         panel.isOpaque = false

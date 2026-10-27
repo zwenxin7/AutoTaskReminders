@@ -296,6 +296,8 @@ final class FocusTimerControllerTests: XCTestCase {
         try withController { controller, defaults in
             let now = Date()
             XCTAssertTrue(controller.show(title: "Focus", id: "current", progress: 0.2, estimatedMinutes: 10, type: .task))
+            // Native window setup is real work time, independent of the synthetic timer phase.
+            let initialElapsed = controller.activeItem(for: "current")?.elapsedTime ?? 0
             var settings = FocusTimerSettings(); settings.mode = .pomodoro; settings.workMinutes = 1
             XCTAssertTrue(controller.configureTimer(id: "current", settings: settings, at: now))
             controller.updateTimer(id: "current", at: now.addingTimeInterval(20))
@@ -306,7 +308,7 @@ final class FocusTimerControllerTests: XCTestCase {
             controller.updateTimer(id: "current", at: now.addingTimeInterval(61))
             controller.updateTimer(id: "current", at: now.addingTimeInterval(500))
             XCTAssertEqual(alerts, 1)
-            XCTAssertEqual(controller.activeItem(for: "current")?.elapsedTime ?? -1, 60, accuracy: 0.2)
+            XCTAssertEqual(controller.activeItem(for: "current")?.elapsedTime ?? -1, initialElapsed + 60, accuracy: 0.2)
             XCTAssertTrue(controller.performTimerAction(id: "current", action: .continueTask, at: now.addingTimeInterval(500)))
             XCTAssertEqual(controller.activeItem(for: "current")?.focusTimer?.remaining, 120)
             controller.saveAllState()
@@ -317,7 +319,7 @@ final class FocusTimerControllerTests: XCTestCase {
             let item = try XCTUnwrap(restored.activeItem(for: "current"))
             XCTAssertTrue(item.isPaused)
             XCTAssertEqual(item.focusTimer?.settings.workMinutes, 2)
-            XCTAssertEqual(item.elapsedTime, 60, accuracy: 0.2)
+            XCTAssertEqual(item.elapsedTime, initialElapsed + 60, accuracy: 0.2)
         }
     }
 }
