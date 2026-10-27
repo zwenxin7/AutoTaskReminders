@@ -168,6 +168,7 @@ struct CalendarBlockInteraction: ViewModifier {
     var minimumMinutes: Double = 15
     var editable = true
     var headerOnly = false
+    var editOnSingleClick = false
     var visibleInterval: DateInterval? = nil
     let onSelect: () -> Void
     let onEdit: () -> Void
@@ -196,7 +197,10 @@ struct CalendarBlockInteraction: ViewModifier {
             .overlay(alignment: .bottom) { if editable && (visibleInterval?.end ?? interval.end) == interval.end { edge(top: false) } }
             .contentShape(CalendarBlockHitShape(headerOnly: headerOnly))
             .focusable()
-            .onTapGesture(count: 2, perform: onEdit)
+            .onTapGesture(count: editOnSingleClick ? 1 : 2) {
+                if editOnSingleClick { onSelect() }
+                onEdit()
+            }
             .onTapGesture(perform: onSelect)
             .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .global)
                 .updating($movement) { value, state, transaction in

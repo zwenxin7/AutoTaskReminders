@@ -469,11 +469,11 @@ struct WeeklyCalendarView: View {
     }
 
     private func interaction(_ interval: DateInterval, day: Date, dayWidth: CGFloat, id: String,
-                             editable: Bool = true, maximumMinutes: Double = 1440, minimumMinutes: Double = 15, headerOnly: Bool = false,
+                             editable: Bool = true, maximumMinutes: Double = 1440, minimumMinutes: Double = 15, headerOnly: Bool = false, editOnSingleClick: Bool = false,
                              onEdit: @escaping () -> Void, onCommit: @escaping (DateInterval) -> Void) -> CalendarBlockInteraction {
         let index = weekDates.firstIndex { calendar.isDate($0, inSameDayAs: day) } ?? 0
         return CalendarBlockInteraction(interval: interval, dayWidth: dayWidth, dayOffsets: -index...(weekDates.count - index - 1),
-            maximumMinutes: maximumMinutes, minimumMinutes: minimumMinutes, editable: editable, headerOnly: headerOnly,
+            maximumMinutes: maximumMinutes, minimumMinutes: minimumMinutes, editable: editable, headerOnly: headerOnly, editOnSingleClick: editOnSingleClick,
             visibleInterval: clipped(interval, on: day),
             onSelect: { navigation.selection = id; navigation.selectedDate = day }, onEdit: onEdit, onCommit: onCommit)
     }
@@ -540,7 +540,7 @@ struct WeeklyCalendarView: View {
         }.padding(4).frame(width: max(18, width - 2), alignment: .topLeading)
         .background(Color.primaryGreen.opacity(0.10))
         .overlay(RoundedRectangle(cornerRadius: 5).stroke(navigation.selection == "availability-" + occurrence.id ? Color.primaryGreen : Color.clear))
-        .modifier(interaction(occurrence.interval, day: day, dayWidth: width, id: "availability-" + occurrence.id, headerOnly: true,
+        .modifier(interaction(occurrence.interval, day: day, dayWidth: width, id: "availability-" + occurrence.id, headerOnly: true, editOnSingleClick: true,
             onEdit: { editingAvailability = occurrence.block }, onCommit: { interval in
                 var value = occurrence.block
                 value.startDate = interval.start; value.endDate = interval.end
