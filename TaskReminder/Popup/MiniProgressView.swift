@@ -327,7 +327,12 @@ struct MiniProgressView: View {
     }
 
     private func compactButton(_ title: String, primary: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Text(title).font(.system(size: 11, weight: .medium)).frame(maxWidth: .infinity, minHeight: 27) }
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11, weight: .medium))
+                .frame(maxWidth: .infinity, minHeight: 27)
+                .contentShape(Rectangle())
+        }
             .buttonStyle(.plain)
             .foregroundColor(primary ? .white : .textPrimary)
             .background(primary ? Color.primaryBlue : Color.textSecondary.opacity(0.12))
