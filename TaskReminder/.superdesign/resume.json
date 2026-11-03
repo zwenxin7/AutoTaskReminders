@@ -53,6 +53,31 @@
       },
       "sourceExportPolicy": "Only newly authored prototype HTML was imported. Do not upload Swift source without explicit user authorization.",
       "updatedAt": "2026-10-14"
+    },
+    "calendar-planning": {
+      "targetKind": "existing-ui",
+      "projectId": "91edb63e-7636-4471-81f9-cb2cfa3a71b2",
+      "activeDraftId": "cbc3a5a6-7299-4de0-92a1-f92b370c73fd",
+      "designSystemPath": ".superdesign/calendar-flow/design-system.md",
+      "contextFiles": [
+        ".superdesign/calendar-flow/design-system.md",
+        ".superdesign/calendar-flow/ui-spec.md",
+        ".superdesign/calendar-flow/prototype.html"
+      ],
+      "fingerprints": {
+        ".superdesign/calendar-flow/design-system.md": "8be580aa459423abaec00225d2f958e469188527ed82e6731ad406a6fb949f7b",
+        ".superdesign/calendar-flow/ui-spec.md": "6491771817661ed2c9a0e3fb68f0b4bf36aa7cd8694bbfabb9d11b17328fa137",
+        ".superdesign/calendar-flow/prototype.html": "8ffa51eb4c38f24c36ed1956c5811dd2c445a9ae5da1dfb5390548abb17ea6d8"
+      },
+      "drafts": {
+        "cbc3a5a6-7299-4de0-92a1-f92b370c73fd": {
+          "title": "Calendar — compact planning and direct drag preview",
+          "visualDirection": "Compact native Calendar: live drag preview, independent sessions, compact task rows, unified date range, compact toolbar and all-day area",
+          "currentVersion": 4
+        }
+      },
+      "sourceExportPolicy": "Only newly authored prototype HTML was imported. No Swift source, screenshot, private calendar data or memory vault content was uploaded. Do not export Swift source without explicit user authorization.",
+      "updatedAt": "2026-11-03T04:57:26.788097+00:00"
     }
   }
 }
