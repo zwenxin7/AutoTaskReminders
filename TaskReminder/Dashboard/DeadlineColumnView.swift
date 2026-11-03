@@ -304,12 +304,9 @@ struct DeadlinePanel<Footer: View>: View {
             }
             if showsLater {
                 if !snapshot.later.isEmpty { laterSection(snapshot.later) }
-            } else {
+            } else if let message = health.reminders.message {
                 Divider()
-                Text("Unfinished tasks · By due date and task type").captionStyle()
-                if let message = health.reminders.message {
-                    Text(message).captionStyle()
-                }
+                Text(message).captionStyle()
             }
         }
     }

@@ -170,13 +170,13 @@ struct WeeklyCalendarView: View {
             if navigation.mode == .day { dayStrip }
             Divider()
             calendarWorkspace
-            Divider()
-            HStack {
-                Text(history.error ?? statusMessage ?? "Drag tasks to plan · Drag blocks to move · Drag an edge to resize · ⌘Z to undo")
+            if let message = history.error ?? statusMessage {
+                Divider()
+                Text(message)
                     .font(.system(size: 11)).foregroundColor(history.error == nil ? .textSecondary : .primaryRed)
-                Spacer()
-                calendarStatusIcon
-            }.padding(.horizontal, 16).padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16).padding(.vertical, 8)
+            }
         }
         .background(Color.appBackground)
         .task(id: weekStart) { await refresh() }
@@ -225,6 +225,8 @@ struct WeeklyCalendarView: View {
     private var toolbar: some View {
         HStack(spacing: 10) {
             Text("Calendar").font(.system(size: 24, weight: .bold))
+                .help("Drag tasks to plan · Drag blocks to move · Drag an edge to resize · ⌘Z to undo")
+                .accessibilityHint("Drag tasks to plan. Drag blocks to move and edges to resize. Press Command Z to undo.")
             Button { navigation.move(-1) } label: { Image(systemName: "chevron.left") }
                 .help("Previous \(navigation.mode.rawValue.lowercased()) (⌘←)")
                 .keyboardShortcut(.leftArrow, modifiers: .command)
@@ -246,6 +248,7 @@ struct WeeklyCalendarView: View {
                 }.padding(12)
             }
             Spacer(minLength: 0)
+            calendarStatusIcon
             Picker("View", selection: $navigation.mode) {
                 ForEach(CalendarDisplayMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.segmented).labelsHidden().frame(width: 120)
@@ -660,10 +663,11 @@ struct WeeklyCalendarView: View {
 
     @ViewBuilder private var calendarStatusIcon: some View {
         switch browsing.health {
-        case .idle: EmptyView()
-        case .syncing: ProgressView().controlSize(.small)
-        case .synced: Image(systemName: "checkmark.circle").foregroundColor(.primaryGreen).help("Calendar up to date")
-        case let .failed(message): Image(systemName: "exclamationmark.triangle").foregroundColor(.primaryOrange).help(message)
+        case .idle, .synced: EmptyView()
+        case .syncing: ProgressView().controlSize(.small).accessibilityLabel("Syncing calendar")
+        case let .failed(message):
+            Image(systemName: "exclamationmark.triangle").foregroundColor(.primaryOrange)
+                .help(message).accessibilityLabel("Calendar sync failed: \(message)")
         }
     }
 

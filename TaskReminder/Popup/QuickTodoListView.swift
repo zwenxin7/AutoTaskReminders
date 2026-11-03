@@ -97,22 +97,18 @@ struct QuickTodoListView: View {
     @ViewBuilder
     private var calendarSyncIndicator: some View {
         switch store.calendarSyncStatus {
-        case .idle:
-            Image(systemName: "calendar")
-                .foregroundColor(.textSecondary)
-                .help("Apple Calendar sync starts when the list contains an item")
+        case .idle, .synced:
+            EmptyView()
         case .syncing:
             ProgressView()
                 .controlSize(.small)
                 .help("Syncing Small To-Dos with Apple Calendar")
-        case .synced:
-            Image(systemName: "calendar.badge.checkmark")
-                .foregroundColor(.primaryGreen)
-                .help("Small To-Dos are synced with Apple Calendar")
+                .accessibilityLabel("Syncing Small To-Dos with Apple Calendar")
         case .failed(let message):
             Image(systemName: "calendar.badge.exclamationmark")
                 .foregroundColor(.primaryRed)
                 .help(message)
+                .accessibilityLabel("Small To-Dos calendar sync failed: \(message)")
         }
     }
 

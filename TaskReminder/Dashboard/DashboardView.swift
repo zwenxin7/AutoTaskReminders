@@ -177,24 +177,11 @@ struct DashboardView: View {
             Image(systemName: "bell.badge.fill")
                 .font(.system(size: 24))
                 .foregroundColor(.primaryOrange)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("TaskReminder")
-                    .font(.system(size: 18, weight: .bold))
-                Text("Tasks, behavior, and settings")
-                    .captionStyle()
-            }
+            Text("TaskReminder")
+                .font(.system(size: 18, weight: .bold))
             Spacer()
             DashboardNavigation(selection: $selectedSection)
             syncStatus
-            Button(action: { ReminderSyncEngine.shared.syncNow() }) {
-                if syncEngine.isSyncing {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Label("Sync Now", systemImage: "arrow.triangle.2.circlepath")
-                }
-            }
-            .buttonStyle(SecondaryButtonStyle())
-            .disabled(syncEngine.isSyncing || !appHealth.storage.isUsable)
             Button(action: {
                 WeeklyCalendarWindowController.shared.showWindow()
             }) {
@@ -210,6 +197,22 @@ struct DashboardView: View {
             .foregroundColor(presentation.isDeadlineColumnVisible ? .primaryBlue : .textSecondary)
             .accessibilityValue(presentation.isDeadlineColumnVisible ? "Shown" : "Hidden")
             .accessibilityIdentifier("dashboard-deadlines-toggle")
+            Menu {
+                Button(action: { syncEngine.syncNow() }) {
+                    Label("Sync Now", systemImage: "arrow.triangle.2.circlepath")
+                }
+                .disabled(syncEngine.isSyncing || !appHealth.storage.isUsable)
+                .accessibilityIdentifier("dashboard-sync-now")
+                Text(lastSyncHelp)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .frame(width: 24, height: 24)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("More actions · \(lastSyncHelp)")
+            .accessibilityLabel("More actions")
+            .accessibilityIdentifier("dashboard-more-actions")
         }
         .padding(.horizontal, Spacing.lg)
         .padding(.vertical, Spacing.md)
@@ -267,8 +270,7 @@ struct DashboardView: View {
             } else if externalSync.pendingOperationCount > 0 {
                 pendingStatus
             } else {
-                statusLabel("Ready", icon: "checkmark.circle.fill", color: .primaryGreen)
-                    .help(lastSyncHelp)
+                EmptyView()
             }
         }
     }
@@ -934,12 +936,10 @@ private struct MainDashboardView: View {
                 }
 
                 HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("All Tasks by Task Type")
-                            .font(.system(size: 18, weight: .bold))
-                        Text("Every incomplete Apple Reminder is shown; eligibility only controls popups.")
-                            .captionStyle()
-                    }
+                    Text("All Tasks by Task Type")
+                        .font(.system(size: 18, weight: .bold))
+                        .help("Every incomplete Apple Reminder is shown; eligibility only controls popups.")
+                        .accessibilityHint("All incomplete Apple Reminders are included. Eligibility only controls automatic reminders.")
                     Spacer()
                     Text("\(taskCount) tasks · \(quickTodos.incompleteItems.count) small to-dos")
                         .captionStyle()
