@@ -101,6 +101,26 @@ private struct AvailabilityOccurrence: Identifiable {
     var interval: DateInterval
 }
 
+private struct CalendarAvailabilitySurface: View {
+    let width: CGFloat
+    let isSelected: Bool
+    @State private var isHovering = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Auto reminders")
+                .font(.system(size: 9))
+                .foregroundColor(isHovering || isSelected ? .primaryGreen : .textSecondary)
+            Spacer(minLength: 0)
+        }
+        .padding(4)
+        .frame(width: max(18, width - 2), alignment: .topLeading)
+        .background(Color.primaryGreen.opacity(isHovering || isSelected ? 0.07 : 0.035))
+        .overlay(RoundedRectangle(cornerRadius: 5).stroke(isSelected ? Color.primaryGreen : Color.clear))
+        .onHover { isHovering = $0 }
+    }
+}
+
 struct WeeklyCalendarView: View {
     @ObservedObject private var navigation: CalendarNavigation
     private let usesLiveData: Bool
@@ -469,11 +489,12 @@ struct WeeklyCalendarView: View {
     }
 
     private func interaction(_ interval: DateInterval, day: Date, dayWidth: CGFloat, id: String,
-                             editable: Bool = true, maximumMinutes: Double = 1440, minimumMinutes: Double = 15, headerOnly: Bool = false, editOnSingleClick: Bool = false,
+                             editable: Bool = true, maximumMinutes: Double = 1440, minimumMinutes: Double = 15, headerOnly: Bool = false, editOnSingleClick: Bool = false, hidesIdleResizeHandles: Bool = false,
                              onEdit: @escaping () -> Void, onCommit: @escaping (DateInterval) -> Void) -> CalendarBlockInteraction {
         let index = weekDates.firstIndex { calendar.isDate($0, inSameDayAs: day) } ?? 0
         return CalendarBlockInteraction(interval: interval, dayWidth: dayWidth, dayOffsets: -index...(weekDates.count - index - 1),
             maximumMinutes: maximumMinutes, minimumMinutes: minimumMinutes, editable: editable, headerOnly: headerOnly, editOnSingleClick: editOnSingleClick,
+            hidesIdleResizeHandles: hidesIdleResizeHandles, isSelected: navigation.selection == id,
             visibleInterval: clipped(interval, on: day),
             onSelect: { navigation.selection = id; navigation.selectedDate = day }, onEdit: onEdit, onCommit: onCommit)
     }
@@ -535,19 +556,17 @@ struct WeeklyCalendarView: View {
     }
 
     private func availabilityCard(_ occurrence: AvailabilityOccurrence, day: Date, width: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Auto reminders").font(.system(size: 9)).foregroundColor(.primaryGreen)
-            Spacer(minLength: 0)
-        }.padding(4).frame(width: max(18, width - 2), alignment: .topLeading)
-        .background(Color.primaryGreen.opacity(0.10))
-        .overlay(RoundedRectangle(cornerRadius: 5).stroke(navigation.selection == "availability-" + occurrence.id ? Color.primaryGreen : Color.clear))
-        .modifier(interaction(occurrence.interval, day: day, dayWidth: width, id: "availability-" + occurrence.id, editOnSingleClick: true,
+        CalendarAvailabilitySurface(width: width, isSelected: navigation.selection == "availability-" + occurrence.id)
+        .modifier(interaction(occurrence.interval, day: day, dayWidth: width, id: "availability-" + occurrence.id, editOnSingleClick: true, hidesIdleResizeHandles: true,
             onEdit: { editingAvailability = occurrence.block }, onCommit: { interval in
                 var value = occurrence.block
                 value.startDate = interval.start; value.endDate = interval.end
                 _ = saveAvailability(value, replacing: occurrence.block)
             }))
         .offset(x: 1, y: yOffset(for: occurrence.interval.start)).zIndex(1)
+        .help("Automatic reminder time · Click anywhere to edit · Drag to move · Drag an edge to resize")
+        .accessibilityLabel("Automatic reminder time, \(occurrence.interval.start.formatted(date: .omitted, time: .shortened)) to \(occurrence.interval.end.formatted(date: .omitted, time: .shortened))")
+        .accessibilityHint("Click anywhere to edit. Manual task planning is allowed outside this time.")
         .contextMenu { Button("Edit availability…") { editingAvailability = occurrence.block } }
     }
 
