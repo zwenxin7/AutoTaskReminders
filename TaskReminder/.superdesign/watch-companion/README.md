@@ -8,7 +8,17 @@ Open `prototype.html` directly in a browser; it is self-contained and needs no n
 
 - **交互演示**: a clickable Watch SE concept at 162 × 197 logical points, enlarged 1.6×. Seven starting scenarios, explicit demo controls outside the watch, and a recent navigation trace.
 - **全部页面**: all 20 actual screen renders. Click a watch to inspect that page interactively. Core and future scope are separated.
-- **页面关系**: 20 selectable nodes, labeled principal paths, incoming/outgoing inspectors and a complete 63-entry transition table including Save, Cancel, contextual Back and Undo. Download the principal-path SVG from this view.
+- **页面关系**: 20 selectable nodes, labeled principal paths, incoming/outgoing inspectors and a complete 65-entry transition table including Save, Cancel, contextual Back and Undo. Hardware/system transitions are explained separately. Download the principal-path SVG from this view.
+
+## Native hardware interaction
+
+- **Rotate the Crown**: scroll overflowing lists/details. On snooze/duration pages, each detent adjusts one minute; on progress, five percentage points. Tap a date/hour/minute field to choose it, then rotate to adjust only that draft field. A green outline identifies the active value. Save remains explicit; touchscreen +/- and direct entry remain available.
+- **Press the Crown**: simulate the system watch face; press again for the App list, then tap TaskReminder to resume the same page and draft. The app never assigns confirmation, pause or completion to a Crown press.
+- **Press the side button**: simulate opening/closing system Control Center, preserving running/paused timers and drafts. No actual system settings change.
+- In this desktop prototype, use the wheel or drag up/down on the drawn Crown. Keyboard arrows and the clearly labeled external Crown buttons provide alternatives. Browser feedback is visual; native Crown haptics are not simulated.
+- System surfaces are separate from the 20 app screens and the future complication concept. Timer expiry while an editor is backgrounded does not erase its draft; the ended session remains reachable for review.
+
+These conventions follow Apple's [Digital Crown guidance](https://developer.apple.com/design/human-interface-guidelines/digital-crown) and [button/gesture reference](https://support.apple.com/en-ie/105063), using the watchOS 10-or-later system-button convention. The user's SE generation is unconfirmed; no Ultra Action button or model-specific gesture is assumed.
 
 ## Screen inventory
 
@@ -39,7 +49,7 @@ The seven scenarios are: timely reminders, snooze, focus, offline operations, tw
 
 ## Verified behavior
 
-25 local browser checks passed: 21 end-to-end/layout checks plus 4 targeted recovery/export checks. Coverage includes real button navigation, all screen renders and graph nodes, date/time draft cancellation and saving, wheel adjustment, explicit progress save at 100% without task completion, independent same-day blocks, timestamp-based timers, pause-preserving duration edits, current-task identity, timer expiry, step/task completion and Undo, queued offline edits and retry after a simulated sync failure, permission branches, editable simulated capture, suggestion isolation, long titles, gallery typography, and a 390px presentation viewport.
+35 local browser checks passed: 21 end-to-end/layout checks, 4 targeted recovery/export checks and 10 fresh hardware interaction checks. Coverage includes real button navigation, all screen renders and graph nodes, date/time draft cancellation and saving, wheel adjustment, explicit progress save at 100% without task completion, independent same-day blocks, timestamp-based timers, pause-preserving duration edits, current-task identity, timer expiry, step/task completion and Undo, queued offline edits and retry after a simulated sync failure, permission branches, editable simulated capture, suggestion isolation, long titles, gallery typography, and a 390px presentation viewport. The hardware checks exercise actual pointer wheel/drag, keyboard, Crown/side-button clicks, independently focused date/time fields, real content scrolling, draft preservation across system surfaces, running/paused timers and background expiry recovery.
 
 The main suite observed zero page errors and zero external network requests. Browser automation used a temporary local Playwright harness; no Swift build or native Watch testing was performed.
 
