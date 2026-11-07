@@ -1,0 +1,7 @@
+:root {
+  --canvas:#F5F5F3; --paper:#FFFFFF; --ink:#191B1B; --muted:#6B706D; --line:#E0E3DF;
+  --accent:#28784F; --watch-bg:#000000; --watch-raised:#1C1C1E; --watch-secondary:#2C2C2E;
+  --watch-text:#FFFFFF; --watch-muted:#AEAEB2; --watch-green:#34C759; --watch-blue:#0A84FF;
+  --watch-warning:#FF9F0A; --watch-danger:#FF453A;
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;
+}
