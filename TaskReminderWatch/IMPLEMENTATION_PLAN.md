@@ -1,0 +1,141 @@
+# Apple Watch 工程实施计划 v1
+
+日期：2026-11-07。状态：工程路径和阶段验收已明确；正式源码、Xcode 工程及云端验证尚未实现。本文把待验证条件列为阶段检查，不把浏览器演示当作原生能力的证据。
+
+## 目标与首版范围
+
+- Mac 负责规划、分类、复杂编辑和与 Apple 提醒事项的现有集成。
+- Watch 保存近期任务与计划，发出本地通知，支持开始、暂停、稍后、进度、完成步骤/整项以及少量时间调整。
+- 已同步并登记的提醒不依赖 Mac 持续运行。通知显示仍受 watchOS 权限、专注模式和系统投递规则约束。
+- 首版落实原型中的核心流程与状态；表盘小组件、语音新增、按空闲时间推荐仍是后续扩展，不计入首版验收。
+- 不增加完整 iPhone 产品界面。先验证独立 Watch + CloudKit 路线；iPhone 桥接仅在实测揭示具体需要后评估。
+
+## 已核对的工程事实
+
+- 仓库根目录是 `/Users/zhangwenxin/Desktop/AI/TaskReminders/TaskReminder`。
+- 根 `Package.swift` 当前只声明 macOS 13 及以上的 executable/test target，没有 Xcode 工程、Watch target 或 CloudKit entitlement。
+- 本机 `xcodebuild -version` 返回 Xcode 27.2；`-showsdks` 列出 watchOS 27.2 和 watchOS Simulator SDK。未据此声称模拟器运行时、签名或真机配对已经可用。
+- `TaskReminderWatch/` 已创建。交互原型保留在 `TaskReminder/.superdesign/watch-companion/`。
+- 现有 `CoreDataStack` 使用本地 `NSPersistentContainer`；Apple 提醒事项由 EventKit 同步。它们不等于已经有跨设备的 TaskReminder 数据同步。
+- 当前提醒导入使用 `calendarItemIdentifier`；跨设备协议需要独立稳定身份，不能直接假定这些本地标识可在 Watch 上解析。
+- 现有 `DailyPlanBlock.id` 已区分同一任务的不同工作时段，必须保留此语义。
+- `FocusTimer.swift` 中的纯计时状态可作为行为参考；其后半部分还有 Mac 业务依赖，不能把整个文件直接搬进 Watch target。
+
+## 代码放置与 Xcode 接入
+
+以下为计划结构，尚未创建这些工程/源码文件：
+
+```text
+TaskReminder/                    # 仓库根
+├── Package.swift                # 保留现有 Mac 源码测试入口
+├── TaskReminder.xcodeproj/       # 新建：Mac app + 独立 Watch app 两个 target
+├── TaskReminder/                # 现有 Mac 源码；增加同步适配层
+├── TaskReminderWatch/            # 已建立的 Watch 源码目录
+│   ├── IMPLEMENTATION_PLAN.md
+│   ├── App/
+│   ├── Views/
+│   ├── Notifications/
+│   ├── Persistence/
+│   ├── Sync/
+│   └── Tests/
+└── TaskReminderShared/           # 新建本地 Swift Package，两个 app 共用
+    ├── Sources/TaskReminderShared/
+    └── Tests/TaskReminderSharedTests/
+```
+
+- Mac Xcode target 引用现有源码，不复制出第二套 Mac 业务实现；按正常 app target 配置 Info.plist 和签名，不照搬 Swift Package 中嵌入 Info.plist 的 linker 参数。
+- 两个 app 使用同一开发者团队及 CloudKit 私有容器。容器 ID 由账号实际创建后填写，不把占位符当成已部署资源。
+- 共享包只放 Foundation 模型、命令、校验、纯计时/合并规则；不引入 AppKit、EventKit 或 Mac 弹窗控制器。
+- Mac 继续使用原存储和 EventKit 写入服务；Watch 使用小型本地快照与持久化操作队列。首版不把整个 Mac 数据库迁移成 CloudKit 数据库。
+- Watch 初步以 watchOS 10 为最低版本，保留当前 Mac 最低 macOS 13；创建 target 时再核对用户 SE 的具体代际、系统及 SDK 支持。
+
+## 数据与操作协议
+
+先确定小协议，再写页面。Mac 维护任务和计划的权威状态；Watch 可离线执行本地提醒/计时，并提交可追踪的修改命令。
+
+| 数据 | 最小内容与约束 |
+|---|---|
+| TaskProjection | 独立 UUID、标题、截止日期/是否含时刻、进度、完成状态、当前步骤、revision |
+| PlanBlockProjection | 独立 blockID、taskID、开始/结束、该时段状态、该时段 snooze、revision |
+| FocusSession | sessionID、taskID、可选 blockID/stepID、开始/预计结束、暂停剩余量、状态 |
+| WatchCommand | 唯一 commandID、目标 ID、动作、只包含被改字段的载荷、baseRevision、来源设备 |
+| CommandResult | commandID、已应用/冲突/拒绝、原因、最新 revision；不能把“已上传”等同于“Mac 已应用” |
+| Deletion marker | 表示已删除的任务/时段，防止离线设备把它们重新创建 |
+
+实现约束：
+
+- 本地 UUID 映射到 Mac 的 EventKit ID；重导入/重建映射不得静默匹配同名任务。必要时要求重新关联，不更新错误的提醒事项。
+- 命令可重试但只应用一次；重启后恢复队列和处理确认。
+- 每个字段按意图更新，不能用 Watch 的旧整份任务覆盖 Mac 的新数据。修改了同一字段且版本冲突时保留两边证据，返回冲突结果，不静默按设备时钟覆盖。
+- snooze/开始/结束本次操作携带 blockID，不能误改同任务的另一个时段；修改提醒、修改计划和修改截止日期分别处理。
+- 进度达到 100%、结束一次专注、完成一步和完成整项是不同命令。只有完成整项才取消该任务所有后续提醒。
+- 操作先持久化，再显示本地已记录；Mac 休眠时显示待同步。完成结果只能在 Mac 确认后标记为已同步。
+
+## 开发顺序与阶段验收
+
+### 1. 工程骨架与共享协议
+
+创建共享包及源码单元测试，建立两 app 的 Xcode 工程配置。Watch 先用虚构任务启动一个最小页面。Mac 仍通过原 Swift Package 测试入口验证。
+
+验收：共享包不依赖 Mac 专属 API；现有 Mac 检查通过；Xcode 中能选择两个 app target；向用户提供模拟器/Xcode 验证步骤。账号与签名准备不阻止先写纯模型和测试。
+
+### 2. 优先跑通一个任务的真实链路
+
+1. Mac 导出一个用户明确选中的测试任务/计划到 CloudKit 私有数据库。
+2. Watch 获取并持久化快照，在本机登记一个近期通知。
+3. 用户让 Mac 休眠，Watch 应在符合系统通知条件时提醒；不依赖后台定时轮询碰巧唤醒。
+4. Watch 点完成：本地记录、取消相关通知、写入待处理命令。
+5. Mac 恢复运行后通过现有业务/同步入口应用命令，发布确认。
+6. Watch 收到确认，清除待同步标记；重复投递同一命令不重复写入。
+
+验收：真机演示以上闭环，另测断网、重复提交、Mac 休眠、Watch 重启后的恢复。确认后才扩大到其余页面；此阶段不宣称云端实时性或零丢失。
+
+### 3. 近期提醒缓存与通知生命周期
+
+在系统容量允许时，先覆盖至少未来 48 小时的已确认计划和适用截止提醒；接近容量时保留最近的事件，并在按需连接详情中显示实际覆盖到何时。通知 ID 包含任务/时段身份，修改或删除时取消旧请求、登记新请求。
+
+在启动、回前台和系统允许的后台更新时补充数据。CloudKit 通知作为更新信号，不能作为准点执行的唯一条件。没有收到的新计划和修改，离线 Watch 无法提前知道。
+
+验收：已缓存通知跨 Mac 休眠继续有效；取消/改期仅影响对应请求；过期事件不堆积补发；日期、时区变化及无具体时间的 deadline 有明确定义。
+
+### 4. 第一版原生页面与表冠操作
+
+按日常路径实现：提醒与今日列表 → 开始/暂停/继续/结束 → 记录进度与步骤 → 少量时间编辑 → 待同步/失败/空状态/授权。
+
+- 使用系统通知承载提醒：简短通知由系统决定，详细通知展示任务及适用动作；需要编辑或进入专注时再打开对应 App 页面。不照搬浏览器的假系统界面。
+- Crown 旋转用于滚动和调整焦点字段；触屏用于选择与明确操作。系统负责 Crown 按下和侧键，不实现 App 内的模拟表盘/控制中心。
+- 草稿只在明确保存时提交。回表盘、锁屏、切换系统界面、App 暂停/恢复不自动提交；在必要的持久化点保存草稿本身，防止系统回收导致丢失。
+- 计时按持久化的时间状态恢复，不要求后台每秒运行；到点只结束当前阶段，不自动完成任务或启动下一段工作。
+
+验收：小尺寸 SE 上主要提醒/计时信息可一眼看到；日期/时/分焦点明确；计时结束不会清掉正在编辑的草稿；三种完成语义与撤销正确。
+
+### 5. 与电脑端协调、冲突和回退
+
+Mac 保留现有计划优先、普通 availability 自动提醒、独立新任务分类复核等规则。首版 Watch 不重新实现一套实时自动选任务引擎。
+
+同一提醒可在 Mac 确认 Watch 已登记且状态有效时由 Watch 优先承载；状态不明时保留 Mac 的必要回退。不用一个全局静音来替代逐提醒协调。网络分区时无法同时保证绝不重复和绝不漏报，应优先保留提醒并披露待同步状态。
+
+验收：另一时段不受本次 snooze 影响；过期命令/已删除目标不会复活数据；同字段冲突可恢复；不同字段修改可合并；失败重试和 Undo 不污染现有 Mac 草稿或新任务复核。
+
+## 仍需在设备与账号阶段确认
+
+| 项目 | 何时确认 | 未满足时的处理 |
+|---|---|---|
+| Apple Watch SE 具体代际与系统 | 创建/选择真机目标前 | 调整部署版本，不依赖 Ultra 按钮或限定型号手势 |
+| Apple Developer 团队、App IDs、CloudKit 容器权限 | 第二阶段云端闭环前 | 先完成共享包和虚构数据 UI；不要求用户发送密码或私钥 |
+| Mac/Watch 的 iCloud 账号与网络条件 | 第二阶段 | 本地状态可用；明确记录云端未连接的原因 |
+| 模拟器运行时、真机连接/签名 | 首次 Xcode 验证 | 提供对应 Xcode 操作，不默认安装组件或部署 |
+| CloudKit 的实际更新延迟与后台行为 | 第二阶段及回归 | 保留本地通知与持久化队列；根据具体失败证据再评估薄 iPhone 桥接 |
+
+## 验证、提交与交付边界
+
+纯模型、队列去重、字段冲突、独立时段、通知请求替换、计时恢复用源码测试。SDK 编译检查不替代真机通知、CloudKit、锁屏与休眠验证。按阶段小提交，保留可用的 Mac 测试入口。
+
+此阶段只提交计划文档。后续正式开发先改源码并跑对应检查，再交给用户用 Xcode 验证；不据此自动打包、安装、替换电脑端 App、部署到 Watch 或推送 Git。
+
+## 官方依据
+
+- [独立 watchOS App 与 CloudKit](https://developer.apple.com/documentation/watchos-apps/creating-independent-watchos-apps)：独立 Watch app 可直接取得云端数据，不必有完整 iPhone app。
+- [启用和接收通知](https://developer.apple.com/documentation/watchos-apps/enabling-and-receiving-notifications)：Watch 可登记自己的本地通知。
+- [后台更新通知的限制](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app)：后台投递不保证及时，不作为精确定时器。
+- [Digital Crown](https://developer.apple.com/design/human-interface-guidelines/digital-crown)：旋转用于 App 交互；按压留给系统。
