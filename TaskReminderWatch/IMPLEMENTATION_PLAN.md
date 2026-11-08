@@ -9,6 +9,7 @@
 - 已同步并登记的提醒不依赖 Mac 持续运行。通知显示仍受 watchOS 权限、专注模式和系统投递规则约束。
 - 首版落实原型中的核心流程与状态；表盘小组件、语音新增、按空闲时间推荐仍是后续扩展，不计入首版验收。
 - 不增加完整 iPhone 产品界面。先验证独立 Watch + CloudKit 路线；iPhone 桥接仅在实测揭示具体需要后评估。
+- 已确认用户尚无付费开发者会员。CloudKit 的实际配置/真机验证须先取得有效开发者团队权限；是否开通会员待用户决定。可继续做账号无关的本地开发，但不能把免费本地测试版当作长期安装和真实云同步交付。
 
 ## 最终交付标准（用户 2026-11-07 明确补充）
 
@@ -29,7 +30,13 @@
 
 ### 需要用户参与的项目
 
-现在只需确认：SE 的代际和 watchOS 版本、是否有具备 CloudKit 权限的开发者团队/付费会员、Mac 与配对 iPhone 的 iCloud 账号是否一致。
+2026-11-07 用户已确认（用户提供，尚未通过设备工具读取）：
+
+- Apple Watch SE 第二代，watchOS 26.6（23U67）。
+- Mac 与配对 iPhone 使用同一个 iCloud Apple 账号，并已开启 iCloud。
+- 当前没有 Apple Developer Program 付费会员；没有据此推断用户拒绝付费或拥有其他可用团队权限。
+
+待决定的是账号路径：继续按 CloudKit 方案开发，在实际云同步前由用户开通会员/取得合法团队权限；或先保留免费本地测试，明确该阶段不能完成云同步和长期安装验收。同一 iCloud 账号不等于应用已具备 CloudKit 开发权限。不得自动购买会员或改用其他付费服务。
 
 到设备阶段，由用户在 Xcode 登录账号、选择团队，并在 iPhone/Watch 上完成配对、信任、开发者模式和通知授权等系统确认。无需向助手提供密码、验证码或私钥。账号能力未确认时仍可开发共享包、工程配置和本地测试；云端真机验收必须等待对应能力就绪。
 
@@ -72,7 +79,7 @@ TaskReminder/                    # 仓库根
 - 两个 app 使用同一开发者团队及 CloudKit 私有容器。容器 ID 由账号实际创建后填写，不把占位符当成已部署资源。
 - 共享包只放 Foundation 模型、命令、校验、纯计时/合并规则；不引入 AppKit、EventKit 或 Mac 弹窗控制器。
 - Mac 继续使用原存储和 EventKit 写入服务；Watch 使用小型本地快照与持久化操作队列。首版不把整个 Mac 数据库迁移成 CloudKit 数据库。
-- Watch 初步以 watchOS 10 为最低版本，保留当前 Mac 最低 macOS 13；创建 target 时再核对用户 SE 的具体代际、系统及 SDK 支持。
+- 共享包已按 watchOS 10 最低版本检查，保留当前 Mac 最低 macOS 13；用户已报告 SE 第二代运行 watchOS 26.6（23U67）。后续验证 Xcode 实际识别/配对结果，不因已知型号再依赖 Ultra 专属硬件。
 
 ## 数据与操作协议
 
@@ -148,9 +155,9 @@ Mac 保留现有计划优先、普通 availability 自动提醒、独立新任�
 
 | 项目 | 何时确认 | 未满足时的处理 |
 |---|---|---|
-| Apple Watch SE 具体代际与系统 | 创建/选择真机目标前 | 调整部署版本，不依赖 Ultra 按钮或限定型号手势 |
-| Apple Developer 团队、App IDs、CloudKit 容器权限 | 第二阶段云端闭环前 | 先完成共享包和虚构数据 UI；不要求用户发送密码或私钥 |
-| Mac/Watch 的 iCloud 账号与网络条件 | 第二阶段 | 本地状态可用；明确记录云端未连接的原因 |
+| Xcode 实际识别/配对的设备与系统 | 首次真机连接时 | 已知用户设备是 SE 第二代 / watchOS 26.6；如工具结果不同先核对，不重复询问已提供的信息 |
+| 有效开发者团队、App IDs、CloudKit 容器权限 | 第二阶段云端闭环前 | 当前无付费会员；等待用户选择账号路径，本地开发可继续，不要求密码或私钥 |
+| 设备实际 iCloud 可用性与网络条件 | 第二阶段 | 已确认 Mac/iPhone 同账号；连接失败时区分账户/容器权限与网络原因 |
 | 模拟器运行时、真机连接/签名 | 首次 Xcode 验证 | 提供对应 Xcode 操作，不默认安装组件或部署 |
 | CloudKit 的实际更新延迟与后台行为 | 第二阶段及回归 | 保留本地通知与持久化队列；根据具体失败证据再评估薄 iPhone 桥接 |
 
@@ -158,7 +165,7 @@ Mac 保留现有计划优先、普通 availability 自动提醒、独立新任�
 
 纯模型、队列去重、字段冲突、独立时段、通知请求替换、计时恢复用源码测试。SDK 编译检查不替代真机通知、CloudKit、锁屏与休眠验证。按阶段小提交，保留可用的 Mac 测试入口。
 
-当前仍是计划及验收文档阶段。后续正式开发先改源码并跑对应检查，再交给用户用 Xcode 验证。本次用户已把最终安装到实际 Watch 并直接可用纳入交付范围；在具备签名条件、源码检查和 Xcode 验证通过后完成 Watch 安装及实机验收。不据此替换已安装的电脑端 App、购买会员、公开分发或推送 Git。
+共享基础源码已开始实现；后续按阶段修改源码并跑对应检查，再交给用户用 Xcode 验证。本次用户已把最终安装到实际 Watch 并直接可用纳入交付范围；在具备签名条件、源码检查和 Xcode 验证通过后完成 Watch 安装及实机验收。不据此替换已安装的电脑端 App、购买会员、公开分发或推送 Git。
 
 ## 官方依据
 
@@ -170,3 +177,6 @@ Mac 保留现有计划优先、普通 availability 自动提醒、独立新任�
 - [开发者账号与 Personal Team 有效期](https://developer.apple.com/help/account/basics/about-your-developer-account)：免费个人团队安装的描述文件有 7 天期限。
 - [设备开发者模式](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)：Xcode 真机运行需要设备端确认。
 - [watchOS 能力与会员类型](https://developer.apple.com/help/account/reference/supported-capabilities-watchos/)：能力配置需要结合账号及平台确认。
+
+- [启用 CloudKit 的账号前提](https://developer.apple.com/documentation/cloudkit/enabling-cloudkit-in-your-app)：添加 iCloud 能力前需要有效 Apple Developer Program 会员及相应权限。
+- [Apple Developer Program](https://developer.apple.com/programs/)：2026-11-07 核对的标价为 99 美元/年；实际结算及是否加入由用户决定。
