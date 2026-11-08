@@ -10,8 +10,13 @@ struct TaskReminderWatchApp: App {
         WindowGroup {
             WatchRootView().environmentObject(store)
                 .onChange(of: scenePhase) { _, phase in
-                    if phase == .active { store.refresh() }
+                    if phase == .active {
+                        store.refresh()
+                        Task { await store.refreshNotificationPermission() }
+                    }
                 }
         }
+        WKNotificationScene(controller: WatchReminderNotificationController.self, category: "local.task")
+        WKNotificationScene(controller: WatchReminderNotificationController.self, category: "local.session")
     }
 }

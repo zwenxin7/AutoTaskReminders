@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		D4E4F14782D7B48A1B68C010 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = D4E4F14782D7B48A1B68C011 /* Assets.xcassets */; };
 		6B6027BC8F0309F7F20982CA /* TaskReminderShared in Frameworks */ = {isa = PBXBuildFile; productRef = ED3DC570B697046E1D6DC405 /* TaskReminderShared */; };
 		8D2AF1D6A0373A686B9DBB17 /* Persistence/WatchLocalStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60BBCFC1088387DAA58271A1 /* Persistence/WatchLocalStore.swift */; };
 		91880DB674B93DDA3310ABD1 /* Views/WatchViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38C76A2C1C9618B0BAF9DDF /* Views/WatchViews.swift */; };
@@ -15,6 +16,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		D4E4F14782D7B48A1B68C011 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		08E8D66DFA2D257D80010318 /* App/TaskReminderWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/TaskReminderWatchApp.swift; sourceTree = "<group>"; };
 		60BBCFC1088387DAA58271A1 /* Persistence/WatchLocalStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Persistence/WatchLocalStore.swift; sourceTree = "<group>"; };
 		6E2E83C5BE648C00CAA66050 /* Notifications/LocalWatchNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notifications/LocalWatchNotifications.swift; sourceTree = "<group>"; };
@@ -49,6 +51,7 @@
 				60BBCFC1088387DAA58271A1 /* Persistence/WatchLocalStore.swift */,
 				6E2E83C5BE648C00CAA66050 /* Notifications/LocalWatchNotifications.swift */,
 				C38C76A2C1C9618B0BAF9DDF /* Views/WatchViews.swift */,
+				D4E4F14782D7B48A1B68C011 /* Assets.xcassets */,
 				0A3E27B8CA818264D75C8D81 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -118,6 +121,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D4E4F14782D7B48A1B68C010 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -141,6 +145,7 @@
 		2EF9ECCD715FED9D8FF379BE /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = KGK96V6RW3;
@@ -183,6 +188,7 @@
 		B8EB4DC6EE71CC2FBFD201B8 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = KGK96V6RW3;

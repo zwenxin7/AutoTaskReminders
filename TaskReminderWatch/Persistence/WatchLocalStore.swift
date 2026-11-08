@@ -3,7 +3,7 @@ import SwiftUI
 import TaskReminderShared
 
 enum WatchRoute: Hashable {
-    case today, detail(UUID, UUID?), focus, summary, editor, result, localInfo
+    case today, detail(UUID, UUID?), reminder(UUID, UUID?), focus, summary, editor, result, localInfo
 }
 
 @MainActor
@@ -12,8 +12,12 @@ final class WatchLocalStore: ObservableObject {
     @Published var path: [WatchRoute] = []
     @Published var error: String?
     @Published private(set) var storageFailure: String?
-    @Published private(set) var resultTitle = "本地已保存"
+    @Published private(set) var resultTitle = "已保存"
+    @Published private(set) var resultDetail = ""
+    @Published private(set) var testReminderDate: Date?
+    @Published private(set) var notificationDenied = false
     @Published private(set) var notificationPermission = "尚未授权"
+    private var undoPath: [WatchRoute] = []
     private var fileURL: URL?
     private let notifications = LocalWatchNotifications()
     var state: LocalWatchState { document.state }
@@ -22,6 +26,9 @@ final class WatchLocalStore: ObservableObject {
     init() {
         reload()
         notifications.onError = { [weak self] message in self?.error = message }
+        notifications.onDelivery = { [weak self] task, block, ended in
+            self?.showReminder(taskID: task, blockID: block, isSessionEnd: ended) ?? false
+        }
         notifications.onResponse = { [weak self] task, block, action, ended in
             self?.receiveNotification(taskID: task, blockID: block, action: action, isSessionEnd: ended)
         }
@@ -53,6 +60,7 @@ final class WatchLocalStore: ObservableObject {
             try body(&next.state)
             if undoable { next.undo = document.state }
             try persist(next)
+            if undoable { undoPath = path }
             return true
         } catch { self.error = message(error); return false }
     }
@@ -80,19 +88,20 @@ final class WatchLocalStore: ObservableObject {
         do {
             let allowed = try await notifications.requestPermission()
             notificationPermission = allowed ? "已允许" : "未允许，请到系统设置开启"
+            notificationDenied = !allowed
             if allowed { notifications.reconcile(state) }
         } catch { self.error = "通知授权失败：\(error.localizedDescription)" }
     }
 
     func testNotification(taskID: UUID, blockID: UUID?) async {
-        guard let task = state.task(taskID) else { return }
+        guard state.task(taskID) != nil else { return }
         do {
             guard try await notifications.requestPermission() else {
                 error = "请先在系统设置允许 TaskReminder 的通知。"; return
             }
-            try await notifications.test(task: task, blockID: blockID)
+            try await notifications.test(state: state, taskID: taskID, blockID: blockID)
             notificationPermission = "已允许"
-            resultTitle = "5 秒后测试提醒"; path.append(.result)
+            testReminderDate = Date().addingTimeInterval(5)
         } catch { self.error = "提醒登记失败：\(error.localizedDescription)" }
     }
 
@@ -144,13 +153,18 @@ final class WatchLocalStore: ObservableObject {
             } else { try state.completeTask(taskID: taskID, at: Date()) }
         }) else { return }
         resultTitle = stepOnly ? "这一步已完成" : "任务已完成"
-        path.append(.result)
+        resultDetail = stepOnly ? "任务保留，可继续下一步" : "该任务的后续提醒已取消"
+        path = [.result]
     }
 
     func undo() {
         guard let old = document.undo else { return }
         var next = document; next.state = old; next.undo = nil
-        do { try persist(next); refresh(); path = [] } catch { self.error = message(error) }
+        do {
+            try persist(next)
+            path = undoPath; undoPath = []
+            refresh()
+        } catch { self.error = message(error) }
     }
 
     func beginDraft(taskID: UUID, blockID: UUID?, kind: LocalWatchDraft.Kind) {
@@ -207,11 +221,43 @@ final class WatchLocalStore: ObservableObject {
             }
             next.draft = nil
             try persist(next)
-            resultTitle = "本地已保存"
-            if draft.kind == .duration, state.session?.ended == false {
-                path.removeLast()
-            } else { path.append(.result) }
+            if path.last == .editor { path.removeLast() }
+            undoPath = path
+            switch draft.kind {
+            case .snooze, .reminder:
+                resultTitle = "\(next.state.block(draft.blockID)?.reminderDate.formatted(date: .omitted, time: .shortened) ?? "") 再提醒"
+                resultDetail = "只调整这一次提醒"
+            case .progress:
+                resultTitle = "进度已更新至 \(Int(draft.value))%"
+                resultDetail = "任务保留，可继续安排"
+            case .deadline:
+                resultTitle = "截止日期已更新"; resultDetail = draft.date.formatted(date: .abbreviated, time: .shortened)
+            case .duration:
+                resultTitle = "时长已更新"; resultDetail = "\(Int(draft.value)) 分钟"
+            }
+            if draft.kind != .duration || state.session?.ended != false {
+                if path.last == .summary { path = [.result] }
+                else { path.append(.result) }
+            }
         } catch { self.error = message(error) }
+    }
+
+    /// Foreground reminders use the same page as tapping a notification. Existing drafts and timers survive.
+    @discardableResult
+    func showReminder(taskID: UUID, blockID: UUID?, isSessionEnd: Bool = false) -> Bool {
+        refresh()
+        guard let task = state.task(taskID), !task.completed else { return false }
+        if let blockID, state.block(blockID)?.taskID != taskID { return false }
+        let route: WatchRoute = isSessionEnd ? .summary : .reminder(taskID, blockID)
+        if path.last != route { path.append(route) }
+        testReminderDate = nil
+        return true
+    }
+
+    func refreshNotificationPermission() async {
+        let allowed = await notifications.permissionStatus()
+        notificationDenied = allowed == .denied
+        notificationPermission = allowed == .authorized || allowed == .provisional ? "已允许" : allowed == .denied ? "未允许，请到手表系统设置开启" : "尚未授权"
     }
 
     private func receiveNotification(taskID: UUID, blockID: UUID?, action: String, isSessionEnd: Bool) {
@@ -222,7 +268,7 @@ final class WatchLocalStore: ObservableObject {
         case LocalWatchNotifications.startAction: start(taskID: taskID, blockID: blockID)
         case LocalWatchNotifications.snoozeAction: beginDraft(taskID: taskID, blockID: blockID, kind: .snooze)
         case LocalWatchNotifications.completeAction: complete(taskID: taskID, stepOnly: false)
-        default: path.append(.detail(taskID, blockID))
+        default: _ = showReminder(taskID: taskID, blockID: blockID, isSessionEnd: false)
         }
     }
 }
