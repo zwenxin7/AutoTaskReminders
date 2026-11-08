@@ -10,6 +10,31 @@
 - 首版落实原型中的核心流程与状态；表盘小组件、语音新增、按空闲时间推荐仍是后续扩展，不计入首版验收。
 - 不增加完整 iPhone 产品界面。先验证独立 Watch + CloudKit 路线；iPhone 桥接仅在实测揭示具体需要后评估。
 
+## 最终交付标准（用户 2026-11-07 明确补充）
+
+目标是安装在用户实际 Apple Watch SE 上即可日常使用，并完成真实同步验收。工程骨架、虚构数据、浏览器原型、模拟器运行或云端上传成功都不是最终交付。
+
+### 必须通过的实机验收
+
+- [ ] 签名后的 Watch app 已安装到用户的 SE；脱离 Xcode 调试器仍能启动并使用。记录安装渠道、签名/构建有效期和续期方式，不把临时测试签名当作无需维护的长期安装。
+- [ ] Mac 新增/调整计划后，Watch 取得正确任务、时段、截止日期和步骤；旧通知被替换或取消。
+- [ ] Watch 开始、暂停、稍后、更新进度、完成步骤和完成整项，经 Mac 的现有业务入口正确应用，并取得确认回执。界面区分本地已记录、待同步与两端已确认。
+- [ ] 联网且两端应用处于可执行状态时，首轮测试以常用单项操作 10 秒内可见、恢复连接并主动同步后 30 秒内收敛作为体验目标；记录实际延迟及失败原因。未达到时优化或调整方案，不能通过改变“同步完成”的含义绕过。此目标不等于 Apple 的后台实时投递保证。
+- [ ] 断网期间操作持久化；退出/重启后仍能补发；重新联网且获得执行机会后，两端最终一致，无静默丢失或重复应用。
+- [ ] Mac 休眠期间，已同步登记的 Watch 通知能在系统允许时正常出现，Watch 的修改保留为待同步；Mac 唤醒运行后处理并回传结果。休眠中的 Mac 不被描述为已经应用修改。
+- [ ] Watch 锁屏、回表盘、切换系统界面以及系统回收/重启不丢失计时与编辑草稿；计时恢复不重复计算投入时间。
+- [ ] 同一任务同日两个计划独立；完成步骤、结束本次和完成整项不串用；修改提醒不改 deadline；冲突/删除不复活旧任务；撤销及失败重试可恢复。
+- [ ] 覆盖通知权限拒绝、专注模式、旧快照、云端未登录、同步错误、恢复连接和前后台变化；错误可见且可恢复，正常健康状态不常驻占据工作界面。
+- [ ] 不破坏现有 Mac 任务、分类复核、手动计划、availability 提醒及草稿行为；在实际设备上完成一轮日常使用验收，并记录未通过项。
+
+### 需要用户参与的项目
+
+现在只需确认：SE 的代际和 watchOS 版本、是否有具备 CloudKit 权限的开发者团队/付费会员、Mac 与配对 iPhone 的 iCloud 账号是否一致。
+
+到设备阶段，由用户在 Xcode 登录账号、选择团队，并在 iPhone/Watch 上完成配对、信任、开发者模式和通知授权等系统确认。无需向助手提供密码、验证码或私钥。账号能力未确认时仍可开发共享包、工程配置和本地测试；云端真机验收必须等待对应能力就绪。
+
+安装方式也需可持续：Apple 当前说明免费 Personal Team 的设备安装描述文件 7 天到期，需要重新构建安装，因此不能把这种方式直接当作“装好后长期直接可用”的完成方案。付费会员/容器能力和适用的分发方式应在签名阶段确认；本次不自动购买或注册任何付费服务。
+
 ## 已核对的工程事实
 
 - 仓库根目录是 `/Users/zhangwenxin/Desktop/AI/TaskReminders/TaskReminder`。
@@ -131,7 +156,7 @@ Mac 保留现有计划优先、普通 availability 自动提醒、独立新任�
 
 纯模型、队列去重、字段冲突、独立时段、通知请求替换、计时恢复用源码测试。SDK 编译检查不替代真机通知、CloudKit、锁屏与休眠验证。按阶段小提交，保留可用的 Mac 测试入口。
 
-此阶段只提交计划文档。后续正式开发先改源码并跑对应检查，再交给用户用 Xcode 验证；不据此自动打包、安装、替换电脑端 App、部署到 Watch 或推送 Git。
+当前仍是计划及验收文档阶段。后续正式开发先改源码并跑对应检查，再交给用户用 Xcode 验证。本次用户已把最终安装到实际 Watch 并直接可用纳入交付范围；在具备签名条件、源码检查和 Xcode 验证通过后完成 Watch 安装及实机验收。不据此替换已安装的电脑端 App、购买会员、公开分发或推送 Git。
 
 ## 官方依据
 
@@ -139,3 +164,7 @@ Mac 保留现有计划优先、普通 availability 自动提醒、独立新任�
 - [启用和接收通知](https://developer.apple.com/documentation/watchos-apps/enabling-and-receiving-notifications)：Watch 可登记自己的本地通知。
 - [后台更新通知的限制](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app)：后台投递不保证及时，不作为精确定时器。
 - [Digital Crown](https://developer.apple.com/design/human-interface-guidelines/digital-crown)：旋转用于 App 交互；按压留给系统。
+
+- [开发者账号与 Personal Team 有效期](https://developer.apple.com/help/account/basics/about-your-developer-account)：免费个人团队安装的描述文件有 7 天期限。
+- [设备开发者模式](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)：Xcode 真机运行需要设备端确认。
+- [watchOS 能力与会员类型](https://developer.apple.com/help/account/reference/supported-capabilities-watchos/)：能力配置需要结合账号及平台确认。
