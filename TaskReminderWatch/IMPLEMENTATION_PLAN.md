@@ -1,6 +1,6 @@
 # Apple Watch 工程实施计划 v1
 
-日期：2026-11-07。状态：共享协议与持久化待同步队列已开始实现；Xcode 工程、Mac/Watch 接入及云端真机验证尚未完成。本文把待验证条件列为阶段检查，不把浏览器演示当作原生能力的证据。
+日期：2026-11-07。当前阶段：用户选择免费本地测试版，真实云同步暂不验收。原生 Watch-only 工程和本地源码已写入，28 项源码测试、watchOS SDK 类型检查及 Xcode 工程解析通过；完整 app 编译/运行、签名、安装及实机验证尚未完成。本文把待验证条件列为阶段检查，不把浏览器演示当作原生能力的证据。
 
 ## 目标与首版范围
 
@@ -9,7 +9,7 @@
 - 已同步并登记的提醒不依赖 Mac 持续运行。通知显示仍受 watchOS 权限、专注模式和系统投递规则约束。
 - 首版落实原型中的核心流程与状态；表盘小组件、语音新增、按空闲时间推荐仍是后续扩展，不计入首版验收。
 - 不增加完整 iPhone 产品界面。先验证独立 Watch + CloudKit 路线；iPhone 桥接仅在实测揭示具体需要后评估。
-- 已确认用户尚无付费开发者会员。CloudKit 的实际配置/真机验证须先取得有效开发者团队权限；是否开通会员待用户决定。可继续做账号无关的本地开发，但不能把免费本地测试版当作长期安装和真实云同步交付。
+- 用户已明确选择暂不付费，先做具有 7 天签名期限的本地测试版，真实云同步暂不验收。当前不建立 CloudKit capability 或 Mac 同步接入；保留未来产品的同步目标，不能用本地版完成替代长期安装和云同步验收。
 
 ## 最终交付标准（用户 2026-11-07 明确补充）
 
@@ -36,7 +36,7 @@
 - Mac 与配对 iPhone 使用同一个 iCloud Apple 账号，并已开启 iCloud。
 - 当前没有 Apple Developer Program 付费会员；没有据此推断用户拒绝付费或拥有其他可用团队权限。
 
-待决定的是账号路径：继续按 CloudKit 方案开发，在实际云同步前由用户开通会员/取得合法团队权限；或先保留免费本地测试，明确该阶段不能完成云同步和长期安装验收。同一 iCloud 账号不等于应用已具备 CloudKit 开发权限。不得自动购买会员或改用其他付费服务。
+账号路径已决定：暂不付费，先保留免费本地测试。实际签名和安装由用户通过 Xcode/Personal Team 验证；本阶段不验收真实云同步或长期部署。同一 iCloud 账号不等于应用已具备 CloudKit 开发权限。不得自动购买会员或改用其他付费服务。
 
 到设备阶段，由用户在 Xcode 登录账号、选择团队，并在 iPhone/Watch 上完成配对、信任、开发者模式和通知授权等系统确认。无需向助手提供密码、验证码或私钥。账号能力未确认时仍可开发共享包、工程配置和本地测试；云端真机验收必须等待对应能力就绪。
 
@@ -55,31 +55,30 @@
 
 ## 代码放置与 Xcode 接入
 
-共享包 `TaskReminderShared/` 已建立；下列其余 Xcode 工程和 Watch 源码位置仍为计划结构：
+当前本地阶段结构：
 
 ```text
 TaskReminder/                    # 仓库根
-├── Package.swift                # 保留现有 Mac 源码测试入口
-├── TaskReminder.xcodeproj/       # 新建：Mac app + 独立 Watch app 两个 target
-├── TaskReminder/                # 现有 Mac 源码；增加同步适配层
-├── TaskReminderWatch/            # 已建立的 Watch 源码目录
-│   ├── IMPLEMENTATION_PLAN.md
+├── Package.swift                # 原 Mac 入口不变
+├── TaskReminder/                # 现有 Mac 源码，本轮未修改
+├── TaskReminderWatch/
+│   ├── TaskReminderWatch.xcodeproj/  # 已创建：独立 Watch-only 本地 target
 │   ├── App/
 │   ├── Views/
 │   ├── Notifications/
 │   ├── Persistence/
-│   ├── Sync/
-│   └── Tests/
-└── TaskReminderShared/           # 新建本地 Swift Package，两个 app 共用
+│   ├── LOCAL_TESTING.md
+│   └── IMPLEMENTATION_PLAN.md
+└── TaskReminderShared/
     ├── Sources/TaskReminderShared/
     └── Tests/TaskReminderSharedTests/
 ```
 
-- Mac Xcode target 引用现有源码，不复制出第二套 Mac 业务实现；按正常 app target 配置 Info.plist 和签名，不照搬 Swift Package 中嵌入 Info.plist 的 linker 参数。
-- 两个 app 使用同一开发者团队及 CloudKit 私有容器。容器 ID 由账号实际创建后填写，不把占位符当成已部署资源。
-- 共享包只放 Foundation 模型、命令、校验、纯计时/合并规则；不引入 AppKit、EventKit 或 Mac 弹窗控制器。
-- Mac 继续使用原存储和 EventKit 写入服务；Watch 使用小型本地快照与持久化操作队列。首版不把整个 Mac 数据库迁移成 CloudKit 数据库。
-- 共享包已按 watchOS 10 最低版本检查，保留当前 Mac 最低 macOS 13；用户已报告 SE 第二代运行 watchOS 26.6（23U67）。后续验证 Xcode 实际识别/配对结果，不因已知型号再依赖 Ultra 专属硬件。
+- 当前仅建立 TaskReminderWatchLocal target，不重建或替换电脑端 App；Mac app target 和统一云同步工程留到后续账号条件具备的阶段。
+- Watch 本地 target 最低 watchOS 26.0，对应用户报告的 SE 第二代 / watchOS 26.6。共享 Foundation 包继续保留 macOS 13、watchOS 10 支持。
+- 当前没有 CloudKit entitlement、开发团队凭据或远程依赖；共享包通过本地相对路径引用。
+- 当前使用持久化 LocalWatchDocument 保存虚构任务、计划、计时、草稿和一次撤销；不会把这些样例写入 Mac 或 Apple 提醒事项。原待同步队列保留为后续基础，当前未当作真实传输使用。
+- 后续云阶段再按 Mac 现有业务入口、UUID 映射、同一 CloudKit 容器与真实确认回执接入；以下同步协议/阶段验收在该阶段执行，不冒充当前已完成。
 
 ## 数据与操作协议
 
@@ -107,7 +106,7 @@ TaskReminder/                    # 仓库根
 
 ### 1. 工程骨架与共享协议
 
-当前进度（2026-11-07）：共享快照/操作协议、字段校验和持久化待同步队列已实现，13 项源码测试通过；共享源码通过 watchOS Simulator SDK 类型检查。Mac/Watch app targets 和传输接入尚未完成，因此本阶段尚未整体验收。
+当前进度（2026-11-07）：共享快照/操作协议、字段校验、持久化待同步队列及本地任务/计时/通知请求/草稿状态已实现；28 项源码测试通过。原生 Watch-only 工程已建立，Xcode 能解析其本地包和 scheme，SwiftUI/通知源码通过 watchOS 26 SDK 类型检查。尚未完整 app 编译、签名、运行或安装；Xcode/真机反馈前不把原生页面标为已验证可用。
 
 创建共享包及源码单元测试，建立两 app 的 Xcode 工程配置。Watch 先用虚构任务启动一个最小页面。Mac 仍通过原 Swift Package 测试入口验证。
 
@@ -156,7 +155,7 @@ Mac 保留现有计划优先、普通 availability 自动提醒、独立新任�
 | 项目 | 何时确认 | 未满足时的处理 |
 |---|---|---|
 | Xcode 实际识别/配对的设备与系统 | 首次真机连接时 | 已知用户设备是 SE 第二代 / watchOS 26.6；如工具结果不同先核对，不重复询问已提供的信息 |
-| 有效开发者团队、App IDs、CloudKit 容器权限 | 第二阶段云端闭环前 | 当前无付费会员；等待用户选择账号路径，本地开发可继续，不要求密码或私钥 |
+| 有效开发者团队、App IDs、CloudKit 容器权限 | 第二阶段云端闭环前 | 用户已选免费本地阶段；云端阶段延期，不要求密码或私钥 |
 | 设备实际 iCloud 可用性与网络条件 | 第二阶段 | 已确认 Mac/iPhone 同账号；连接失败时区分账户/容器权限与网络原因 |
 | 模拟器运行时、真机连接/签名 | 首次 Xcode 验证 | 提供对应 Xcode 操作，不默认安装组件或部署 |
 | CloudKit 的实际更新延迟与后台行为 | 第二阶段及回归 | 保留本地通知与持久化队列；根据具体失败证据再评估薄 iPhone 桥接 |
@@ -180,3 +179,7 @@ Mac 保留现有计划优先、普通 availability 自动提醒、独立新任�
 
 - [启用 CloudKit 的账号前提](https://developer.apple.com/documentation/cloudkit/enabling-cloudkit-in-your-app)：添加 iCloud 能力前需要有效 Apple Developer Program 会员及相应权限。
 - [Apple Developer Program](https://developer.apple.com/programs/)：2026-11-07 核对的标价为 99 美元/年；实际结算及是否加入由用户决定。
+
+## 本地阶段交付与下一步
+
+本轮交付是原生 Watch-only 源码与可由 Xcode 打开的工程配置，详见 LOCAL_TESTING.md。用户下一步选择 Personal Team 和 SE，执行 Run 并验证通知、表冠、计时/草稿恢复。按 source-first 流程等待 Xcode 反馈；当前未生成、安装或更换 App，未实际接通 Mac 或云同步。
