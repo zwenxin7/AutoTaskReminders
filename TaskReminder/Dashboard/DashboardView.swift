@@ -1700,7 +1700,7 @@ struct DashboardTaskRow: View {
     @State private var secondary: Secondary?
     @State private var showsNoteEditor = false
     @State private var showsOlderNotes = false
-    @State private var showsStepEditor = false
+    @State private var stepAddRequest = 0
     @State private var noteText = ""
     @State private var noteID = UUID()
     @State private var actionError: String?
@@ -1769,8 +1769,9 @@ struct DashboardTaskRow: View {
                 }
                 .zIndex(100)
                 if task.hierarchy?.parentID == nil,
-                   showsStepEditor || sync.task(withID: task.id)?.steps.isEmpty == false {
-                    TaskStepsView(parentID: task.id, onChooseTime: onChooseTime, planningManager: planningManager)
+                   stepAddRequest > 0 || sync.task(withID: task.id)?.steps.isEmpty == false {
+                    TaskStepsView(parentID: task.id, addRequest: stepAddRequest,
+                        onChooseTime: onChooseTime, planningManager: planningManager)
                 }
                 notes
                 if showsNoteEditor {
@@ -1915,10 +1916,14 @@ struct DashboardTaskRow: View {
         }
     }
 
-    private func durationField(alignment: Alignment) -> some View {
-        CompactHoverDurationWheel(totalMinutes: $editor.task.durationMinutes,
-            minimumMinutes: 5, maximumMinutes: 480, compactWidth: 84,
-            labelStyle: .duration, accessibilityLabel: "Task duration", panelAlignment: alignment)
+    @ViewBuilder private func durationField(alignment: Alignment) -> some View {
+        if editor.task.steps.isEmpty {
+            CompactHoverDurationWheel(totalMinutes: $editor.task.durationMinutes,
+                minimumMinutes: 5, maximumMinutes: 480, compactWidth: 84,
+                labelStyle: .duration, accessibilityLabel: "Task duration", panelAlignment: alignment)
+        } else {
+            TaskDurationSummary(task: editor.task)
+        }
     }
 
     @ViewBuilder private var notes: some View {
@@ -1947,7 +1952,22 @@ struct DashboardTaskRow: View {
     }
 
     private var actionRow: some View {
-        HStack(spacing: 10) {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) {
+                taskActionButtons.fixedSize()
+                Spacer(minLength: 0)
+                saveActionButtons.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                taskActionButtons
+                HStack { Spacer(minLength: 0); saveActionButtons }
+            }
+        }
+        .buttonStyle(.borderless).font(.system(size: 11))
+    }
+
+    private var taskActionButtons: some View {
+        HStack(spacing: 4) {
             Button {
                 guard prepareForAction(), let latest = currentTask else { return }
                 let accepted: Bool
@@ -1970,9 +1990,16 @@ struct DashboardTaskRow: View {
                 .accessibilityIdentifier("deadline-task-complete-\(task.id)")
             Button { showsNoteEditor.toggle() } label: { Image(systemName: "square.and.pencil") }
                 .help("Add progress note").accessibilityLabel("Add progress note")
-            Spacer(minLength: 0)
-            if editor.saveError == nil {
-                Text(didSave && !editor.hasChanges ? "Saved" : "")
+            if task.hierarchy?.parentID == nil && sync.task(withID: task.id)?.steps.isEmpty != false {
+                AddTaskStepsButton(parentID: task.id) { stepAddRequest += 1 }
+            }
+        }
+    }
+
+    private var saveActionButtons: some View {
+        HStack(spacing: 4) {
+            if editor.saveError == nil && didSave && !editor.hasChanges {
+                Text("Saved")
                     .font(.system(size: 9)).foregroundColor(.textSecondary)
             }
             Button("Save") { _ = saveEdits() }
@@ -1983,9 +2010,6 @@ struct DashboardTaskRow: View {
                 if let onChooseTime {
                     Button("Choose time…") { onChooseTime(task) }
                     Divider()
-                }
-                if task.hierarchy?.parentID == nil {
-                    Button("Add steps") { showsStepEditor = true }
                 }
                 if task.hierarchy?.parentID != nil {
                     Button("Make standalone") { actionError = sync.detachStep(task.id) ? nil : sync.lastSyncError }
@@ -2027,7 +2051,6 @@ struct DashboardTaskRow: View {
             .menuStyle(.borderlessButton).fixedSize().help("More task options")
             .accessibilityLabel("More task options")
         }
-        .buttonStyle(.borderless).font(.system(size: 11))
     }
 
     @ViewBuilder private var secondaryEditor: some View {

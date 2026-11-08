@@ -46,7 +46,13 @@ struct TaskItem: Identifiable, Codable, Equatable {
     var priority: TaskPriority
     var category: TaskCategory
     var priorityAssessment: PriorityAssessment?
-    var durationMinutes: Int
+    private var standaloneDurationMinutes: Int
+    /// A project's estimate includes every step, including completed work. Keep its
+    /// standalone estimate for when the last step is detached.
+    var durationMinutes: Int {
+        get { steps.isEmpty ? standaloneDurationMinutes : steps.reduce(0) { $0 + $1.durationMinutes } }
+        set { if steps.isEmpty { standaloneDurationMinutes = newValue } }
+    }
     var difficulty: Int
     var progress: Double
     var status: TaskStatus
@@ -94,7 +100,7 @@ struct TaskItem: Identifiable, Codable, Equatable {
         self.priority = priority
         self.category = category
         self.priorityAssessment = priorityAssessment
-        self.durationMinutes = durationMinutes
+        self.standaloneDurationMinutes = durationMinutes
         self.difficulty = min(max(difficulty, 1), 10)
         self.progress = progress
         self.status = status
@@ -150,7 +156,7 @@ struct TaskItem: Identifiable, Codable, Equatable {
         try container.encode(priority, forKey: .priority)
         try container.encode(category, forKey: .category)
         try container.encodeIfPresent(priorityAssessment, forKey: .priorityAssessment)
-        try container.encode(durationMinutes, forKey: .durationMinutes)
+        try container.encode(standaloneDurationMinutes, forKey: .durationMinutes)
         try container.encode(difficulty, forKey: .difficulty)
         try container.encode(progress, forKey: .progress)
         try container.encode(status, forKey: .status)

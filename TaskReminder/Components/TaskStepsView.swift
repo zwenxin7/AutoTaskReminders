@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct TaskStepsView: View {
     let parentID: String
     var allowsEditing = true
+    var addRequest = 0
     /// Supplied by the Calendar sidebar so a step can be planned at a precise time.
     var onChooseTime: ((TaskItem) -> Void)? = nil
     @ObservedObject var planningManager: DailyPlanManager = .shared
@@ -15,6 +16,8 @@ struct TaskStepsView: View {
     @State private var adding = false
     @State private var error: String?
     @State private var expandedStep: String?
+    @State private var showsAddField = false
+    @FocusState private var isAddingStep: Bool
 
     private var parent: TaskItem? { sync.task(withID: parentID) }
     private var steps: [TaskItem] { parent?.steps ?? [] }
@@ -28,8 +31,13 @@ struct TaskStepsView: View {
                 HStack {
                     Text(parent?.stepSummary ?? "Steps").foregroundColor(.textSecondary)
                     Spacer(minLength: 4)
-                    if allowsEditing { attachMenu }
+                    if allowsEditing {
+                        AddTaskStepsButton(parentID: parentID, action: beginAdding)
+                        attachMenu
+                    }
                 }.font(.system(size: 11))
+            }
+            if !steps.isEmpty {
                 ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
                     VStack(alignment: .leading, spacing: 5) {
                         HStack(spacing: 6) {
@@ -102,10 +110,12 @@ struct TaskStepsView: View {
                     }
                 }
             }
-            if allowsEditing {
+            if allowsEditing && (showsAddField || !steps.isEmpty) {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     TextField("Add a step…", text: $draft, axis: .vertical)
                         .lineLimit(1...5).textFieldStyle(.roundedBorder).onSubmit(add)
+                        .focused($isAddingStep)
+                        .accessibilityIdentifier("task-new-step-\(parentID)")
                         .disabled(adding).accessibilityLabel("Add steps, one per line")
                     if !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Button(action: add) { Image(systemName: adding ? "hourglass" : "plus.circle.fill") }
@@ -121,6 +131,13 @@ struct TaskStepsView: View {
             }
         }
         .onChange(of: draft) { _ in if !adding { identities = [] } }
+        .onAppear { if addRequest > 0 { beginAdding() } }
+        .onChange(of: addRequest) { _ in beginAdding() }
+    }
+
+    private func beginAdding() {
+        showsAddField = true
+        isAddingStep = true
     }
 
     private var attachMenu: some View {
@@ -166,5 +183,32 @@ struct TaskStepsView: View {
             Task { @MainActor in receive(id) }
         }
         return true
+    }
+}
+
+struct AddTaskStepsButton: View {
+    let parentID: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { Label("Add steps", systemImage: "plus") }
+            .font(.system(size: 11)).buttonStyle(.bordered).controlSize(.small).fixedSize()
+            .help("Add subtasks, one per line")
+            .accessibilityIdentifier("task-add-steps-\(parentID)")
+    }
+}
+
+/// Derived duration has no adjustment control: edit the individual steps instead.
+struct TaskDurationSummary: View {
+    let task: TaskItem
+
+    var body: some View {
+        Text(HoverWheelRules.durationTitle(minutes: task.durationMinutes))
+            .font(.system(size: 12, weight: .medium)).monospacedDigit()
+            .padding(.horizontal, 10).frame(minHeight: 28)
+            .help("Total duration of all steps. Adjust a step's duration to change the total.")
+            .accessibilityLabel("Total step duration")
+            .accessibilityValue("\(task.durationMinutes) minutes")
+            .accessibilityIdentifier("task-total-duration-\(task.id)")
     }
 }

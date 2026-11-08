@@ -699,6 +699,7 @@ class ReminderSyncEngine: ObservableObject {
         var current = task
         // A stale editor or running focus session must never undo a later reparent/reorder.
         if let latest = allTasks.first(where: { $0.id == task.id }) { current.hierarchy = latest.hierarchy }
+        current.steps = self.task(withID: task.id)?.steps ?? []
         let updatedTask = preparedTask(current, status: status, isCompleted: isCompleted)
         let operation: SyncOperationRecord
         do {
@@ -706,7 +707,7 @@ class ReminderSyncEngine: ObservableObject {
                 for: updatedTask.reminderID,
                 priority: updatedTask.priority,
                 category: updatedTask.category,
-                durationMinutes: updatedTask.durationMinutes,
+                durationMinutes: updatedTask.steps.isEmpty ? updatedTask.durationMinutes : nil,
                 difficulty: updatedTask.difficulty,
                 progress: updatedTask.progress,
                 status: updatedTask.status,
@@ -881,6 +882,9 @@ class ReminderSyncEngine: ObservableObject {
     }
 
     private func publishPreparedTask(_ updatedTask: TaskItem) {
+        // Keep the store flat; grouped steps are rebuilt from current relationships.
+        var updatedTask = updatedTask
+        updatedTask.steps = []
         var updatedTasks = allTasks.filter { $0.id != updatedTask.id }
         if !updatedTask.isCompleted {
             updatedTasks.append(updatedTask)

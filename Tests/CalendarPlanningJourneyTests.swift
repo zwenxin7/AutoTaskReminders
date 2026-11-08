@@ -41,6 +41,44 @@ final class CalendarPlanningJourneyTests: XCTestCase {
         settle()
         XCTAssertEqual(chosen, task.id)
     }
+    func testVisibleAddStepsButtonAndLiveTotalAcrossTaskCardPlacements() throws {
+        let sync = ReminderSyncEngine.shared
+        let previous = sync.allTasks
+        defer { sync.allTasks = previous }
+        for placement in 0...3 {
+            let identity = UUID()
+            let parent = TaskItem(id: "visible-steps-parent", title: "Phil test", dueDate: Date(),
+                durationMinutes: 30, hierarchy: .init(id: identity))
+            sync.allTasks = [parent]
+            let width: CGFloat = placement == 0 ? 620 : placement == 3 ? 236 : 270
+            let window = host(StepDurationJourneyCard(sync: sync, placement: placement), width: width)
+            defer { window.close() }
+            let add = try find("task-add-steps-\(parent.id)", in: window)
+            XCTAssertGreaterThan(add.accessibilityFrame?().width ?? 0, 60, "Use a labeled, directly visible button")
+            try press("task-add-steps-\(parent.id)", in: window)
+            _ = try find("task-new-step-\(parent.id)", in: window)
+            XCTAssertEqual(sync.allTasks.count, 1, "Opening the input must not create a reminder")
+            var children = [20, 20, 20, 15, 15].enumerated().map {
+                TaskItem(id: "visible-step-\($0.offset)", title: "Step \($0.offset + 1)",
+                    durationMinutes: $0.element, hierarchy: .init(parentID: identity, order: Double($0.offset)))
+            }
+            sync.allTasks = [parent] + children
+            let total = try find("task-total-duration-\(parent.id)", in: window)
+            XCTAssertEqual((total as? NSObject)?.perform(NSSelectorFromString("accessibilityValue"))?.takeUnretainedValue() as? String, "90 minutes")
+            XCTAssertFalse(elements(window).contains { $0.accessibilityLabel?() == "Task duration" }, "Derived totals must not expose a manual duration picker")
+            children[0].durationMinutes = 40
+            sync.allTasks = [parent] + children
+            let changed = try find("task-total-duration-\(parent.id)", in: window)
+            XCTAssertEqual((changed as? NSObject)?.perform(NSSelectorFromString("accessibilityValue"))?.takeUnretainedValue() as? String, "110 minutes")
+            if let directory = ProcessInfo.processInfo.environment["TASKREMINDER_UI_OUTPUT"],
+               let view = window.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                try bitmap.representation(using: .png, properties: [:])?.write(to:
+                    URL(fileURLWithPath: directory).appendingPathComponent("step-duration-\(placement).png"))
+            }
+        }
+    }
+
     private func find(_ identifier: String, in window: NSWindow) throws -> AnyObject {
         settle()
         let roots = [window] + (window.attachedSheet.map { [$0] } ?? [])
@@ -280,4 +318,18 @@ final class CalendarPlanningJourneyTests: XCTestCase {
         override var undoManager: UndoManager? { historyUndo }
     }
 
+}
+
+@MainActor
+private struct StepDurationJourneyCard: View {
+    @ObservedObject var sync: ReminderSyncEngine
+    let placement: Int
+
+    var body: some View {
+        if let task = sync.task(withID: "visible-steps-parent") {
+            DashboardTaskRow(task: task, initiallyExpanded: true,
+                presentation: placement == 0 ? .dashboard : .deadlines,
+                onChooseTime: placement == 2 ? { _ in } : nil)
+        }
+    }
 }

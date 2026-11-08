@@ -48,6 +48,30 @@ final class TaskHierarchyRulesTests: XCTestCase {
         XCTAssertEqual(roots[0].progress, 0)
     }
 
+    func testParentDurationSumsEveryStepAndPreservesStandaloneEstimate() throws {
+        var parent = TaskItem(id: "duration-parent", durationMinutes: 30)
+        parent.steps = [20, 20, 20, 15, 15].enumerated().map {
+            TaskItem(id: "duration-step-\($0.offset)", durationMinutes: $0.element)
+        }
+        XCTAssertEqual(parent.durationMinutes, 90)
+        parent.steps[0].isCompleted = true
+        XCTAssertEqual(parent.durationMinutes, 90, "Completion does not reduce the project's total estimate")
+        parent.steps[1].durationMinutes = 45
+        XCTAssertEqual(parent.durationMinutes, 115)
+        parent.durationMinutes = 5
+        XCTAssertEqual(parent.durationMinutes, 115, "Parent edits cannot override the derived total")
+        let restored = try JSONDecoder().decode(TaskItem.self, from: JSONEncoder().encode(parent))
+        XCTAssertEqual(restored.durationMinutes, 30, "Projection must not overwrite the standalone estimate on disk")
+        parent.steps.removeLast()
+        XCTAssertEqual(parent.durationMinutes, 100)
+        parent.steps.removeAll()
+        XCTAssertEqual(parent.durationMinutes, 30)
+        parent.durationMinutes = 60
+        XCTAssertEqual(parent.durationMinutes, 60)
+        parent.steps = [TaskItem(id: "long-a", durationMinutes: 480), TaskItem(id: "long-b", durationMinutes: 480)]
+        XCTAssertEqual(parent.durationMinutes, 960, "Totals are not capped at a single step's picker limit")
+    }
+
     func testMissingOrCopiedParentNeverHidesAChild() {
         let p = UUID()
         let step = TaskItem(id: "child", hierarchy: .init(parentID: p, order: 1))
@@ -112,6 +136,47 @@ final class TaskHierarchyIntegrationTests: XCTestCase {
         XCTAssertEqual(Set(engine.topLevelTasks.map(\.id)), ["parent", "b"])
         let ids = await service.identifiers()
         XCTAssertEqual(ids, ["parent", "a", "b"])
+    }
+
+    func testDurationUpdatesThroughAddAttachEditSyncCompletionRestartAndDetach() async throws {
+        let service = HierarchyReminderService()
+        await service.seed([snapshot("parent", title: "Project"), snapshot("existing", title: "Existing")])
+        let (engine, stack, reconciler) = try await makeEngine(service)
+        defer { reconciler.stop() }
+        _ = await engine.sync()
+        try await engine.addStep(title: "New step", to: "parent", identity: UUID())
+        var parent = try XCTUnwrap(engine.task(withID: "parent"))
+        XCTAssertEqual(parent.durationMinutes, 15)
+        let addedID = try XCTUnwrap(parent.steps.first?.id)
+        XCTAssertTrue(engine.attachStep("existing", to: "parent"))
+        XCTAssertEqual(engine.task(withID: "parent")?.durationMinutes, 45)
+        var step = try XCTUnwrap(engine.task(withID: addedID))
+        step.durationMinutes = 75
+        XCTAssertTrue(engine.updateTask(step, status: step.status))
+        XCTAssertEqual(engine.task(withID: "parent")?.durationMinutes, 105)
+        // Save an editor captured before the other step was attached/edited.
+        parent.difficulty = 8
+        XCTAssertTrue(engine.updateTask(parent, status: parent.status))
+        XCTAssertEqual(engine.task(withID: "parent")?.durationMinutes, 105)
+        XCTAssertTrue(engine.completeTask(try XCTUnwrap(engine.task(withID: addedID))))
+        _ = await engine.sync()
+        XCTAssertEqual(engine.task(withID: "parent")?.durationMinutes, 105)
+        XCTAssertTrue(engine.reopenStep(addedID))
+        _ = await engine.sync()
+        XCTAssertEqual(engine.task(withID: "parent")?.durationMinutes, 105)
+        let restarted = ReminderSyncEngine(reminderService: service,
+            transferredQuickTodoLookup: { _ in nil }, transferredQuickTodoProvider: { [] },
+            pendingTransferredQuickTodoProvider: { [] }, transferredQuickTodoCleanupCompleter: { _ in },
+            transferredQuickTodoCalendarSync: { _, _ in }, transferredTaskMetadataRemover: { _ in }, dailyPlanTaskRemover: { _ in },
+            persistenceContext: stack.viewContext, reminderSyncModeProvider: { .active }, reconcilerProvider: { reconciler })
+        _ = await restarted.sync()
+        XCTAssertEqual(restarted.task(withID: "parent")?.durationMinutes, 105)
+        XCTAssertTrue(restarted.detachStep(addedID))
+        XCTAssertEqual(restarted.task(withID: "parent")?.durationMinutes, 30)
+        XCTAssertTrue(restarted.detachStep("existing"))
+        _ = await restarted.sync()
+        XCTAssertEqual(restarted.task(withID: "parent")?.durationMinutes, 30)
+        XCTAssertTrue(try XCTUnwrap(restarted.task(withID: "parent")).steps.isEmpty)
     }
 
     func testRelationshipsSurviveNewEngineAndEventKitIdentifierChanges() async throws {

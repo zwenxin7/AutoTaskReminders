@@ -187,9 +187,13 @@ struct ReminderAlertContent<Actions: View>: View {
             HStack(spacing: 16) {
                 HStack(spacing: 8) {
                     fieldLabel("Duration")
-                    CompactHoverDurationWheel(totalMinutes: $task.durationMinutes, minimumMinutes: 5,
-                        maximumMinutes: 480, compactWidth: 76, labelStyle: .duration,
-                        accessibilityLabel: "Task duration", panelAlignment: .leading)
+                    if task.steps.isEmpty {
+                        CompactHoverDurationWheel(totalMinutes: $task.durationMinutes, minimumMinutes: 5,
+                            maximumMinutes: 480, compactWidth: 76, labelStyle: .duration,
+                            accessibilityLabel: "Task duration", panelAlignment: .leading)
+                    } else {
+                        TaskDurationSummary(task: task)
+                    }
                 }
                 HStack(spacing: 6) {
                     Text("Difficulty").font(.system(size: 12)).foregroundColor(.textSecondary)

@@ -251,17 +251,21 @@ struct TaskFormView: View {
                     HStack {
                         Text("Time Duration")
                         Spacer()
-                        CompactHoverWheelPicker(
-                            selection: $duration,
-                            options: stride(from: 5, through: 480, by: 5).map {
-                                HoverWheelOption(
-                                    value: $0,
-                                    title: HoverWheelRules.durationTitle(minutes: $0)
-                                )
-                            },
-                            compactWidth: 126,
-                            accessibilityLabel: "Time duration"
-                        )
+                        if task.steps.isEmpty {
+                            CompactHoverWheelPicker(
+                                selection: $duration,
+                                options: stride(from: 5, through: 480, by: 5).map {
+                                    HoverWheelOption(
+                                        value: $0,
+                                        title: HoverWheelRules.durationTitle(minutes: $0)
+                                    )
+                                },
+                                compactWidth: 126,
+                                accessibilityLabel: "Time duration"
+                            )
+                        } else {
+                            TaskDurationSummary(task: task)
+                        }
                     }
 
                     HStack {

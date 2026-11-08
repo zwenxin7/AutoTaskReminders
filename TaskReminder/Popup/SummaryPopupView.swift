@@ -109,7 +109,7 @@ private struct TaskSummaryRow: View {
                                 .foregroundColor(due < Date() ? .primaryRed : .textSecondary)
                         }
                         Text("-")
-                        Text("~\(durationMinutes)m")
+                        Text("~\(task.steps.isEmpty ? durationMinutes : task.durationMinutes)m")
                             .font(.system(size: 10))
                             .foregroundColor(.textSecondary)
                         Text("-")
@@ -174,17 +174,21 @@ private struct TaskSummaryRow: View {
                     HStack {
                         Text("Time Duration")
                         Spacer()
-                        CompactHoverWheelPicker(
-                            selection: $durationMinutes,
-                            options: stride(from: 5, through: 480, by: 5).map {
-                                HoverWheelOption(
-                                    value: $0,
-                                    title: HoverWheelRules.durationTitle(minutes: $0)
-                                )
-                            },
-                            compactWidth: 108,
-                            accessibilityLabel: "Time duration"
-                        )
+                        if task.steps.isEmpty {
+                            CompactHoverWheelPicker(
+                                selection: $durationMinutes,
+                                options: stride(from: 5, through: 480, by: 5).map {
+                                    HoverWheelOption(
+                                        value: $0,
+                                        title: HoverWheelRules.durationTitle(minutes: $0)
+                                    )
+                                },
+                                compactWidth: 108,
+                                accessibilityLabel: "Time duration"
+                            )
+                        } else {
+                            TaskDurationSummary(task: task)
+                        }
                     }
                     HStack {
                         Text("Difficulty")
