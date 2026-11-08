@@ -7,10 +7,10 @@
 1. 用 Xcode 打开本目录的 `TaskReminderWatch.xcodeproj`，选择 scheme **TaskReminderWatchLocal**。不要把电脑端的根 `Package.swift` 当成手表 App 入口。
 2. 在 Watch target 的 Signing & Capabilities 中选择自己的 **Personal Team**，保留自动签名。如果默认 Bundle Identifier 已被占用，改成自己的唯一标识。本地版没有 CloudKit entitlement，不要添加 iCloud capability。
 3. 真机：先通过 Xcode 的设备管理界面配对 iPhone/Watch，按系统提示信任设备，并在需要时为 iPhone 和 Watch 启用 Developer Mode。密码、设备解锁及信任确认由用户自己完成。
-4. 选择实际 SE 为运行目标，或选择已安装运行时的 Watch 模拟器。此机器已验证 SDK 存在，尚未验证模拟器运行时、设备配对或账号签名。
+4. 选择实际 SE 为运行目标，或选择已安装运行时的 Watch 模拟器。此机器已安装 watchOS 26.5 模拟器运行时；设备配对、开发者模式及账号签名仍以当前 Xcode 状态为准。
 5. 点击 Run（⌘R）。首次打开 App 为空；点击 **载入样例并启用提醒**，明确加载虚构任务，并允许系统通知。
 
-只操作这个 Watch app，不需要更换、启动或重新安装现有电脑端 TaskReminder。这里没有执行过 App 打包、安装或运行；以上是下一步由用户进行的 Xcode 验证。
+只操作这个 Watch app，不需要更换、启动或重新安装现有电脑端 TaskReminder。已执行临时目录中的无签名 Debug 编译检查，没有执行安装或运行；以上是下一步由用户进行的 Xcode 验证。
 
 ## 首轮实机测试
 
@@ -30,7 +30,9 @@
 - 共享包：28 项测试通过（13 项待同步队列 + 15 项本地状态/通知请求/持久化）。
 - 共享模型与全部原生 Watch SwiftUI/通知源码：通过 watchOS 26 Simulator SDK 类型检查。
 - `plutil` 检查 Xcode 工程通过；`xcodebuild -list` 能解析本地包并识别 TaskReminderWatchLocal scheme。
-- 尚未进行：完整 app 编译/链接、签名、模拟器界面运行、真机安装、实际通知投递或表冠触感验证。没有进行真实云同步验收。
+- 完整无签名 Debug 编译/链接通过：通用 Watch 模拟器/设备目标、具体 Watch 模拟器目标，以及 SE 第二代的 `arm64_32` 架构。
+- Debug 使用 `ONLY_ACTIVE_ARCH = YES`，让 App 与 Swift Package 跟随所选设备架构，避免包仅生成 `arm64_32` 模块而 App 仍请求 `arm64`。通用目标编译成功不能替代具体设备验证。
+- 按实际 SE 设备 ID 构建时，Xcode 等待设备连接超时；尚未完成该真机目标的签名构建、安装、运行和交互验证。尚未验证实际通知投递、表冠触感或真实云同步。
 
 可用以下命令仅运行共享源码测试：
 
