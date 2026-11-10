@@ -6,6 +6,7 @@ enum FocusTimerMode: String, Codable, CaseIterable {
 }
 
 struct FocusTimerSettings: Codable, Equatable {
+    static let maximumWorkMinutes = 240
     var mode: FocusTimerMode = .simple
     var workMinutes = 25
     var breakMinutes = 5
@@ -14,7 +15,7 @@ struct FocusTimerSettings: Codable, Equatable {
 
     var normalized: Self {
         var value = self
-        value.workMinutes = min(max(workMinutes, 1), 180)
+        value.workMinutes = min(max(workMinutes, 1), Self.maximumWorkMinutes)
         value.breakMinutes = min(max(breakMinutes, 1), 60)
         value.cyclesBeforeSwitch = cyclesBeforeSwitch.map { min(max($0, 1), 99) }
         return value

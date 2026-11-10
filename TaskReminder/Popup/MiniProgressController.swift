@@ -16,6 +16,7 @@ struct MiniProgressItem: Codable {
     var longTermAnchorID: UUID? = nil
     var reminderListIdentifier: String? = nil
     var focusTimer: FocusTimerState? = nil
+    var scheduledWorkMinutes: Int? = nil
 }
 
 final class MiniProgressViewModel: ObservableObject {
@@ -142,13 +143,15 @@ class MiniProgressController: NSObject, ObservableObject {
         estimatedMinutes: Int,
         type: MiniItemType,
         longTermAnchorID: UUID? = nil,
-        reminderListIdentifier: String? = nil
+        reminderListIdentifier: String? = nil,
+        scheduledWorkMinutes: Int? = nil
     ) -> Bool {
         guard Thread.isMainThread else {
             DispatchQueue.main.async { [weak self] in
                 _ = self?.show(title: title, id: id, progress: progress, estimatedMinutes: estimatedMinutes,
                                type: type, longTermAnchorID: longTermAnchorID,
-                               reminderListIdentifier: reminderListIdentifier)
+                               reminderListIdentifier: reminderListIdentifier,
+                               scheduledWorkMinutes: scheduledWorkMinutes)
             }
             return true
         }
@@ -173,9 +176,17 @@ class MiniProgressController: NSObject, ObservableObject {
             return true
         }
         guard miniWindows.count < maxWindows || replacingSessionID.map({ miniWindows[$0] != nil }) == true else { return false }
-        let settings = type == .task && !isRestoringState
+        var settings = type == .task && !isRestoringState
             ? (replacingSessionID.flatMap { miniItems[$0]?.focusTimer?.settings } ?? timerPreferences)
             : FocusTimerSettings()
+        // A scheduled session's duration belongs to that block, not the next task.
+        if let previousID = replacingSessionID, miniItems[previousID]?.scheduledWorkMinutes != nil {
+            settings.workMinutes = timerPreferences.workMinutes
+        }
+        if type == .task, let scheduledWorkMinutes {
+            settings.workMinutes = scheduledWorkMinutes
+        }
+        settings = settings.normalized
         if settings.mode == .pomodoro, !pauseOtherFocusTimers(except: id) { return false }
         var item = MiniProgressItem(
             id: id, title: title, progress: progress,
@@ -184,7 +195,8 @@ class MiniProgressController: NSObject, ObservableObject {
             sessions: [ProgressSession(startTime: Date(), endTime: nil, startProgress: progress, endProgress: nil, note: "")],
             type: type,
             longTermAnchorID: longTermAnchorID,
-            reminderListIdentifier: reminderListIdentifier
+            reminderListIdentifier: reminderListIdentifier,
+            scheduledWorkMinutes: type == .task ? scheduledWorkMinutes : nil
         )
         if settings.mode == .pomodoro { item.focusTimer = FocusTimerState(settings: settings) }
         miniItems[id] = item
@@ -315,7 +327,9 @@ class MiniProgressController: NSObject, ObservableObject {
         guard accept(item, id: id) else { return false }
         viewModels[id]?.timerSettings = settings
         startTimes[id] = Self.resumedStartDate(elapsedTime: item.elapsedTime, now: now)
-        if let data = try? JSONEncoder().encode(settings) { defaults.set(data, forKey: "focusTimerSettings") }
+        var preferences = settings
+        if item.scheduledWorkMinutes != nil { preferences.workMinutes = timerPreferences.workMinutes }
+        if let data = try? JSONEncoder().encode(preferences) { defaults.set(data, forKey: "focusTimerSettings") }
         saveAllState()
         return true
     }
@@ -1069,7 +1083,8 @@ class MiniProgressController: NSObject, ObservableObject {
                 id: item.id,
                 progress: item.progress,
                 estimatedMinutes: item.estimatedMinutes,
-                type: item.type
+                type: item.type,
+                scheduledWorkMinutes: item.scheduledWorkMinutes
             )
             if var timer = item.focusTimer {
                 timer.settings = timer.settings.normalized

@@ -97,7 +97,7 @@ struct MiniProgressView: View {
         HStack(spacing: 6) {
             Text("Work").foregroundColor(.textSecondary)
             CompactHoverDurationWheel(totalMinutes: settingBinding(\.workMinutes), minimumMinutes: 1,
-                                      maximumMinutes: 180, compactWidth: 80, labelStyle: .duration,
+                                      maximumMinutes: FocusTimerSettings.maximumWorkMinutes, compactWidth: 80, labelStyle: .duration,
                                       accessibilityLabel: "Work duration", panelAlignment: .leading)
             Spacer(minLength: 4)
             Text("Break").foregroundColor(.textSecondary)
@@ -238,7 +238,7 @@ struct MiniProgressView: View {
             Spacer(minLength: 0)
             compactButton(preciseEditing ? "Apply" : "Back", primary: true) {
                 if preciseEditing {
-                    guard (1...180).contains(exactWork), (1...60).contains(exactBreak),
+                    guard (1...FocusTimerSettings.maximumWorkMinutes).contains(exactWork), (1...60).contains(exactBreak),
                           (1...99).contains(exactCycles) else { exactError = "Enter valid whole minutes and cycles."; return }
                     var value = model.timerSettings
                     value.workMinutes = exactWork; value.breakMinutes = exactBreak

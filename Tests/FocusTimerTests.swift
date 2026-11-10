@@ -107,9 +107,84 @@ final class FocusTimerControllerTests: XCTestCase {
         try body(controller, defaults)
     }
 
-    private func readyToRotate(_ controller: MiniProgressController) -> Date {
+    func testScheduledSessionsUseTheirOwnFullDurationWithoutChangingDefaults() throws {
+        try withController { controller, defaults in
+            let preferences = FocusTimerSettings(mode: .pomodoro, workMinutes: 25, breakMinutes: 7)
+            defaults.set(try JSONEncoder().encode(preferences), forKey: "focusTimerSettings")
+            // Separate blocks for the same task must each supply their own duration.
+            for minutes in [15, 45, 240] {
+                XCTAssertTrue(controller.show(title: "Scheduled", id: "scheduled", progress: 0.8,
+                    estimatedMinutes: minutes, type: .task, scheduledWorkMinutes: minutes))
+                let item = try XCTUnwrap(controller.activeItem(for: "scheduled"))
+                XCTAssertEqual(item.focusTimer?.phaseDuration, Double(minutes * 60))
+                XCTAssertEqual(item.focusTimer?.settings.workMinutes, minutes)
+                XCTAssertEqual(item.focusTimer?.settings.breakMinutes, 7)
+                controller.closeAll()
+            }
+            XCTAssertTrue(controller.show(title: "Unscheduled", id: "normal", progress: 0,
+                estimatedMinutes: 90, type: .task))
+            XCTAssertEqual(controller.activeItem(for: "normal")?.focusTimer?.phaseDuration, 25 * 60)
+            XCTAssertEqual(try JSONDecoder().decode(FocusTimerSettings.self,
+                from: XCTUnwrap(defaults.data(forKey: "focusTimerSettings"))), preferences)
+        }
+    }
+
+    func testEnablingPomodoroAfterScheduledSimpleSessionRestoresBlockDuration() throws {
+        try withController { controller, defaults in
+            XCTAssertTrue(controller.show(title: "Scheduled", id: "scheduled", progress: 0.5,
+                estimatedMinutes: 45, type: .task, scheduledWorkMinutes: 45))
+            XCTAssertNil(controller.activeItem(for: "scheduled")?.focusTimer)
+            controller.saveAllState()
+            // Rehydrate the saved session rather than relying on current Calendar state.
+            let restored = MiniProgressController(defaults: defaults)
+            restored.onItemUpdated = { _, _ in true }
+            restored.onTimerAlert = {}
+            defer { restored.closeAll() }
+            restored.restoreAllState()
+            let model = try XCTUnwrap(restored.viewModelForTesting(id: "scheduled"))
+            XCTAssertEqual(model.timerSettings.workMinutes, 45)
+            var settings = model.timerSettings
+            settings.mode = .pomodoro
+            XCTAssertTrue(restored.configureTimer(id: "scheduled", settings: settings))
+            XCTAssertEqual(restored.activeItem(for: "scheduled")?.focusTimer?.phaseDuration, 45 * 60)
+            let preferences = try JSONDecoder().decode(FocusTimerSettings.self,
+                from: XCTUnwrap(defaults.data(forKey: "focusTimerSettings")))
+            XCTAssertEqual(preferences.workMinutes, 25)
+            XCTAssertEqual(preferences.mode, .pomodoro)
+        }
+    }
+
+    func testScheduledCountdownPauseCompletionAndRestoreKeepChosenDuration() throws {
+        try withController { controller, defaults in
+            defaults.set(try JSONEncoder().encode(FocusTimerSettings(mode: .pomodoro)),
+                         forKey: "focusTimerSettings")
+            XCTAssertTrue(controller.show(title: "Scheduled", id: "scheduled", progress: 0,
+                estimatedMinutes: 45, type: .task, scheduledWorkMinutes: 45))
+            let initial = try XCTUnwrap(controller.activeItem(for: "scheduled")?.focusTimer)
+            let start = initial.lastTick
+            let expectedRemaining = initial.remaining - 1_500
+            controller.updateTimer(id: "scheduled", at: start.addingTimeInterval(1_500))
+            XCTAssertEqual(controller.activeItem(for: "scheduled")?.focusTimer?.phase, .work)
+            XCTAssertEqual(controller.activeItem(for: "scheduled")?.focusTimer?.remaining, expectedRemaining)
+            XCTAssertTrue(controller.togglePause(id: "scheduled"))
+            controller.saveAllState()
+            let restored = MiniProgressController(defaults: defaults)
+            restored.onItemUpdated = { _, _ in true }
+            restored.onTimerAlert = {}
+            defer { restored.closeAll() }
+            restored.restoreAllState()
+            XCTAssertEqual(restored.activeItem(for: "scheduled")?.focusTimer?.phaseDuration, 2_700)
+            XCTAssertEqual(restored.activeItem(for: "scheduled")?.focusTimer?.remaining, expectedRemaining)
+            XCTAssertTrue(restored.togglePause(id: "scheduled"))
+            let resume = try XCTUnwrap(restored.activeItem(for: "scheduled")?.focusTimer?.lastTick)
+            restored.updateTimer(id: "scheduled", at: resume.addingTimeInterval(1_201))
+            XCTAssertEqual(restored.activeItem(for: "scheduled")?.focusTimer?.phase, .workComplete)
+        }
+    }
+
+    private func readyToRotate(_ controller: MiniProgressController, scheduledMinutes: Int? = nil) -> Date {
         let now = Date()
-        XCTAssertTrue(controller.show(title: "Current", id: "current", progress: 0.2, estimatedMinutes: 10, type: .task))
+        XCTAssertTrue(controller.show(title: "Current", id: "current", progress: 0.2, estimatedMinutes: scheduledMinutes ?? 10, type: .task, scheduledWorkMinutes: scheduledMinutes))
         var settings = FocusTimerSettings(); settings.mode = .pomodoro
         settings.workMinutes = 1; settings.breakMinutes = 1; settings.cyclesBeforeSwitch = 1
         XCTAssertTrue(controller.configureTimer(id: "current", settings: settings, at: now))
@@ -119,6 +194,21 @@ final class FocusTimerControllerTests: XCTestCase {
         XCTAssertEqual(controller.activeItem(for: "current")?.focusTimer?.shouldChooseNextTask, true)
         XCTAssertEqual(controller.activeItem(for: "current")?.elapsedTime ?? -1, 60, accuracy: 0.2)
         return now
+    }
+
+    func testRotatingFromScheduledTaskUsesUnscheduledWorkDefault() {
+        withController { controller, _ in
+            _ = readyToRotate(controller, scheduledMinutes: 45)
+            let next = TaskItem(id: "next", title: "Next", dueDate: Date().addingTimeInterval(3_600), dueDateHasTime: true)
+            controller.taskSnapshot = { [next] }
+            controller.startNextTask = { task in
+                controller.show(title: task.title, id: task.id, progress: task.progress,
+                                estimatedMinutes: 90, type: .task)
+            }
+            XCTAssertTrue(controller.switchFocusTask(from: "current", to: "next"))
+            XCTAssertEqual(controller.activeItem(for: "next")?.focusTimer?.phaseDuration, 25 * 60)
+            XCTAssertNil(controller.activeItem(for: "next")?.scheduledWorkMinutes)
+        }
     }
 
     func testRejectedSwitchRetainsTaskDraftAndSelectionAndDoesNotStartAnotherTask() {

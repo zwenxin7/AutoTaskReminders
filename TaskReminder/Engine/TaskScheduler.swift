@@ -405,6 +405,9 @@ class TaskScheduler: ObservableObject {
         let plannedID = plannedTaskID ?? (DailyPlanManager.shared.scheduledBlock(for: task.id) == nil ? familyID : task.id)
         let planned = plannedBlockID.flatMap { DailyPlanManager.shared.scheduledBlock(id: $0) }
             ?? DailyPlanManager.shared.scheduledBlock(for: plannedID)
+        let anchor = longTermAnchorID.flatMap { id in LongTermStore.shared.anchors.first { $0.id == id } }
+        let scheduledMinutes = anchor.map { max(1, Int($0.endDate.timeIntervalSince($0.startDate) / 60)) }
+            ?? planned?.durationMinutes
         let previousProgress = currentTask(for: task.id)?.progress ?? task.progress
         guard ReminderSyncEngine.shared.updateTask(task, status: .inProgress) else { return false }
         _ = BehaviorAnalyticsStore.shared.recordProgress(
@@ -415,10 +418,11 @@ class TaskScheduler: ObservableObject {
         let didShow = MiniProgressController.shared.show(
             title: task.focusTitle, id: task.id,
             progress: task.progress,
-            estimatedMinutes: planned?.durationMinutes ?? task.durationMinutes,
+            estimatedMinutes: scheduledMinutes ?? task.durationMinutes,
             type: .task,
             longTermAnchorID: longTermAnchorID,
-            reminderListIdentifier: task.reminderListIdentifier
+            reminderListIdentifier: task.reminderListIdentifier,
+            scheduledWorkMinutes: scheduledMinutes
         )
         if didShow && !alreadyOpen { BehaviorAnalyticsStore.shared.beginTimedSession(for: task.id) }
         if (didShow || alreadyOpen), let planned { DailyPlanManager.shared.markScheduledState(blockID: planned.id, state: .started) }
