@@ -168,7 +168,7 @@ struct WeeklyCalendarView: View {
         VStack(spacing: 0) {
             toolbar
             if navigation.mode == .day { dayStrip }
-            Divider()
+            WorkspaceDivider()
             calendarWorkspace
             if let message = history.error ?? statusMessage {
                 Divider()
@@ -178,7 +178,8 @@ struct WeeklyCalendarView: View {
                     .padding(.horizontal, 16).padding(.vertical, 8)
             }
         }
-        .background(Color.appBackground)
+        .background(WorkspaceSurface(kind: .window))
+        .workspaceAppearance()
         .task(id: weekStart) { await refresh() }
         .onAppear { markDisplayedTodayReviewed() }
         .onChange(of: navigation.selectedDate) { _ in markDisplayedTodayReviewed() }
@@ -224,7 +225,7 @@ struct WeeklyCalendarView: View {
 
     private var toolbar: some View {
         HStack(spacing: 10) {
-            Text("Calendar").font(.system(size: 24, weight: .bold))
+            Text("Calendar").font(.system(size: 16, weight: .semibold))
                 .help("Drag tasks to plan · Drag blocks to move · Drag an edge to resize · ⌘Z to undo")
                 .accessibilityHint("Drag tasks to plan. Drag blocks to move and edges to resize. Press Command Z to undo.")
             Button { navigation.move(-1) } label: { Image(systemName: "chevron.left") }
@@ -235,9 +236,11 @@ struct WeeklyCalendarView: View {
                 .help("Next \(navigation.mode.rawValue.lowercased()) (⌘→)")
                 .keyboardShortcut(.rightArrow, modifiers: .command)
             Button { showDatePicker.toggle() } label: {
-                Text(navigation.mode == .day ? navigation.selectedDate.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().year()) : weekRangeText)
-                    .font(.system(size: 13, weight: .semibold))
-                Image(systemName: "chevron.down").font(.system(size: 9))
+                HStack(spacing: 5) {
+                    Text(navigation.mode == .day ? navigation.selectedDate.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().year()) : weekRangeText)
+                        .font(.system(size: 12, weight: .medium))
+                    Image(systemName: "chevron.down").font(.system(size: 9))
+                }
             }
             .keyboardShortcut("t", modifiers: [.command, .shift])
             .popover(isPresented: $showDatePicker) {
@@ -268,8 +271,10 @@ struct WeeklyCalendarView: View {
                 Button("All-day event…") { createEvent(on: calendar.startOfDay(for: navigation.selectedDate), allDay: true) }
             } label: { Image(systemName: "plus") }.help("New calendar item").disabled(!health.canUseLocalData)
         }
-        .buttonStyle(.bordered)
-        .padding(.horizontal, 16).padding(.vertical, 12)
+        .buttonStyle(WorkspaceControlStyle())
+        .controlSize(.small)
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .background(WorkspaceSurface(kind: .toolbar))
         .background(shortcuts)
     }
 
@@ -289,7 +294,7 @@ struct WeeklyCalendarView: View {
                         Text(date.formatted(.dateTime.day())).fontWeight(.semibold)
                         if !dailyPlan.calendarBlocks(on: date).isEmpty { Circle().fill(Color.primaryBlue).frame(width: 4, height: 4) }
                     }.font(.system(size: 12)).frame(maxWidth: .infinity).padding(.vertical, 6)
-                    .background(calendar.isDate(date, inSameDayAs: navigation.selectedDate) ? Color.primaryBlue.opacity(0.22) : Color.clear)
+                    .background(calendar.isDate(date, inSameDayAs: navigation.selectedDate) ? Color.primaryBlue.opacity(0.09) : Color.clear)
                     .cornerRadius(6)
                 }.buttonStyle(.plain)
                 .accessibilityLabel(date.formatted(date: .complete, time: .omitted))
@@ -328,7 +333,7 @@ struct WeeklyCalendarView: View {
                     } label: {
                         VStack(spacing: 3) {
                             Text(date.formatted(.dateTime.weekday(.abbreviated)).uppercased()).font(.system(size: 11))
-                            Text(date.formatted(.dateTime.month(.abbreviated).day())).font(.system(size: 14, weight: .semibold))
+                            Text(date.formatted(.dateTime.month(.abbreviated).day())).font(.system(size: 17, weight: .light))
                                 .foregroundColor(calendar.isDateInToday(date) ? .primaryBlue : .textPrimary)
                             let blocks = dailyPlan.calendarBlocks(on: date)
                             Text(blocks.isEmpty ? " " : "\(blocks.reduce(0) { $0 + $1.durationMinutes })m planned")
@@ -398,12 +403,12 @@ struct WeeklyCalendarView: View {
             ForEach(local) { occurrence in
                 Button { beginEditing(occurrence) } label: {
                     Text(occurrence.event.title).font(.system(size: 10)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 4).background(Color(hex: occurrence.event.colorHex).opacity(0.7)).cornerRadius(3)
+                        .padding(.horizontal, 4).background(Color(hex: occurrence.event.colorHex).opacity(0.16)).cornerRadius(3)
                 }.buttonStyle(.plain)
             }
             ForEach(external) { event in
                 Text(event.title).font(.system(size: 10)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 4).background(Color(hex: event.calendarColorHex).opacity(0.4)).cornerRadius(3)
+                    .padding(.horizontal, 4).background(Color(hex: event.calendarColorHex).opacity(0.12)).cornerRadius(3)
                     .help("Read-only from \(event.calendarTitle)")
             }
         }
@@ -516,7 +521,7 @@ struct WeeklyCalendarView: View {
     private func taskCard(_ block: DailyPlanBlock, day: Date, width: CGFloat, dayWidth: CGFloat) -> some View {
         let editable = block.state != .started && block.state != .completed
         return VStack(alignment: .leading, spacing: 1) {
-            Text(block.title).font(.system(size: 11, weight: .semibold)).lineLimit(1)
+            Text(block.title).font(.system(size: 11.5, weight: .regular)).lineLimit(1)
             if block.durationMinutes >= 45 && width >= 120 {
                 blockTimes(block.interval, maximum: 240) { interval in changeTask(block, to: interval) }.disabled(!editable)
             }
@@ -524,7 +529,7 @@ struct WeeklyCalendarView: View {
         }
         .padding(.horizontal, 5).padding(.vertical, 4).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .listThemeSurface(.outer, radius: 6).listTheme(block.taskTypeListID)
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(navigation.selection == "task-" + block.id ? Color.primaryBlue : Color.clear, lineWidth: 2))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(navigation.selection == "task-" + block.id ? Color.primaryBlue : Color.clear, lineWidth: 1))
         .frame(width: max(18, width - 6))
         .modifier(interaction(block.interval, day: day, dayWidth: dayWidth, id: "task-" + block.id, editable: editable, maximumMinutes: 240,
             onEdit: { editTask(block) }, onCommit: { changeTask(block, to: $0) }))
@@ -542,13 +547,16 @@ struct WeeklyCalendarView: View {
     private func scheduleCard(_ occurrence: ScheduleOccurrence, on day: Date, width: CGFloat, dayWidth: CGFloat) -> some View {
         let interval = DateInterval(start: occurrence.startDate, end: occurrence.endDate)
         return VStack(alignment: .leading, spacing: 1) {
-            Text(occurrence.event.title).font(.system(size: 11, weight: .semibold)).lineLimit(2)
+            Text(occurrence.event.title).font(.system(size: 11.5, weight: .regular)).lineLimit(2)
             if interval.duration >= 2700 && width >= 120 {
                 blockTimes(interval) { changeEvent(occurrence, to: $0) }
             }
-        }.foregroundColor(.white).padding(4).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(hex: occurrence.event.colorHex).opacity(0.85)).cornerRadius(6)
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(navigation.selection == "event-" + occurrence.id ? Color.primaryBlue : Color.clear, lineWidth: 2))
+        }.foregroundColor(.textPrimary).padding(4).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color(hex: occurrence.event.colorHex).opacity(0.16))
+        .background(WorkspaceSurface(kind: .inset))
+        .overlay(alignment: .leading) { Rectangle().fill(Color(hex: occurrence.event.colorHex)).frame(width: 2).allowsHitTesting(false) }
+        .cornerRadius(4)
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(navigation.selection == "event-" + occurrence.id ? Color.primaryBlue : Color.clear, lineWidth: 1))
         .frame(width: max(18, width - 6))
         .modifier(interaction(interval, day: day, dayWidth: dayWidth, id: "event-" + occurrence.id,
                              onEdit: { beginEditing(occurrence) }, onCommit: { changeEvent(occurrence, to: $0) }))
@@ -580,9 +588,9 @@ struct WeeklyCalendarView: View {
         return VStack(alignment: .leading, spacing: 1) {
             Text(event.title).font(.system(size: 10, weight: .semibold)).lineLimit(2)
             Text(event.startDate.formatted(date: .omitted, time: .shortened)).font(.system(size: 9))
-        }.foregroundColor(.white).padding(4)
+        }.foregroundColor(.textPrimary).padding(4)
         .frame(width: max(18, width - 6), height: max(17, CGFloat(end.timeIntervalSince(start) / 3600) * hourHeight), alignment: .topLeading)
-        .background(Color(hex: event.calendarColorHex).opacity(0.5)).cornerRadius(5)
+        .background(Color(hex: event.calendarColorHex).opacity(0.16)).cornerRadius(4)
         .offset(x: 3, y: yOffset(for: start)).zIndex(2)
         .help("Read-only from \(event.calendarTitle) · \(event.startDate.formatted())–\(event.endDate.formatted())")
     }
@@ -592,14 +600,14 @@ struct WeeklyCalendarView: View {
         let suggested = !store.anchors.contains { $0.id == anchor.id }
         let editable = !suggested && [.planned, .needsReplan].contains(anchor.state)
         return VStack(alignment: .leading, spacing: 1) {
-            Label(anchor.title, systemImage: "scope").font(.system(size: 10, weight: .bold)).lineLimit(2)
+            Label(anchor.title, systemImage: "scope").font(.system(size: 10, weight: .medium)).lineLimit(2)
             if interval.duration >= 2700 && width >= 120 {
                 blockTimes(interval, minimum: 25) { changeAnchor(anchor, to: $0) }.disabled(!editable)
             }
         }.padding(4).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .listThemeSurface(.outer, radius: 6)
         .listTheme(store.plans.first { $0.id == anchor.planID }?.taskTypeListIdentifier)
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(navigation.selection == "anchor-" + anchor.id.uuidString ? Color.primaryBlue : Color.clear, lineWidth: 2))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(navigation.selection == "anchor-" + anchor.id.uuidString ? Color.primaryBlue : Color.clear, lineWidth: 1))
         .frame(width: max(18, width - 6))
         .modifier(interaction(interval, day: day, dayWidth: dayWidth, id: "anchor-" + anchor.id.uuidString, editable: editable, minimumMinutes: 25,
             onEdit: { if editable { editingAnchor = anchor } },
@@ -621,7 +629,7 @@ struct WeeklyCalendarView: View {
             }
         }
         .padding(12)
-        .background(Color.cardBackground.opacity(0.3))
+        .background(WorkspaceSurface(kind: .panel))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("calendar-task-sidebar")
     }
@@ -982,7 +990,7 @@ private struct AvailabilityBlockEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
             Text(isExisting ? "Edit Availability" : "New Availability")
-                .font(.system(size: 22, weight: .bold))
+                .font(.system(size: 18, weight: .semibold))
             Text("Automatic task reminders are limited to the selected Task Types during this time.")
                 .captionStyle()
             dateTimeRow(
@@ -1299,7 +1307,7 @@ private struct ScheduleEventEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
             Text(isExisting ? "Edit event" : "New event")
-                .font(.system(size: 22, weight: .bold))
+                .font(.system(size: 18, weight: .semibold))
             TextField("Title", text: $event.title)
             Toggle("All day", isOn: $event.isAllDay)
             HStack {
@@ -1385,7 +1393,7 @@ private struct ScheduleEventEditor: View {
             }
             if let validationMessage = ScheduleEventEditorRules.validationMessage(for: event) {
                 Label(validationMessage, systemImage: "exclamationmark.triangle.fill")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 11.5, weight: .regular))
                     .foregroundColor(.primaryRed)
             }
             if !isExisting, let onAvailability {

@@ -139,13 +139,18 @@ private struct ListThemeSurface: ViewModifier {
     let radius: CGFloat
     let borderWidth: CGFloat
     @Environment(\.listTheme) private var theme
+    @Environment(\.usesWorkspaceAppearance) private var workspace
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
-        let tintOpacity = level == .outer ? theme?.outerOpacity : theme?.innerOpacity
+        let tintOpacity = workspace ? (scheme == .dark ? 0.075 : 0.045) : (level == .outer ? theme?.outerOpacity : theme?.innerOpacity)
         content
             .background {
-                RoundedRectangle(cornerRadius: radius)
-                    .fill(Color.cardBackground)
+                Group {
+                    if workspace { WorkspaceSurface(kind: level == .outer ? .panel : .inset) }
+                    else { Color.cardBackground }
+                }
                     .overlay {
                         RoundedRectangle(cornerRadius: radius)
                             .fill(theme?.color.opacity(tintOpacity ?? 0) ?? .clear)
@@ -154,7 +159,9 @@ private struct ListThemeSurface: ViewModifier {
             .clipShape(RoundedRectangle(cornerRadius: radius))
             .overlay {
                 RoundedRectangle(cornerRadius: radius)
-                    .stroke(theme?.accent.opacity(0.35) ?? Color.borderColor, lineWidth: borderWidth)
+                    .strokeBorder(workspace
+                        ? Color.primary.opacity(contrast == .increased ? 0.30 : 0.09)
+                        : (theme?.accent.opacity(0.35) ?? Color.borderColor), lineWidth: workspace ? 0.5 : borderWidth)
             }
     }
 }

@@ -33,6 +33,9 @@ final class WeeklyCalendarWindowController: NSObject, NSWindowDelegate {
                 defer: false
             )
             window.contentView = hosting
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            window.titlebarAppearsTransparent = true
             window.title = "TaskReminder Calendar"
             window.minSize = NSSize(width: 900, height: 620)
             window.isMovableByWindowBackground = false

@@ -225,7 +225,7 @@ struct CalendarBlockInteraction: ViewModifier {
     }
 
     private func edge(top: Bool) -> some View {
-        Capsule().fill(Color.white.opacity(isHovering ? 0.8 : 0.15)).frame(width: 22, height: 2)
+        Capsule().fill(Color.primary.opacity(isHovering ? 0.55 : 0.15)).frame(width: 22, height: 2)
             .frame(width: 44, height: 8).contentShape(Rectangle())
             .opacity(hidesIdleResizeHandles && !isHovering && !isSelected ? 0 : 1)
             .onHover { if $0 { NSCursor.resizeUpDown.set() } else { NSCursor.arrow.set() } }

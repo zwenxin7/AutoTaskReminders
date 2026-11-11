@@ -93,17 +93,18 @@ private struct DashboardNavigation: View {
                     selection = section
                 } label: {
                     Text(section.navigationTitle)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundColor(selection == section ? .textPrimary : .textSecondary)
                         .frame(maxWidth: .infinity, minHeight: 30)
-                        .background(selection == section ? Color.primary.opacity(0.20)
-                            : hovered == section ? Color.primary.opacity(0.07) : .clear)
+                        .background(selection == section ? Color.primaryBlue.opacity(0.09)
+                            : hovered == section ? Color.primary.opacity(0.035) : .clear)
                         .cornerRadius(7)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .focused($focused, equals: section)
                 .accessibilityAddTraits(selection == section ? .isSelected : [])
+                .accessibilityIdentifier("dashboard-navigation-\(section.navigationTitle.lowercased())")
                 .onHover { inside in
                     if inside { hovered = section }
                     else if hovered == section { hovered = nil }
@@ -114,7 +115,7 @@ private struct DashboardNavigation: View {
         .frame(width: 430)
         .background(Color.primary.opacity(0.04))
         .cornerRadius(10)
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.borderColor))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5))
         .task(id: hovered) {
             guard let target = hovered, target != selection else { return }
             do { try await Task.sleep(nanoseconds: 300_000_000) }
@@ -148,7 +149,7 @@ struct DashboardView: View {
     var body: some View {
         VStack(spacing: 0) {
             toolbar
-            Divider()
+            WorkspaceDivider()
             HStack(spacing: 0) {
                 dashboardContent
                     .frame(minWidth: 980, maxWidth: .infinity, maxHeight: .infinity)
@@ -168,17 +169,18 @@ struct DashboardView: View {
             }
         }
         .frame(minWidth: 980, minHeight: 640)
-        .background(Color.appBackground)
+        .background(WorkspaceSurface(kind: .window))
         .environment(\.dashboardPresentationID, presentation.presentationID)
+        .workspaceAppearance()
     }
 
     private var toolbar: some View {
         HStack(spacing: Spacing.md) {
             Image(systemName: "bell.badge.fill")
-                .font(.system(size: 24))
-                .foregroundColor(.primaryOrange)
+                .font(.system(size: 18, weight: .regular))
+                .foregroundColor(.primaryBlue)
             Text("TaskReminder")
-                .font(.system(size: 18, weight: .bold))
+                .font(.system(size: 16, weight: .semibold))
             Spacer()
             DashboardNavigation(selection: $selectedSection)
             syncStatus
@@ -216,7 +218,7 @@ struct DashboardView: View {
         }
         .padding(.horizontal, Spacing.lg)
         .padding(.vertical, Spacing.md)
-        .background(Color.cardBackground)
+        .background(WorkspaceSurface(kind: .toolbar))
     }
 
     @ViewBuilder
@@ -772,7 +774,7 @@ private struct DashboardTaskListCard: View {
                     .accessibilityAction(named: Text("Move down"), moveDown)
                     .accessibilityAction(named: Text("Move to other column"), moveAcross)
                 Text(group.name)
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.system(size: 14, weight: .medium))
                     .fixedSize(horizontal: false, vertical: true)
                 if group.id != "unassigned" {
                     Button { isColorPickerPresented = true } label: {
@@ -937,7 +939,7 @@ private struct MainDashboardView: View {
 
                 HStack {
                     Text("All Tasks by Task Type")
-                        .font(.system(size: 18, weight: .bold))
+                        .font(.system(size: 16, weight: .semibold))
                         .help("Every incomplete Apple Reminder is shown; eligibility only controls popups.")
                         .accessibilityHint("All incomplete Apple Reminders are included. Eligibility only controls automatic reminders.")
                     Spacer()
@@ -954,7 +956,7 @@ private struct MainDashboardView: View {
             }
             .padding(Spacing.lg)
         }
-        .background(Color.appBackground)
+        .background(Color.clear)
         .onAppear { achievements.refreshMetrics() }
         .onReceive(
             Timer.publish(every: 30, on: .main, in: .common).autoconnect()
@@ -974,7 +976,7 @@ private struct DashboardInformationCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
             Label(title, systemImage: icon)
-                .font(.system(size: 15, weight: .bold))
+                .font(.system(size: 14, weight: .medium))
             if !primaryText.isEmpty {
                 HStack(spacing: 6) {
                     colorDots(for: primaryListIDs)
@@ -994,9 +996,9 @@ private struct DashboardInformationCard: View {
         }
         .padding(Spacing.md)
         .frame(maxWidth: .infinity, minHeight: 108, alignment: .topLeading)
-        .background(Color.cardBackground)
+        .background(WorkspaceSurface())
         .cornerRadius(12)
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.borderColor))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5))
     }
 
     private func colorDots(for ids: [String]) -> some View {
@@ -1022,16 +1024,16 @@ private struct AchievementStatCard: View {
                 .font(.system(size: 13, weight: .medium))
                 .foregroundColor(.textSecondary)
             Text(value)
-                .font(.system(size: 26, weight: .semibold))
+                .font(.system(size: 26, weight: .light))
             Text(nextText)
                 .font(.system(size: 12))
                 .foregroundColor(.textSecondary)
         }
         .padding(Spacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.cardBackground)
+        .background(WorkspaceSurface())
         .cornerRadius(12)
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.borderColor))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5))
     }
 }
 
@@ -1046,7 +1048,7 @@ private struct DashboardEmptyTaskState: View {
         }
         .frame(maxWidth: .infinity)
         .padding(Spacing.xxl)
-        .background(Color.cardBackground)
+        .background(WorkspaceSurface())
         .cornerRadius(12)
     }
 }
@@ -1140,11 +1142,11 @@ private struct AchievementsDashboardView: View {
             VStack(alignment: .leading, spacing: Spacing.lg) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("YOUR ACHIEVEMENTS")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(size: 11, weight: .medium))
                         .tracking(1.7)
                         .foregroundColor(.primaryOrange)
                     Text("Look at what you’ve accomplished.")
-                        .font(.system(size: 28, weight: .bold))
+                        .font(.system(size: 28, weight: .light))
                     Text("You showed up. You followed through. These wins are yours.")
                         .font(.system(size: 13))
                         .foregroundColor(.textSecondary)
@@ -1162,14 +1164,14 @@ private struct AchievementsDashboardView: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(Spacing.xxl)
-                    .background(Color.cardBackground)
+                    .background(WorkspaceSurface())
                     .cornerRadius(12)
                 } else {
                     HStack(alignment: .top, spacing: Spacing.lg) {
                         if !earlierRecords.isEmpty {
                             VStack(alignment: .leading, spacing: Spacing.md) {
                                 Text("Milestones along the way")
-                                    .font(.system(size: 16, weight: .bold))
+                                    .font(.system(size: 15, weight: .medium))
                                 LazyVGrid(columns: columns, alignment: .leading, spacing: Spacing.md) {
                                     ForEach(earlierRecords) { record in
                                         AchievementRecordCard(record: record)
@@ -1192,7 +1194,7 @@ private struct AchievementsDashboardView: View {
             }
             .padding(Spacing.xl)
         }
-        .background(Color.appBackground)
+        .background(Color.clear)
     }
 }
 
@@ -1298,7 +1300,7 @@ private struct AchievementMilestoneCard: View {
             .foregroundColor(accent)
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(record.value.formatted(.number.precision(.fractionLength(0))))
-                    .font(.system(size: 32, weight: .semibold))
+                    .font(.system(size: 30, weight: .light))
                     .foregroundColor(accent)
                 Text(AchievementPresentation.label(for: record))
                     .font(.system(size: 12))
@@ -1310,10 +1312,10 @@ private struct AchievementMilestoneCard: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, minHeight: 128, alignment: .leading)
-        .background(Color.cardBackground)
+        .background(WorkspaceSurface())
         .overlay { shine }
         .clipShape(RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(accent.opacity(isHovered ? 0.9 : 0.3)))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(accent.opacity(isHovered ? 0.30 : 0.12), lineWidth: 0.5))
         .shadow(color: accent.opacity(isHovered ? 0.16 : 0), radius: 12, y: 5)
         .scaleEffect(isHovered && !reduceMotion ? 1.02 : 1)
         .offset(y: isHovered && !reduceMotion ? -3 : 0)
@@ -1347,7 +1349,7 @@ private struct AchievementMilestoneCard: View {
                 .padding(.bottom, 10)
 
             Text(record.value.formatted(.number.precision(.fractionLength(0))))
-                .font(.system(size: 78, weight: .bold))
+                .font(.system(size: 72, weight: .light))
                 .tracking(-4)
                 .foregroundColor(accent)
                 .lineLimit(1)
@@ -1370,8 +1372,8 @@ private struct AchievementMilestoneCard: View {
         .padding(.vertical, 26)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            RoundedRectangle(cornerRadius: 17)
-                .fill(Color.cardBackground)
+            WorkspaceSurface()
+                .clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay {
                     RoundedRectangle(cornerRadius: 17)
                         .fill(LinearGradient(colors: [accent.opacity(0.12), .clear], startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -1385,8 +1387,8 @@ private struct AchievementMilestoneCard: View {
         }
         .overlay { shine }
         .clipShape(RoundedRectangle(cornerRadius: 17))
-        .overlay(RoundedRectangle(cornerRadius: 17).stroke(accent.opacity(isActive ? 0.9 : 0.4)))
-        .shadow(color: .black.opacity(colorScheme == .dark ? 0.35 : 0.12), radius: isActive ? 20 : 12, y: isActive ? 22 : 12)
+        .overlay(RoundedRectangle(cornerRadius: 17).strokeBorder(accent.opacity(isActive ? 0.30 : 0.12), lineWidth: 0.5))
+        .shadow(color: .black.opacity(colorScheme == .dark ? 0.16 : 0.05), radius: isActive ? 12 : 8, y: isActive ? 6 : 3)
         .shadow(color: accent.opacity(isActive ? 0.12 : 0), radius: 18)
     }
 
@@ -1424,7 +1426,7 @@ private struct AchievementRecordCard: View {
             HStack {
                 if compact {
                     Text(record.title)
-                        .font(.system(size: 15, weight: .bold))
+                        .font(.system(size: 14, weight: .medium))
                         .lineLimit(1)
                     Spacer()
                 }
@@ -1439,7 +1441,7 @@ private struct AchievementRecordCard: View {
             }
             if !compact && record.metric == .light {
                 Text(record.title)
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.system(size: 14, weight: .medium))
                     .lineLimit(2)
             }
             if record.metric == .light {
@@ -1448,7 +1450,7 @@ private struct AchievementRecordCard: View {
                     .lineLimit(2)
             } else {
                 Text(record.value.formatted(.number.precision(.fractionLength(0))))
-                    .font(.system(size: 42, weight: .bold))
+                    .font(.system(size: 40, weight: .light))
                     .foregroundColor(.primaryOrange)
                 Text(AchievementPresentation.label(for: record))
                     .font(.system(size: 13, weight: .medium))
@@ -1460,9 +1462,9 @@ private struct AchievementRecordCard: View {
         }
         .padding(compact ? 12 : Spacing.md)
         .frame(maxWidth: .infinity, minHeight: compact ? 104 : 140, alignment: .topLeading)
-        .background(Color.cardBackground)
+        .background(WorkspaceSurface())
         .cornerRadius(12)
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.borderColor))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5))
     }
 }
 
@@ -1507,9 +1509,9 @@ private struct LightCelebrationDeck: View {
             ZStack(alignment: .top) {
                 if !isExpanded {
                     ForEach((0..<min(max(records.count - 1, 0), 2)).reversed(), id: \.self) { index in
-                        RoundedRectangle(cornerRadius: 12)
-                            .fill(Color.cardBackground)
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.borderColor))
+                        WorkspaceSurface()
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5))
                             .frame(height: 140)
                             .scaleEffect(1 - CGFloat(index + 1) * 0.035, anchor: .bottom)
                             .offset(y: CGFloat(index + 1) * 10)
@@ -1828,7 +1830,7 @@ struct DashboardTaskRow: View {
             Image(systemName: editor.task.priority.sfSymbolName)
                 .foregroundColor(priorityColor).frame(width: 16)
             VStack(alignment: .leading, spacing: 3) {
-                Text(task.title).font(.system(size: 14, weight: .semibold))
+                Text(task.title).font(.system(size: 13, weight: .regular))
                     .lineLimit(editor.isExpanded ? 3 : onChooseTime != nil ? 2 : 1)
                 if let parent = task.hierarchy?.parentTitle, task.hierarchy?.parentID != nil {
                     Text("↳ \(parent)").font(.system(size: 10)).foregroundColor(.textSecondary).lineLimit(1)

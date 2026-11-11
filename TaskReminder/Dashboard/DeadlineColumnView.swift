@@ -410,7 +410,7 @@ struct DeadlinePanel<Footer: View>: View {
             VStack(alignment: .leading, spacing: Spacing.sm) {
                 HStack(alignment: .top, spacing: Spacing.sm) {
                     Text(group.name)
-                        .font(.system(size: 15, weight: .bold))
+                        .font(.system(size: 13, weight: .medium))
                         .fixedSize(horizontal: false, vertical: true)
                     Circle()
                         .fill(listThemes.colorHex(for: group.id).map(Color.init(hex:)) ?? .textSecondary)
@@ -521,7 +521,7 @@ struct DeadlineColumnView: View {
     var body: some View {
         DeadlinePanel(onClose: onClose, tasks: syncEngine.planningTasks) { EmptyView() }
             .padding(Spacing.lg)
-            .background(Color.cardBackground)
+            .background(WorkspaceSurface())
             .accessibilityIdentifier("dashboard-deadline-column")
     }
 }

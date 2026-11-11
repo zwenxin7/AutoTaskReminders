@@ -68,7 +68,7 @@ struct DashboardSettingsView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
             Label(title, systemImage: icon)
-                .font(.system(size: 17, weight: .bold))
+                .font(.system(size: 14, weight: .medium))
                 .foregroundColor(.textPrimary)
             content()
         }

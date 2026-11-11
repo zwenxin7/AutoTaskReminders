@@ -8,16 +8,21 @@ struct QuickTodoListView: View {
     @State private var newTitle = ""
     @FocusState private var addFieldFocused: Bool
 
+    init(store: QuickTodoStore? = nil, onClose: @escaping () -> Void) {
+        if let store { self.store = store }
+        self.onClose = onClose
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             header
             quickAddRow
             reminderControls
 
-            Divider()
+            WorkspaceDivider()
 
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: Spacing.xs) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     if store.items.isEmpty {
                         emptyState
                     } else {
@@ -54,12 +59,13 @@ struct QuickTodoListView: View {
                         }
                     }
                 }
-                .padding(.horizontal, Spacing.xl)
-                .padding(.vertical, Spacing.lg)
+                .padding(.horizontal, Spacing.lg)
+                .padding(.vertical, Spacing.md)
             }
         }
         .frame(width: 410, height: 360)
-        .solidPanelStyle(cornerRadius: CornerRadius.window, borderWidth: 1.5)
+        .solidPanelStyle(cornerRadius: 12, borderWidth: 0.5)
+        .workspaceAppearance()
         .onAppear {
             DispatchQueue.main.async { addFieldFocused = true }
         }
@@ -68,7 +74,7 @@ struct QuickTodoListView: View {
     private var header: some View {
         HStack(spacing: Spacing.md) {
             Image(systemName: "checklist")
-                .font(.system(size: 20))
+                .font(.system(size: 17, weight: .regular))
                 .foregroundColor(.primaryBlue)
 
             VStack(alignment: .leading, spacing: 2) {
@@ -82,16 +88,17 @@ struct QuickTodoListView: View {
             calendarSyncIndicator
 
             Button(action: onClose) {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 20))
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .medium))
+                    .frame(width: 24, height: 24)
                     .foregroundColor(.textSecondary)
             }
             .buttonStyle(.plain)
             .help("Close")
             .accessibilityLabel("Close Small To-Dos")
         }
-        .padding(.horizontal, Spacing.xl)
-        .padding(.vertical, Spacing.lg)
+        .padding(.horizontal, Spacing.lg)
+        .padding(.vertical, Spacing.md)
     }
 
     @ViewBuilder
@@ -135,7 +142,7 @@ struct QuickTodoListView: View {
             .help("Add to-do")
             .accessibilityLabel("Add Small To-Do")
         }
-        .padding(.horizontal, Spacing.xl)
+        .padding(.horizontal, Spacing.lg)
         .padding(.bottom, Spacing.lg)
     }
 
@@ -164,7 +171,7 @@ struct QuickTodoListView: View {
             }
         }
         .font(.system(size: 12))
-        .padding(.horizontal, Spacing.xl)
+        .padding(.horizontal, Spacing.lg)
         .padding(.bottom, Spacing.md)
     }
 
@@ -246,7 +253,7 @@ private struct QuickTodoRow: View {
             TextField("To-do title", text: $draftTitle)
                 .textFieldStyle(.plain)
                 .accessibilityIdentifier(TextInputIdentifier.quickTodoTitle.rawValue)
-                .font(.system(size: 14, weight: item.isCompleted ? .regular : .medium))
+                .font(.system(size: 13, weight: .regular))
                 .foregroundColor(item.isCompleted ? .textSecondary : .textPrimary)
                 .strikethrough(item.isCompleted, color: .textSecondary)
                 .focused($titleFocused)
@@ -270,6 +277,7 @@ private struct QuickTodoRow: View {
         }
         .padding(.vertical, Spacing.xs)
         .padding(.horizontal, Spacing.xs)
+        .overlay(alignment: .bottom) { WorkspaceDivider() }
         .contentShape(Rectangle())
     }
 

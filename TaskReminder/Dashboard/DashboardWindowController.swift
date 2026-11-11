@@ -52,6 +52,9 @@ final class DashboardWindowController: NSObject, ObservableObject, NSWindowDeleg
                 defer: false
             )
             newWindow.contentView = hosting
+            newWindow.isOpaque = false
+            newWindow.backgroundColor = .clear
+            newWindow.titlebarAppearsTransparent = true
             newWindow.title = "TaskReminder"
             newWindow.tabbingMode = .disallowed
             newWindow.minSize = NSSize(width: minimumWidth, height: 640)

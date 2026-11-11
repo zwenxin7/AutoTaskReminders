@@ -85,9 +85,9 @@ struct ListFocusReviewView: View {
             }
         }
         .padding(18)
-        .background(Color.cardBackground)
+        .background(WorkspaceSurface())
         .cornerRadius(14)
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.borderColor.opacity(0.6)))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5))
         .onAppear { reload() }
         .onChange(of: analytics.revision) { _ in reload() }
         .onReceive(reminders.$allTasks) { tasks in reload(tasks: tasks) }

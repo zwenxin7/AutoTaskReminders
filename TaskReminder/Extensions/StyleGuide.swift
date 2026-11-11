@@ -25,22 +25,22 @@ struct Spacing {
 
 extension View {
     func titleStyle() -> some View {
-        self.font(.system(size: 20, weight: .bold))
+        self.adaptiveTypography(size: 20, weight: .bold, workspaceSize: 16, workspaceWeight: .semibold)
             .foregroundColor(.textPrimary)
     }
     
     func subtitleStyle() -> some View {
-        self.font(.system(size: 16, weight: .semibold))
+        self.adaptiveTypography(size: 16, weight: .semibold, workspaceSize: 14, workspaceWeight: .medium)
             .foregroundColor(.textPrimary)
     }
     
     func bodyStyle() -> some View {
-        self.font(.system(size: 14, weight: .regular))
+        self.adaptiveTypography(size: 14, workspaceSize: 13)
             .foregroundColor(.textPrimary)
     }
     
     func captionStyle() -> some View {
-        self.font(.system(size: 12, weight: .regular))
+        self.adaptiveTypography(size: 12, workspaceSize: 11)
             .foregroundColor(.textSecondary)
     }
     
@@ -57,57 +57,69 @@ struct PrimaryButtonStyle: ButtonStyle {
     var fallback: Color = .primaryGreen
     @Environment(\.listTheme) private var theme
     
+    @Environment(\.usesWorkspaceAppearance) private var workspace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundColor(color == nil ? (theme?.accentText ?? .white) : .white)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 10)
-            .background((color ?? theme?.accent ?? fallback).opacity(configuration.isPressed ? 0.8 : 1.0))
+            .font(.system(size: workspace ? 12 : 14, weight: workspace ? .medium : .semibold))
+            .foregroundColor(workspace ? (color ?? theme?.accent ?? fallback) : (color == nil ? (theme?.accentText ?? .white) : .white))
+            .padding(.horizontal, workspace ? 11 : 20)
+            .padding(.vertical, workspace ? 6 : 10)
+            .background((color ?? theme?.accent ?? fallback).opacity(workspace ? (configuration.isPressed ? 0.20 : 0.12) : (configuration.isPressed ? 0.8 : 1.0)))
             .cornerRadius(CornerRadius.button)
             .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
-            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+            .animation(workspace && reduceMotion ? nil : .easeOut(duration: 0.15), value: configuration.isPressed)
     }
 }
 
 struct SecondaryButtonStyle: ButtonStyle {
     @Environment(\.listTheme) private var theme
 
+    @Environment(\.usesWorkspaceAppearance) private var workspace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 14, weight: .medium))
+            .font(.system(size: workspace ? 12 : 14, weight: .medium))
             .foregroundColor(theme?.accent ?? .primaryBlue)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 10)
+            .padding(.horizontal, workspace ? 11 : 20)
+            .padding(.vertical, workspace ? 6 : 10)
             .background((theme?.color ?? .primaryBlue).opacity(configuration.isPressed ? 0.2 : 0.1))
             .cornerRadius(CornerRadius.button)
             .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
-            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+            .animation(workspace && reduceMotion ? nil : .easeOut(duration: 0.15), value: configuration.isPressed)
     }
 }
 
 struct GhostButtonStyle: ButtonStyle {
+    @Environment(\.usesWorkspaceAppearance) private var workspace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 14, weight: .medium))
+            .font(.system(size: workspace ? 12 : 14, weight: .medium))
             .foregroundColor(.textSecondary)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 10)
+            .padding(.horizontal, workspace ? 11 : 20)
+            .padding(.vertical, workspace ? 6 : 10)
             .opacity(configuration.isPressed ? 0.5 : 1.0)
     }
 }
 
 struct DangerButtonStyle: ButtonStyle {
+    @Environment(\.usesWorkspaceAppearance) private var workspace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 14, weight: .semibold))
+            .font(.system(size: workspace ? 12 : 14, weight: workspace ? .medium : .semibold))
             .foregroundColor(.white)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 10)
+            .padding(.horizontal, workspace ? 11 : 20)
+            .padding(.vertical, workspace ? 6 : 10)
             .background(Color.primaryRed.opacity(configuration.isPressed ? 0.8 : 1.0))
             .cornerRadius(CornerRadius.button)
             .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
-            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+            .animation(workspace && reduceMotion ? nil : .easeOut(duration: 0.15), value: configuration.isPressed)
     }
 }
 
@@ -121,9 +133,7 @@ extension View {
     }
     
     func solidPanelStyle(cornerRadius: CGFloat = CornerRadius.window, borderWidth: CGFloat = 1.5) -> some View {
-        self
-            .listThemeSurface(.outer, radius: cornerRadius, borderWidth: borderWidth)
-            .shadow(color: .black.opacity(0.22), radius: 24, x: 0, y: 12)
+        self.modifier(PanelSurface(cornerRadius: cornerRadius, borderWidth: borderWidth))
     }
 }
 
@@ -147,4 +157,22 @@ struct VisualEffectView: NSViewRepresentable {
     }
     
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+}
+
+private struct PanelSurface: ViewModifier {
+    let cornerRadius: CGFloat
+    let borderWidth: CGFloat
+    @Environment(\.usesWorkspaceAppearance) private var workspace
+    func body(content: Content) -> some View {
+        Group {
+            if workspace {
+                content.background(WorkspaceSurface(kind: .window))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5))
+            } else {
+                content.listThemeSurface(.outer, radius: cornerRadius, borderWidth: borderWidth)
+            }
+        }
+        .shadow(color: .black.opacity(workspace ? 0.09 : 0.22), radius: workspace ? 12 : 24, x: 0, y: workspace ? 5 : 12)
+    }
 }
