@@ -3,79 +3,54 @@ import SwiftUI
 struct GeneralSettingsView: View {
     var embedded = false
     @ObservedObject var settings = SettingsManager.shared.settings
-    
+    @State private var showsFilters = false
+
     var body: some View {
         Group {
-            if embedded {
-                content
-            } else {
-                ScrollView { content.padding() }
-            }
+            if embedded { content }
+            else { ScrollView { content.padding() } }
         }
     }
 
     private var content: some View {
-        VStack(alignment: .leading, spacing: Spacing.lg) {
-                Text("Task Reminders").subtitleStyle()
-                
-                HStack {
-                    Text("Remind me")
-                    CompactHoverWheelPicker(
-                        selection: $settings.daysBeforeDeadline,
-                        options: (0...30).map {
-                            HoverWheelOption(value: $0, title: "\($0)")
-                        },
-                        compactWidth: 64,
-                        accessibilityLabel: "Days before deadline"
-                    )
-                        .accessibilityIdentifier(TextInputIdentifier.reminderDaysBeforeDeadline.rawValue)
-                    Text("days before deadline")
-                }
-                
-                HStack {
-                    Text("Reminder interval:")
-                    Spacer()
-                    CompactHoverWheelPicker(
-                        selection: $settings.reminderIntervalMinutes,
-                        options: [
-                            HoverWheelOption(value: 15, title: "Every 15 min"),
-                            HoverWheelOption(value: 30, title: "Every 30 min"),
-                            HoverWheelOption(value: 60, title: "Every 1 hour"),
-                            HoverWheelOption(value: 120, title: "Every 2 hours"),
-                            HoverWheelOption(value: 240, title: "Every 4 hours")
-                        ],
-                        compactWidth: 132,
-                        accessibilityLabel: "Reminder interval"
-                    )
-                }
-                
-                HStack {
-                    Text("Default snooze duration:")
-                    Spacer()
-                    CompactHoverWheelPicker(
-                        selection: $settings.snoozeDelayMinutes,
-                        options: [
-                            HoverWheelOption(value: 15, title: "15 minutes"),
-                            HoverWheelOption(value: 30, title: "30 minutes"),
-                            HoverWheelOption(value: 60, title: "1 hour"),
-                            HoverWheelOption(value: 120, title: "2 hours")
-                        ],
-                        compactWidth: 118,
-                        accessibilityLabel: "Snooze delay"
-                    )
-                }
-                
-                Picker("Minimum priority:", selection: $settings.minPriority) {
-                    ForEach(TaskPriority.allCases, id: \.self) { p in
-                        Text(p.displayName).tag(p)
+        VStack(alignment: .leading, spacing: 6) {
+            if !embedded { Text("Task reminders").subtitleStyle() }
+            SettingsRow("Before deadline") {
+                CompactHoverWheelPicker(selection: $settings.daysBeforeDeadline,
+                    options: (0...30).map { HoverWheelOption(value: $0, title: "\($0)") },
+                    compactWidth: 48, accessibilityLabel: "Days before deadline")
+                    .accessibilityIdentifier(TextInputIdentifier.reminderDaysBeforeDeadline.rawValue)
+                Text("days").font(.system(size: 12)).foregroundColor(.textSecondary)
+            }
+            SettingsRow("Reminder interval") {
+                CompactHoverWheelPicker(selection: $settings.reminderIntervalMinutes,
+                    options: [15, 30, 60, 120, 240].map {
+                        HoverWheelOption(value: $0, title: $0 < 60 ? "\($0) min" : "\($0 / 60) h")
+                    }, compactWidth: 78, accessibilityLabel: "Reminder interval")
+            }
+            SettingsRow("Default snooze") {
+                CompactHoverWheelPicker(selection: $settings.snoozeDelayMinutes,
+                    options: [15, 30, 60, 120].map {
+                        HoverWheelOption(value: $0, title: $0 < 60 ? "\($0) min" : "\($0 / 60) h")
+                    }, compactWidth: 78, accessibilityLabel: "Snooze delay")
+            }
+            DisclosureGroup(isExpanded: $showsFilters) {
+                VStack(alignment: .leading, spacing: 8) {
+                    SettingsRow("Minimum priority") {
+                        Picker("Minimum priority", selection: $settings.minPriority) {
+                            ForEach(TaskPriority.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                        }
+                        .pickerStyle(.segmented).labelsHidden().frame(width: 200)
                     }
-                }
-                .pickerStyle(.segmented)
-                
-                Toggle("Only remind \"Must Do\" tasks", isOn: $settings.onlyMustDo)
-                
-                Text("All Apple Reminders lists are always included.")
-                    .captionStyle()
+                    Toggle("Only remind Must Do tasks", isOn: $settings.onlyMustDo)
+                        .accessibilityIdentifier("settings-only-must-do")
+                }.padding(.top, 8)
+            } label: {
+                Text(settings.minPriority != .low || settings.onlyMustDo ? "Task filters · Active" : "Task filters")
+            }
+            .font(.system(size: 12))
+            .help("Filter automatic reminders by priority and task category. All Apple Reminders lists are included.")
+            .padding(.top, 6)
         }
     }
 }

@@ -3,51 +3,31 @@ import SwiftUI
 struct AppearanceSettingsView: View {
     var embedded = false
     @ObservedObject var settings = SettingsManager.shared.settings
-    
+
     var body: some View {
         Group {
-            if embedded {
-                content
-            } else {
-                ScrollView { content.padding() }
-            }
+            if embedded { content }
+            else { ScrollView { content.padding() } }
         }
     }
 
     private var content: some View {
-        VStack(alignment: .leading, spacing: Spacing.lg) {
-                Text("Popup").subtitleStyle()
-                Picker("Popup size:", selection: $settings.popupSize) {
-                    Text("Small").tag(PopupSize.small)
-                    Text("Medium").tag(PopupSize.medium)
-                    Text("Large").tag(PopupSize.large)
-                }
-                .pickerStyle(.segmented)
-                
-                Divider()
-                
-                Text("Sound").subtitleStyle()
-                Toggle("Enable sound", isOn: $settings.soundEnabled)
-                HStack {
-                    Text("Volume:")
-                    Slider(value: $settings.soundVolume, in: 0...1.0)
-                        .frame(width: 150)
+        VStack(alignment: .leading, spacing: 8) {
+            if !embedded { Text("Sound & feedback").subtitleStyle() }
+            Toggle("Play reminder sounds", isOn: $settings.soundEnabled)
+                .accessibilityIdentifier("settings-sound-enabled")
+            if settings.soundEnabled {
+                SettingsRow("Volume") {
+                    Slider(value: $settings.soundVolume, in: 0...1).frame(width: 140)
+                        .accessibilityLabel("Reminder sound volume")
                     Text("\(Int(settings.soundVolume * 100))%")
-                        .captionStyle()
+                        .font(.system(size: 11)).monospacedDigit().foregroundColor(.textSecondary)
+                        .frame(width: 34, alignment: .trailing)
                 }
-                Picker("Sound:", selection: $settings.selectedSoundName) {
-                    Text("Default").tag("default")
-                    Text("Chime").tag("chime")
-                    Text("Bell").tag("bell")
-                }
-                .pickerStyle(.menu)
-                .disabled(!settings.soundEnabled)
-                
-                Divider()
-                
-                Text("Feedback").subtitleStyle()
-                Toggle("Haptic feedback", isOn: $settings.hapticEnabled)
-                Toggle("Celebration animation", isOn: $settings.celebrationEnabled)
+            }
+            Toggle("Haptic feedback", isOn: $settings.hapticEnabled)
+            Toggle("Celebration animation", isOn: $settings.celebrationEnabled)
         }
+        .font(.system(size: 12))
     }
 }

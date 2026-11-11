@@ -21,21 +21,10 @@ struct HabitSettingsView: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: Spacing.lg) {
-                Text("My Habits").subtitleStyle()
+                if !embedded { Text("My habits").subtitleStyle() }
                 
                 if habits.isEmpty {
-                    VStack(spacing: Spacing.lg) {
-                        Image(systemName: "leaf.arrow.circlepath")
-                            .font(.system(size: 36))
-                            .foregroundColor(.secondary)
-                        Text("No Habits Yet")
-                            .subtitleStyle()
-                        Text("Tap + to create your first habit")
-                            .bodyStyle()
-                            .foregroundColor(.textSecondary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, Spacing.xxl)
+                    Text("No habits yet").font(.system(size: 12)).foregroundColor(.textSecondary)
                 }
                 
                 ForEach(habits) { habit in
@@ -73,6 +62,7 @@ struct HabitSettingsView: View {
                     showAddHabit = true
                 }
                 .buttonStyle(PrimaryButtonStyle(color: .primaryGreen))
+                .accessibilityIdentifier("settings-habit-add")
 
                 if showAddHabit {
                     HabitFormView(habit: editingHabit, onSave: { habit in
@@ -87,33 +77,19 @@ struct HabitSettingsView: View {
                 
                 Divider()
                 
-                Text("Habit Settings").subtitleStyle()
+                Text("Habit reminders").font(.system(size: 12, weight: .medium))
                 Toggle("Remind habits on weekends", isOn: $settings.remindHabitsOnWeekends)
                 Toggle("Suggest habits when no urgent tasks", isOn: $settings.remindHabitsWhenFree)
-                HStack {
-                    Text("Extra reminders on free days:")
-                    Spacer()
-                    CompactHoverWheelPicker(
-                        selection: $settings.freeDayExtraReminders,
-                        options: (1...5).map {
-                            HoverWheelOption(value: $0, title: "\($0)")
-                        },
-                        compactWidth: 64,
-                        accessibilityLabel: "Extra reminders on free days"
-                    )
-                }
 
-                HStack {
-                    Text("Habit reminder interval:")
-                    Spacer()
+                SettingsRow("Reminder interval") {
                     CompactHoverWheelPicker(
                         selection: $settings.habitReminderIntervalMinutes,
                         options: [
-                            HoverWheelOption(value: 120, title: "Every 2 hours"),
-                            HoverWheelOption(value: 240, title: "Every 4 hours"),
-                            HoverWheelOption(value: 360, title: "Every 6 hours")
+                            HoverWheelOption(value: 120, title: "2 h"),
+                            HoverWheelOption(value: 240, title: "4 h"),
+                            HoverWheelOption(value: 360, title: "6 h")
                         ],
-                        compactWidth: 132,
+                        compactWidth: 78,
                         accessibilityLabel: "Habit reminder interval"
                     )
                 }
