@@ -63,7 +63,7 @@ enum EdgeDeadlineLayout {
     static func handleFrame(in screen: NSRect) -> NSRect {
         let height = min(88, screen.height)
         return NSRect(x: screen.minX, y: screen.midY - height / 2,
-                      width: min(18, screen.width), height: height)
+                      width: min(22, screen.width), height: height)
     }
 
     static func drawerFrame(in available: NSRect) -> NSRect {

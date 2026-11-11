@@ -9,3 +9,5 @@ Selected direction: light native translucency, fine grid lines and restrained co
 - Today uses system blue only in the date gutter; keep task surfaces neutral. Use a fixed 44 px right-aligned time column beside the existing Start icon. Empty dates retain equal blank space without visible empty-state labels; preserve their meaning for screen readers. Row hover gently emphasizes the existing Start icon without adding a control.
 - Support light/dark appearance, system Reduce Transparency and Reduce Motion. Keep secondary information readable rather than fading the whole row.
 - Prototype and native SwiftUI styling should remain aligned. Browser blur is only a visual approximation of AppKit/SwiftUI material.
+
+- Edge entry: a static 20 × 68 px calendar tab inside a 22 × 88 px hit region, with a blue calendar glyph and short blue grip. Use a contrasting material surface and fine outline on light/dark backgrounds. Hover brightens over 140 ms; keep the existing 160 ms reveal delay. No idle pulsing, recurring timers, new settings or persistent labels. Respect Reduce Motion and Reduce Transparency.

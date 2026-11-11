@@ -2,7 +2,7 @@
 
 Open `prototype.html` directly in a browser, or serve this directory locally. No dependencies. This is a separate study from `../desktop-deadlines/`; the original full-feature drawer is retained.
 
-The collapsed left-center handle opens after 160 ms of pointer hover; leaving closes after 380 ms unless keyboard focus is inside. Click / keyboard activation also opens; Escape or the collapse button hides it. One panel moves between the simulated displays.
+The collapsed left-center calendar tab opens after 160 ms of pointer hover; leaving closes after 380 ms unless keyboard focus is inside. Click / keyboard activation also opens; Escape or the collapse button hides it. One panel moves between the simulated displays.
 
 The panel shows today plus six days, based on America/New_York at page load, including empty dates. Width is one sixth of its display, bounded to 248–360 CSS px for readable controls. It has a 12 px outer radius and straight internal grid lines.
 
@@ -23,3 +23,5 @@ Visual refinement: the user selected the native macOS translucent direction. See
 Appearance validation: native EdgeDeadline tests 13/13 pass with no failures. Light/dark browser renders were inspected; the seven default day cells remain equal (89 px at the current preview size), task counts remain `[3,1,1,3,0,1,1]`, no day-expansion controls reappeared, and the panel has no horizontal overflow. Native 248/320 pt light/dark calendar fixtures were also rendered and inspected. Xcode remains necessary for the actual macOS material and pointer/focus behavior.
 
 Detail refinement: today’s blue background is limited to the date gutter; task titles are 11.5 px, times share a 44 px right-aligned column, and empty dates show only their date while retaining screen-reader context. A faint inner highlight and tighter shadow define the panel edge. Collapse now takes 260 ms; the hover and leave delays remain 500/120 ms. Native EdgeDeadline tests pass 13/13, and the 248/320 pt light/dark fixtures were regenerated. Browser inspection confirmed seven equal collapsed cells, neutral task surfaces, no horizontal overflow, keyboard expansion to 12 tasks, and collapse back to three. Tracked HEAD `9f342ac` served as the clean checkpoint; unrelated artifacts remain untouched.
+
+Edge-entry refinement: replace the faint gray grip with a 20 × 68 px calendar tab and blue short grip, inside a narrow 22 × 88 px target. A contrasting material surface and outline make the tab identifiable on light/dark content; hover brightens it in 140 ms. The tab stays still during ordinary work and adds no periodic animation or extra mode. Existing 160 ms hover reveal, keyboard activation and Escape behavior are retained. Browser light/dark renders and native handle fixtures were inspected; 13 EdgeDeadline tests passed. Clean tracked HEAD `9deb3d6` served as the checkpoint. The Superdesign preflight failed on registry DNS, so this revision uses the existing local prototype without a cloud upload.

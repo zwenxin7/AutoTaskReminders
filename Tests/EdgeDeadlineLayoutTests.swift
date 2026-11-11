@@ -46,6 +46,21 @@ final class EdgeDeadlineLayoutTests: XCTestCase {
                     host.cacheDisplay(in: host.bounds, to: bitmap)
                     let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
                     try data.write(to: URL(fileURLWithPath: output).appendingPathComponent("edge-calendar-\(Int(width))-\(scheme == .dark ? "dark" : "light").png"))
+                    if width == 248 {
+                        let handle = NSHostingView(rootView: EdgeDeadlineHandleView(onOpen: {})
+                            .preferredColorScheme(scheme))
+                        let handleWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 22, height: 88),
+                            styleMask: [.borderless], backing: .buffered, defer: false)
+                        handleWindow.isReleasedWhenClosed = false
+                        handleWindow.contentView = handle
+                        handle.frame = NSRect(x: 0, y: 0, width: 22, height: 88)
+                        handle.layoutSubtreeIfNeeded(); handleWindow.displayIfNeeded()
+                        defer { handleWindow.close() }
+                        let image = try XCTUnwrap(handle.bitmapImageRepForCachingDisplay(in: handle.bounds))
+                        handle.cacheDisplay(in: handle.bounds, to: image)
+                        let png = try XCTUnwrap(image.representation(using: .png, properties: [:]))
+                        try png.write(to: URL(fileURLWithPath: output).appendingPathComponent("edge-handle-\(scheme == .dark ? "dark" : "light").png"))
+                    }
                 }
             }
         }

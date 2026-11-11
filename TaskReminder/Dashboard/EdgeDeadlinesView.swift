@@ -274,20 +274,37 @@ private struct EdgeDeadlineTaskRow: View {
 }
 
 struct EdgeDeadlineHandleView: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovered = false
     let onOpen: () -> Void
 
     var body: some View {
         Button(action: onOpen) {
-            HStack(spacing: 0) {
-                Capsule().fill(.ultraThinMaterial)
-                    .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10)))
-                    .overlay(Capsule().fill(Color.secondary.opacity(0.5)).frame(width: 2, height: 24))
-                    .frame(width: 9, height: 61).offset(x: -2)
-                Spacer(minLength: 0)
+            VStack(spacing: 10) {
+                Image(systemName: "calendar")
+                    .font(.system(size: 11, weight: .medium))
+                Capsule().frame(width: 2.5, height: 22)
+                    .opacity(hovered ? 1 : 0.65)
             }
-            .frame(width: 18, height: 88).contentShape(Rectangle())
+            .foregroundColor(.primaryBlue)
+            .frame(width: 20, height: 68)
+            .background {
+                if reduceTransparency {
+                    Color(nsColor: .windowBackgroundColor)
+                } else {
+                    Rectangle().fill(.thinMaterial)
+                }
+            }
+            .overlay(Color.primaryBlue.opacity(hovered ? 0.10 : 0.035).allowsHitTesting(false))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.22), lineWidth: 0.5))
+            .frame(width: 22, height: 88, alignment: .leading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovered)
         .accessibilityLabel("Open seven-day deadlines")
         .help("Deadlines · Hover to open")
     }
