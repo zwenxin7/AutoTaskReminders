@@ -15,6 +15,7 @@ struct EdgeDeadlinesView: View {
     @ObservedObject private var sync = ReminderSyncEngine.shared
     @ObservedObject private var health = AppHealthState.shared
     @ObservedObject private var themes = ListThemeStore.shared
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let onStart: (String) -> Void
     let onClose: () -> Void
 
@@ -36,7 +37,7 @@ struct EdgeDeadlinesView: View {
         return VStack(spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Deadlines").font(.system(size: 15, weight: .semibold))
+                    Text("Deadlines").font(.system(size: 16, weight: .semibold)).tracking(-0.4)
                     if let first = snapshot.first, let last = snapshot.last {
                         Text("\(first.date.formatted(.dateTime.month(.abbreviated).day())) – \(last.date.formatted(.dateTime.month(.abbreviated).day()))")
                             .font(.system(size: 10)).foregroundColor(.secondary)
@@ -47,7 +48,7 @@ struct EdgeDeadlinesView: View {
                     .buttonStyle(.plain).foregroundColor(.secondary)
                     .help("Close deadlines · Escape").accessibilityLabel("Close deadlines")
             }
-            .padding(.horizontal, 13).frame(height: 64)
+            .padding(.horizontal, 13).frame(height: 58)
             Divider()
             if let unavailable {
                 Text(unavailable).font(.system(size: 12)).foregroundColor(.secondary)
@@ -87,9 +88,12 @@ struct EdgeDeadlinesView: View {
             .font(.system(size: 9)).foregroundColor(.secondary)
             .padding(.horizontal, 12).frame(height: 28)
         }
-        .background(.regularMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 11))
-        .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Color.primary.opacity(0.12)))
+        .background {
+            if reduceTransparency { Color(nsColor: .windowBackgroundColor) }
+            else { Rectangle().fill(.ultraThinMaterial) }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
         .onExitCommand(perform: onClose)
         .accessibilityIdentifier("edge-deadlines")
     }
@@ -122,7 +126,8 @@ struct EdgeDeadlineDayView: View {
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             dateCell.frame(width: EdgeDeadlineLayout.dateWidth, height: height, alignment: .top)
-            Rectangle().fill(Color.primary.opacity(0.12)).frame(width: 1)
+                .background(Color.primary.opacity(0.012))
+            Rectangle().fill(Color.primary.opacity(0.09)).frame(width: 0.5)
             VStack(alignment: .leading, spacing: 0) {
                 if day.tasks.isEmpty {
                     Text("No deadlines").font(.system(size: 10)).foregroundColor(.secondary).padding(8)
@@ -140,8 +145,8 @@ struct EdgeDeadlineDayView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(height: height, alignment: .top)
-        .background(isToday ? Color.primaryBlue.opacity(0.055) : .clear)
-        .overlay(alignment: .bottom) { Rectangle().fill(Color.primary.opacity(0.12)).frame(height: 1) }
+        .background(isToday ? Color.primaryBlue.opacity(0.035) : .clear)
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.primary.opacity(0.09)).frame(height: 0.5) }
         .clipped()
         .contentShape(Rectangle())
         .onHover(perform: hoverChanged)
@@ -171,16 +176,16 @@ struct EdgeDeadlineDayView: View {
 
     private var dateLabel: some View {
         VStack(spacing: 4) {
-            Text(day.date.formatted(.dateTime.weekday(.abbreviated))).font(.system(size: 9))
+            Text(day.date.formatted(.dateTime.weekday(.abbreviated))).font(.system(size: 8.5, weight: .medium)).tracking(0.25)
                 .foregroundColor(isToday ? .primaryBlue : .secondary)
-            Text(day.date.formatted(.dateTime.day())).font(.system(size: 20, weight: .regular))
+            Text(day.date.formatted(.dateTime.day())).font(.system(size: 21, weight: .light))
                 .foregroundColor(isToday ? .primaryBlue : .primary)
             if isToday || Calendar.autoupdatingCurrent.component(.day, from: day.date) == 1 {
                 Text(day.date.formatted(.dateTime.month(.abbreviated)))
                     .font(.system(size: 8)).foregroundColor(.secondary)
             }
         }
-        .frame(maxWidth: .infinity).padding(.top, 10)
+        .frame(maxWidth: .infinity).padding(.top, 9)
     }
 
     private func setExpanded(_ value: Bool) {
@@ -219,11 +224,13 @@ private struct EdgeDeadlineTaskRow: View {
     let now: Date
     let onStart: () -> Void
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovered = false
 
     var body: some View {
         HStack(spacing: 5) {
             Text(task.title.isEmpty ? "Untitled task" : task.title)
-                .font(.system(size: 11, weight: .medium)).lineLimit(1).truncationMode(.tail)
+                .font(.system(size: 11, weight: .regular)).tracking(-0.1).lineLimit(1).truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading).help(task.title)
             if task.dueDateHasTime, let date = task.dueDate {
                 Text(date.formatted(date: .omitted, time: .shortened))
@@ -232,9 +239,9 @@ private struct EdgeDeadlineTaskRow: View {
                     .fixedSize()
             }
             Button(action: onStart) {
-                Image(systemName: "play").font(.system(size: 10)).frame(width: 24, height: 24)
+                Image(systemName: "play").font(.system(size: 10, weight: .medium)).frame(width: 24, height: 24)
             }
-            .buttonStyle(.plain).foregroundColor(.secondary)
+            .buttonStyle(.plain).foregroundColor(hovered ? .primaryBlue : .secondary)
             .help("Start in the existing focus window")
             .accessibilityLabel("Start \(task.title)")
             .accessibilityIdentifier("edge-deadline-start-\(task.id)")
@@ -243,12 +250,16 @@ private struct EdgeDeadlineTaskRow: View {
         .frame(height: EdgeDeadlineLayout.rowHeight)
         .background {
             GeometryReader { geometry in
-                Rectangle().fill(color.opacity(colorScheme == .dark ? 0.34 : 0.22))
+                Rectangle().fill(color.opacity(colorScheme == .dark ? 0.24 : 0.16))
                     .frame(width: geometry.size.width * EdgeDeadlineRules.progress(task.progress))
             }
             .allowsHitTesting(false).accessibilityHidden(true)
         }
-        .overlay(alignment: .bottom) { Rectangle().fill(Color.primary.opacity(0.10)).frame(height: 1) }
+        .background(hovered ? Color.primaryBlue.opacity(0.025) : .clear)
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 0.5) }
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
         .accessibilityElement(children: .contain)
         .accessibilityValue("Progress \(Int(EdgeDeadlineRules.progress(task.progress) * 100)) percent")
     }
@@ -260,9 +271,9 @@ struct EdgeDeadlineHandleView: View {
     var body: some View {
         Button(action: onOpen) {
             HStack(spacing: 0) {
-                Capsule().fill(.regularMaterial)
-                    .overlay(Capsule().strokeBorder(Color.primary.opacity(0.16)))
-                    .overlay(Capsule().fill(Color.secondary.opacity(0.65)).frame(width: 2, height: 24))
+                Capsule().fill(.ultraThinMaterial)
+                    .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10)))
+                    .overlay(Capsule().fill(Color.secondary.opacity(0.5)).frame(width: 2, height: 24))
                     .frame(width: 9, height: 61).offset(x: -2)
                 Spacer(minLength: 0)
             }

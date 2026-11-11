@@ -25,3 +25,7 @@ The seven-day window is today through six calendar days later, including timed d
 7. Lock/unlock and sleep/wake with a timer running. Handles should hide while unavailable and recover afterward. The drawer must not reopen by itself, and timer/draft ownership must stay in the existing popup system. Also check the separate floating bell remains functional.
 
 Real Spaces/full-screen ordering, physical multi-display behavior, live synchronization and end-to-end pointer/focus behavior remain Xcode acceptance checks. Source tests and offscreen renders do not complete those checks. Package/install only after an explicit command.
+
+## Native appearance refinement
+
+The selected visual direction uses `.ultraThinMaterial` with a solid system-surface fallback for Reduce Transparency, 0.5 pt separators, regular task-title weight, lighter date numerals and restrained light/dark list-color fills. Existing geometry and interaction behavior are retained. The 13 edge-deadline regression tests pass after this refinement; 248/320 pt light/dark calendar fixtures were rendered and visually inspected again. Actual material blending over other applications and nested native hover feedback remain Xcode checks. The two prior foreground-app precondition limitations above were not retested by this focused appearance run.
