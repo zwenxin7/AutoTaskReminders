@@ -9,6 +9,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         registerLoginItem()
         observeSystemEvents()
+        EdgeDeadlinesWindowController.shared.start()
 
         Task { @MainActor in
             await AppLifecycleCoordinator.shared.launch { [weak self] in
@@ -46,6 +47,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
     
     func applicationWillTerminate(_ notification: Notification) {
+        EdgeDeadlinesWindowController.shared.stop()
         AppLifecycleCoordinator.shared.terminate()
     }
     
@@ -95,6 +97,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
         ) { _ in
             MiniProgressController.shared.handleActiveSpaceChange()
+            EdgeDeadlinesWindowController.shared.handleActiveSpaceChange()
         }
         
         NotificationCenter.default.addObserver(

@@ -1,0 +1,275 @@
+import SwiftUI
+import AppKit
+
+@MainActor
+final class EdgeDeadlinePresentation: ObservableObject {
+    @Published var now = Date()
+    @Published var presentationID = UUID()
+    @Published var isPresented = false
+    @Published var actionError: String?
+}
+
+@MainActor
+struct EdgeDeadlinesView: View {
+    @ObservedObject var presentation: EdgeDeadlinePresentation
+    @ObservedObject private var sync = ReminderSyncEngine.shared
+    @ObservedObject private var health = AppHealthState.shared
+    @ObservedObject private var themes = ListThemeStore.shared
+    let onStart: (String) -> Void
+    let onClose: () -> Void
+
+    private var calendar: Calendar { .autoupdatingCurrent }
+    private var days: [EdgeDeadlineDay] {
+        EdgeDeadlineRules.days(tasks: sync.planningTasks, now: presentation.now, calendar: calendar)
+    }
+    private var unavailable: String? {
+        if !health.canUseLocalData { return health.storage.message ?? "Loading local tasks…" }
+        if !health.hasReminderSnapshot { return health.reminders.message ?? "Loading reminders…" }
+        return nil
+    }
+    private var error: String? {
+        presentation.actionError ?? health.reminders.message ?? health.storage.message ?? sync.lastSyncError
+    }
+
+    var body: some View {
+        let snapshot = days
+        return VStack(spacing: 0) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Deadlines").font(.system(size: 15, weight: .semibold))
+                    if let first = snapshot.first, let last = snapshot.last {
+                        Text("\(first.date.formatted(.dateTime.month(.abbreviated).day())) – \(last.date.formatted(.dateTime.month(.abbreviated).day()))")
+                            .font(.system(size: 10)).foregroundColor(.secondary)
+                    }
+                }
+                Spacer(minLength: 4)
+                Button(action: onClose) { Image(systemName: "chevron.left").frame(width: 26, height: 26) }
+                    .buttonStyle(.plain).foregroundColor(.secondary)
+                    .help("Close deadlines · Escape").accessibilityLabel("Close deadlines")
+            }
+            .padding(.horizontal, 13).frame(height: 64)
+            Divider()
+            if let unavailable {
+                Text(unavailable).font(.system(size: 12)).foregroundColor(.secondary)
+                    .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else {
+                GeometryReader { geometry in
+                    ScrollView(.vertical) {
+                        VStack(spacing: 0) {
+                            ForEach(snapshot) { day in
+                                EdgeDeadlineDayView(
+                                    day: day, presentation: presentation,
+                                    viewportHeight: geometry.size.height,
+                                    colors: themes.colors, onStart: onStart
+                                )
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                    }
+                    .id(presentation.presentationID)
+                    .accessibilityIdentifier("edge-deadline-days")
+                }
+            }
+            if unavailable == nil, let error {
+                Text(error).font(.system(size: 10)).foregroundColor(.primaryRed)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                    .accessibilityIdentifier("edge-deadline-error")
+            }
+            Divider()
+            HStack(spacing: 6) {
+                Text("\(snapshot.reduce(0) { $0 + $1.tasks.count }) tasks")
+                Spacer()
+                if sync.isSyncing {
+                    ProgressView().controlSize(.mini)
+                    Text("Syncing…")
+                } else { Text("7 days") }
+            }
+            .font(.system(size: 9)).foregroundColor(.secondary)
+            .padding(.horizontal, 12).frame(height: 28)
+        }
+        .background(.regularMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 11))
+        .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Color.primary.opacity(0.12)))
+        .onExitCommand(perform: onClose)
+        .accessibilityIdentifier("edge-deadlines")
+    }
+}
+
+@MainActor
+struct EdgeDeadlineDayView: View {
+    let day: EdgeDeadlineDay
+    @ObservedObject var presentation: EdgeDeadlinePresentation
+    let viewportHeight: CGFloat
+    let colors: [String: String]
+    let onStart: (String) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var expanded = false
+    @State private var hovered = false
+    @State private var openWork: DispatchWorkItem?
+    @State private var closeWork: DispatchWorkItem?
+
+    private var isToday: Bool {
+        Calendar.autoupdatingCurrent.isDate(day.date, inSameDayAs: presentation.now)
+    }
+    private var canExpand: Bool { day.tasks.count > EdgeDeadlineRules.collapsedTaskLimit }
+    private var height: CGFloat {
+        EdgeDeadlineLayout.dayHeight(viewportHeight: viewportHeight, taskCount: day.tasks.count, expanded: expanded)
+    }
+    private var visible: [TaskItem] {
+        expanded ? day.tasks : Array(day.tasks.prefix(EdgeDeadlineRules.collapsedTaskLimit))
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            dateCell.frame(width: EdgeDeadlineLayout.dateWidth, height: height, alignment: .top)
+            Rectangle().fill(Color.primary.opacity(0.12)).frame(width: 1)
+            VStack(alignment: .leading, spacing: 0) {
+                if day.tasks.isEmpty {
+                    Text("No deadlines").font(.system(size: 10)).foregroundColor(.secondary).padding(8)
+                } else {
+                    ForEach(visible) { task in
+                        EdgeDeadlineTaskRow(
+                            task: task, color: Color(hex: colors[task.reminderListIdentifier ?? ""] ?? "#5B8DEF"),
+                            now: presentation.now, onStart: { onStart(task.id) }
+                        )
+                        .transition(.opacity)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .frame(height: height, alignment: .top)
+        .background(isToday ? Color.primaryBlue.opacity(0.055) : .clear)
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.primary.opacity(0.12)).frame(height: 1) }
+        .clipped()
+        .contentShape(Rectangle())
+        .onHover(perform: hoverChanged)
+        .onDisappear(perform: cancelHover)
+        .onChange(of: presentation.isPresented) { shown in
+            if !shown { cancelHover(); expanded = false; hovered = false }
+        }
+        .onChange(of: day.tasks.count) { count in
+            if count <= EdgeDeadlineRules.collapsedTaskLimit { cancelHover(); setExpanded(false) }
+        }
+        .accessibilityIdentifier("edge-deadline-day-\(day.date.timeIntervalSince1970)")
+    }
+
+    @ViewBuilder private var dateCell: some View {
+        if canExpand {
+            Button { cancelHover(); setExpanded(!expanded) } label: { dateLabel }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(day.date.formatted(date: .complete, time: .omitted)), \(day.tasks.count) tasks")
+                .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+                .accessibilityHint("Press to show or hide all tasks for this date")
+                .onMoveCommand { direction in
+                    if direction == .right { cancelHover(); setExpanded(true) }
+                    if direction == .left { cancelHover(); setExpanded(false) }
+                }
+        } else { dateLabel }
+    }
+
+    private var dateLabel: some View {
+        VStack(spacing: 4) {
+            Text(day.date.formatted(.dateTime.weekday(.abbreviated))).font(.system(size: 9))
+                .foregroundColor(isToday ? .primaryBlue : .secondary)
+            Text(day.date.formatted(.dateTime.day())).font(.system(size: 20, weight: .regular))
+                .foregroundColor(isToday ? .primaryBlue : .primary)
+            if isToday || Calendar.autoupdatingCurrent.component(.day, from: day.date) == 1 {
+                Text(day.date.formatted(.dateTime.month(.abbreviated)))
+                    .font(.system(size: 8)).foregroundColor(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity).padding(.top, 10)
+    }
+
+    private func setExpanded(_ value: Bool) {
+        withAnimation(reduceMotion ? nil : .timingCurve(0.22, 1, 0.36, 1, duration: EdgeDeadlineLayout.animationDuration)) {
+            expanded = value && canExpand
+        }
+    }
+
+    private func hoverChanged(_ value: Bool) {
+        hovered = value
+        cancelHover()
+        guard canExpand else { return }
+        let work = DispatchWorkItem {
+            guard presentation.isPresented else { return }
+            setExpanded(hovered)
+        }
+        if value {
+            guard !expanded else { return }
+            openWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + EdgeDeadlineLayout.hoverDelay, execute: work)
+        } else if expanded {
+            closeWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + EdgeDeadlineLayout.leaveDelay, execute: work)
+        }
+    }
+
+    private func cancelHover() {
+        openWork?.cancel(); openWork = nil
+        closeWork?.cancel(); closeWork = nil
+    }
+}
+
+private struct EdgeDeadlineTaskRow: View {
+    let task: TaskItem
+    let color: Color
+    let now: Date
+    let onStart: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(task.title.isEmpty ? "Untitled task" : task.title)
+                .font(.system(size: 11, weight: .medium)).lineLimit(1).truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading).help(task.title)
+            if task.dueDateHasTime, let date = task.dueDate {
+                Text(date.formatted(date: .omitted, time: .shortened))
+                    .font(.system(size: 9)).monospacedDigit()
+                    .foregroundColor(date < now ? .primaryRed : .secondary)
+                    .fixedSize()
+            }
+            Button(action: onStart) {
+                Image(systemName: "play").font(.system(size: 10)).frame(width: 24, height: 24)
+            }
+            .buttonStyle(.plain).foregroundColor(.secondary)
+            .help("Start in the existing focus window")
+            .accessibilityLabel("Start \(task.title)")
+            .accessibilityIdentifier("edge-deadline-start-\(task.id)")
+        }
+        .padding(.leading, 8).padding(.trailing, 3)
+        .frame(height: EdgeDeadlineLayout.rowHeight)
+        .background {
+            GeometryReader { geometry in
+                Rectangle().fill(color.opacity(colorScheme == .dark ? 0.34 : 0.22))
+                    .frame(width: geometry.size.width * EdgeDeadlineRules.progress(task.progress))
+            }
+            .allowsHitTesting(false).accessibilityHidden(true)
+        }
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.primary.opacity(0.10)).frame(height: 1) }
+        .accessibilityElement(children: .contain)
+        .accessibilityValue("Progress \(Int(EdgeDeadlineRules.progress(task.progress) * 100)) percent")
+    }
+}
+
+struct EdgeDeadlineHandleView: View {
+    let onOpen: () -> Void
+
+    var body: some View {
+        Button(action: onOpen) {
+            HStack(spacing: 0) {
+                Capsule().fill(.regularMaterial)
+                    .overlay(Capsule().strokeBorder(Color.primary.opacity(0.16)))
+                    .overlay(Capsule().fill(Color.secondary.opacity(0.65)).frame(width: 2, height: 24))
+                    .frame(width: 9, height: 61).offset(x: -2)
+                Spacer(minLength: 0)
+            }
+            .frame(width: 18, height: 88).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Open seven-day deadlines")
+        .help("Deadlines · Hover to open")
+    }
+}
