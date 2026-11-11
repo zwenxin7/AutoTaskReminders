@@ -40,7 +40,7 @@ struct ListFocusReviewView: View {
 
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(ListFocusReport.duration(report.totalSeconds))
-                    .font(.system(size: 27, weight: .semibold))
+                    .font(.system(size: 27, weight: .light))
                 Text("Focus · \(ListFocusReport.duration(report.dailyAverageSeconds))/day")
                     .font(.system(size: 12))
                     .foregroundColor(.textSecondary)
