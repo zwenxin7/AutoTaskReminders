@@ -14,16 +14,19 @@ struct SettingsManagerTests {
         }
         
         let manager = SettingsManager.shared
-        
-        // Test: default values are sensible
-        assert(manager.settings.daysBeforeDeadline == 3, "Default daysBeforeDeadline should be 3")
-        assert(manager.settings.reminderIntervalMinutes == 60, "Default reminderInterval should be 60")
+        let defaults = SettingsModel()
+        let originalDays = manager.settings.daysBeforeDeadline
+        defer { manager.settings.daysBeforeDeadline = originalDays; manager.save() }
+
+        // Defaults are a model contract, independent of valid saved preferences.
+        assert(defaults.daysBeforeDeadline == 3, "Default daysBeforeDeadline should be 3")
+        assert(defaults.reminderIntervalMinutes == 60, "Default reminderInterval should be 60")
         assert(SettingsModel().snoozeDelayMinutes == 15, "Default snooze should be 15")
-        assert(manager.settings.minPriority == .low, "Default minPriority should be low")
-        assert(!manager.settings.onlyMustDo, "Default onlyMustDo should be false")
+        assert(defaults.minPriority == .low, "Default minPriority should be low")
+        assert(!defaults.onlyMustDo, "Default onlyMustDo should be false")
         assert(SettingsModel().activeTimeStartMinutes == 0, "Default active hours should start at midnight")
         assert(SettingsModel().activeTimeEndMinutes == 1439, "Default active hours should include the whole day")
-        assert(manager.settings.soundVolume == 0.7, "Default volume should be 0.7")
+        assert(defaults.soundVolume == 0.7, "Default volume should be 0.7")
         
         // Test: modify and persist
         manager.settings.daysBeforeDeadline = 7
