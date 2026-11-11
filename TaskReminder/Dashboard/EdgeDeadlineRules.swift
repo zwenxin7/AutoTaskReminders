@@ -48,9 +48,11 @@ enum EdgeDeadlineRules {
 enum EdgeDeadlineLayout {
     static let rowHeight: CGFloat = 28
     static let dateWidth: CGFloat = 43
+    static let timeColumnWidth: CGFloat = 44
     static let hoverDelay: TimeInterval = 0.5
     static let leaveDelay: TimeInterval = 0.12
     static let animationDuration: TimeInterval = 0.34
+    static let collapseDuration: TimeInterval = 0.26
 
     static func dayHeight(viewportHeight: CGFloat, taskCount: Int, expanded: Bool) -> CGFloat {
         let viewport = viewportHeight.isFinite ? max(0, viewportHeight) : 0

@@ -16,6 +16,7 @@ struct EdgeDeadlinesView: View {
     @ObservedObject private var health = AppHealthState.shared
     @ObservedObject private var themes = ListThemeStore.shared
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
     let onStart: (String) -> Void
     let onClose: () -> Void
 
@@ -94,6 +95,11 @@ struct EdgeDeadlinesView: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+        .overlay {
+            RoundedRectangle(cornerRadius: 11.5)
+                .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.07 : 0.55), lineWidth: 0.5)
+                .padding(0.5).allowsHitTesting(false)
+        }
         .onExitCommand(perform: onClose)
         .accessibilityIdentifier("edge-deadlines")
     }
@@ -126,12 +132,10 @@ struct EdgeDeadlineDayView: View {
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             dateCell.frame(width: EdgeDeadlineLayout.dateWidth, height: height, alignment: .top)
-                .background(Color.primary.opacity(0.012))
+                .background(isToday ? Color.primaryBlue.opacity(0.055) : Color.primary.opacity(0.012))
             Rectangle().fill(Color.primary.opacity(0.09)).frame(width: 0.5)
             VStack(alignment: .leading, spacing: 0) {
-                if day.tasks.isEmpty {
-                    Text("No deadlines").font(.system(size: 10)).foregroundColor(.secondary).padding(8)
-                } else {
+                if !day.tasks.isEmpty {
                     ForEach(visible) { task in
                         EdgeDeadlineTaskRow(
                             task: task, color: Color(hex: colors[task.reminderListIdentifier ?? ""] ?? "#5B8DEF"),
@@ -145,7 +149,6 @@ struct EdgeDeadlineDayView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(height: height, alignment: .top)
-        .background(isToday ? Color.primaryBlue.opacity(0.035) : .clear)
         .overlay(alignment: .bottom) { Rectangle().fill(Color.primary.opacity(0.09)).frame(height: 0.5) }
         .clipped()
         .contentShape(Rectangle())
@@ -157,6 +160,10 @@ struct EdgeDeadlineDayView: View {
         .onChange(of: day.tasks.count) { count in
             if count <= EdgeDeadlineRules.collapsedTaskLimit { cancelHover(); setExpanded(false) }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(day.tasks.isEmpty
+            ? "\(day.date.formatted(date: .complete, time: .omitted)), no deadlines"
+            : day.date.formatted(date: .complete, time: .omitted))
         .accessibilityIdentifier("edge-deadline-day-\(day.date.timeIntervalSince1970)")
     }
 
@@ -189,7 +196,7 @@ struct EdgeDeadlineDayView: View {
     }
 
     private func setExpanded(_ value: Bool) {
-        withAnimation(reduceMotion ? nil : .timingCurve(0.22, 1, 0.36, 1, duration: EdgeDeadlineLayout.animationDuration)) {
+        withAnimation(reduceMotion ? nil : .timingCurve(0.22, 1, 0.36, 1, duration: value ? EdgeDeadlineLayout.animationDuration : EdgeDeadlineLayout.collapseDuration)) {
             expanded = value && canExpand
         }
     }
@@ -230,13 +237,14 @@ private struct EdgeDeadlineTaskRow: View {
     var body: some View {
         HStack(spacing: 5) {
             Text(task.title.isEmpty ? "Untitled task" : task.title)
-                .font(.system(size: 11, weight: .regular)).tracking(-0.1).lineLimit(1).truncationMode(.tail)
+                .font(.system(size: 11.5, weight: .regular)).tracking(-0.1).lineLimit(1).truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading).help(task.title)
             if task.dueDateHasTime, let date = task.dueDate {
                 Text(date.formatted(date: .omitted, time: .shortened))
                     .font(.system(size: 9)).monospacedDigit()
                     .foregroundColor(date < now ? .primaryRed : .secondary)
                     .fixedSize()
+                    .frame(width: EdgeDeadlineLayout.timeColumnWidth, alignment: .trailing)
             }
             Button(action: onStart) {
                 Image(systemName: "play").font(.system(size: 10, weight: .medium)).frame(width: 24, height: 24)
