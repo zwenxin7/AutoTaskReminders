@@ -163,7 +163,8 @@ final class EdgeDeadlineWindowTests: XCTestCase {
         let foreground = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let health = AppHealthState(storage: .ready(lastSuccess: Date()), reminders: .ready(lastSuccess: Date()), lifecycle: .running)
         let controller = EdgeDeadlinesWindowController(health: health,
-            lookupTask: { _ in nil }, performStart: { _ in false })
+            lookupTask: { _ in nil }, performStart: { _ in false },
+            pointerState: { .init(location: NSPoint(x: 10_000_000, y: 10_000_000)) })
         controller.start()
         defer { controller.stop() }
         let handles = NSApp.windows.filter { !before.contains(ObjectIdentifier($0)) }

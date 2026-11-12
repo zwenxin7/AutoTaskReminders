@@ -126,12 +126,15 @@ final class EdgeCalendarIntegrationTests: XCTestCase {
         guard !NSScreen.screens.isEmpty else { throw XCTSkip("Requires a WindowServer display") }
         let health = AppHealthState(storage: .ready(lastSuccess: Date()), reminders: .ready(lastSuccess: Date()), lifecycle: .running)
         let before = Set(NSApp.windows.map(ObjectIdentifier.init))
-        let controller = EdgeDeadlinesWindowController(health: health, lookupTask: { _ in nil }, performStart: { _ in false })
+        var pointer = NSPoint(x: 10_000_000, y: 10_000_000)
+        let controller = EdgeDeadlinesWindowController(health: health, lookupTask: { _ in nil }, performStart: { _ in false },
+            pointerState: { .init(location: pointer) })
         controller.presentation.tab = .calendar
         controller.start()
         defer { controller.stop() }
         let handles = NSApp.windows.filter { !before.contains(ObjectIdentifier($0)) }
         let handle = try XCTUnwrap(handles.first)
+        pointer = NSPoint(x: handle.frame.minX + 2, y: handle.frame.midY)
         let keyWindow = NSApp.keyWindow
         let foreground = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let event = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0,

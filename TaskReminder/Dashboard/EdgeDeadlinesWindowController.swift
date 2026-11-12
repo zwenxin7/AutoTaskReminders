@@ -2,6 +2,11 @@ import AppKit
 import SwiftUI
 import Combine
 
+struct EdgeDeadlinePointer {
+    var location: NSPoint
+    var buttons: Int = 0
+}
+
 /// Always-active tracking keeps passive panels usable over a different foreground app.
 private final class EdgeDeadlineHostingView<Content: View>: NSHostingView<Content> {
     var entered: (() -> Void)?
@@ -10,7 +15,9 @@ private final class EdgeDeadlineHostingView<Content: View>: NSHostingView<Conten
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let hoverArea { removeTrackingArea(hoverArea) }
+        // inVisibleRect follows layout automatically. Replacing it while inside discards
+        // AppKit's entered/exited state until another boundary crossing occurs.
+        if let hoverArea, trackingAreas.contains(where: { $0 === hoverArea }) { return }
         let area = NSTrackingArea(rect: .zero,
             options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect], owner: self)
         addTrackingArea(area)
@@ -35,15 +42,21 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
     private let isSessionOpen: @MainActor (String) -> Bool
     private let failureMessage: @MainActor () -> String
     private let screens: @MainActor () -> [NSScreen]
+    private let pointerState: @MainActor () -> EdgeDeadlinePointer
     private var handles: [UInt32: NSPanel] = [:]
     private var drawer: NSPanel?
     private var displayID: UInt32?
     private var subscriptions = Set<AnyCancellable>()
+    private var pointerWatch: AnyCancellable?
     private var observers: [NSObjectProtocol] = []
+    private var applicationObserver: NSObjectProtocol?
     private var openWork: DispatchWorkItem?
     private var closeWork: DispatchWorkItem?
     private var generation: UInt = 0
     private var started = false
+    private enum HoverTarget: Equatable { case handle(UInt32), drawer, outside }
+    private var hoverTarget: HoverTarget?
+    private var dismissedHandle: UInt32?
 
     init(
         health: AppHealthState? = nil,
@@ -58,7 +71,10 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
         failureMessage: @escaping @MainActor () -> String = {
             ReminderSyncEngine.shared.lastSyncError ?? "Could not start the task. Try again."
         },
-        screens: @escaping @MainActor () -> [NSScreen] = { NSScreen.screens }
+        screens: @escaping @MainActor () -> [NSScreen] = { NSScreen.screens },
+        pointerState: @escaping @MainActor () -> EdgeDeadlinePointer = {
+            EdgeDeadlinePointer(location: NSEvent.mouseLocation, buttons: NSEvent.pressedMouseButtons)
+        }
     ) {
         self.health = health ?? .shared
         self.lookupTask = lookupTask
@@ -69,17 +85,29 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
         self.isSessionOpen = isSessionOpen
         self.failureMessage = failureMessage
         self.screens = screens
+        self.pointerState = pointerState
         super.init()
     }
 
     func start() {
         guard !started else { return }
         started = true
+        hoverTarget = nil
+        dismissedHandle = nil
         health.$lifecycle.combineLatest(health.$isUserSessionAvailable)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _, _ in self?.refreshAvailability() }
             .store(in: &subscriptions)
         let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: NSApplication.didUnhideNotification,
+            object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.restoreHandles() }
+            })
+        applicationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.restoreHandles() }
+        }
         observers.append(center.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
             object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor [weak self] in self?.refreshScreens() }
@@ -95,12 +123,15 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
 
     func stop() {
         started = false
+        pointerWatch?.cancel(); pointerWatch = nil
         closeDrawer(animated: false)
         handles.values.forEach { $0.orderOut(nil) }
         handles.removeAll()
         subscriptions.removeAll()
         observers.forEach(NotificationCenter.default.removeObserver)
         observers.removeAll()
+        if let applicationObserver { NSWorkspace.shared.notificationCenter.removeObserver(applicationObserver) }
+        applicationObserver = nil
     }
 
     /// Uses the same session owner as Dashboard. No snapshot, progress draft or timer is copied.
@@ -194,9 +225,54 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
         if isAvailable {
             presentation.refreshClock()
             refreshScreens()
+            if pointerWatch == nil {
+                // No global event tap, accessibility permission or app activation is needed.
+                // Sampling only changes state on a region transition, never every timer tick.
+                pointerWatch = Timer.publish(every: 0.1, tolerance: 0.03, on: .main, in: .common).autoconnect()
+                    .sink { [weak self] _ in self?.checkPointer() }
+            }
         } else {
+            pointerWatch?.cancel(); pointerWatch = nil
             closeDrawer(animated: false)
             handles.values.forEach { $0.orderOut(nil) }
+        }
+    }
+
+    private func restoreHandles() {
+        guard started, isAvailable else { return }
+        refreshScreens()
+    }
+
+    private func checkPointer() {
+        guard started, isAvailable else { return }
+        let pointer = pointerState()
+        if let id = dismissedHandle, handles[id]?.frame.contains(pointer.location) != true {
+            dismissedHandle = nil
+        }
+        guard pointer.buttons == 0 else {
+            openWork?.cancel(); openWork = nil
+            closeWork?.cancel(); closeWork = nil
+            hoverTarget = nil
+            return
+        }
+        let target: HoverTarget
+        if presentation.isPresented, drawer?.isVisible == true, drawer?.frame.contains(pointer.location) == true {
+            target = .drawer
+        } else if let id = handles.first(where: { $0.value.isVisible && $0.value.frame.contains(pointer.location) })?.key {
+            target = .handle(id)
+        } else { target = .outside }
+        guard target != hoverTarget else { return }
+        hoverTarget = target
+        switch target {
+        case .handle(let id):
+            closeWork?.cancel(); closeWork = nil
+            if dismissedHandle != id, !(presentation.isPresented && displayID == id) { scheduleOpen(on: id) }
+        case .drawer:
+            openWork?.cancel(); openWork = nil
+            closeWork?.cancel(); closeWork = nil
+        case .outside:
+            if presentation.isPresented { scheduleClose() }
+            else { openWork?.cancel(); openWork = nil }
         }
     }
 
@@ -221,8 +297,8 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
                 let view = EdgeDeadlineHostingView(rootView: EdgeDeadlineHandleView { [weak self] in
                     self?.openDrawer(on: id, keyboard: true)
                 })
-                view.entered = { [weak self] in self?.scheduleOpen(on: id) }
-                view.exited = { [weak self] in self?.scheduleClose() }
+                view.entered = { [weak self] in self?.checkPointer() }
+                view.exited = { [weak self] in self?.checkPointer() }
                 panel.contentView = view
                 handles[id] = panel
             }
@@ -254,6 +330,9 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
         let current = generation
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.generation == current else { return }
+            let pointer = self.pointerState()
+            guard pointer.buttons == 0, self.dismissedHandle != id,
+                  self.handles[id]?.frame.contains(pointer.location) == true else { return }
             self.openDrawer(on: id, keyboard: false)
         }
         openWork = work
@@ -274,8 +353,8 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
                 onClose: { [weak self] in self?.closeDrawer() }
             ))
             view.sizingOptions = []
-            view.entered = { [weak self] in self?.closeWork?.cancel() }
-            view.exited = { [weak self] in self?.scheduleClose() }
+            view.entered = { [weak self] in self?.checkPointer() }
+            view.exited = { [weak self] in self?.checkPointer() }
             panel.contentView = view
             drawer = panel
         }
@@ -309,7 +388,9 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.generation == current, self.presentation.isPresented,
                   self.drawer?.isKeyWindow != true else { return }
-            let point = NSEvent.mouseLocation
+            let pointer = self.pointerState()
+            guard pointer.buttons == 0 else { return }
+            let point = pointer.location
             if self.drawer?.frame.contains(point) == true { return }
             if let id = self.displayID, self.handles[id]?.frame.contains(point) == true { return }
             self.closeDrawer()
@@ -320,6 +401,10 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
 
     private func closeDrawer(animated: Bool = true) {
         openWork?.cancel(); closeWork?.cancel(); generation &+= 1
+        // A stationary cursor must not immediately reopen an explicitly dismissed drawer.
+        let point = pointerState().location
+        dismissedHandle = handles.first(where: { $0.value.frame.contains(point) })?.key
+        hoverTarget = nil
         presentation.isPresented = false
         guard let drawer else { return }
         guard animated, drawer.isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
