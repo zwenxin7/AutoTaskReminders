@@ -16,18 +16,26 @@
 @media(prefers-reduced-transparency:reduce){.drawer{backdrop-filter:none;-webkit-backdrop-filter:none;background:#fafbfc}.edge-handle{backdrop-filter:none;background:#f7faff}.dark .edge-handle{background:#273341}.dark .drawer{background:#252b32}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important}}
 </style>
+<link rel="stylesheet" href="calendar.css">
 </head>
 <body>
 <main class="preview">
- <header class="preview-head"><div><div class="eyebrow">TASKREMINDER / INTERACTION STUDY 02</div><h1>接下来七天，靠近即见。</h1></div><div class="tools"><nav class="modes" aria-label="原型场景"><button data-mode="desktop" class="active">桌面</button><button data-mode="fullscreen">全屏</button><button data-mode="split">左右分屏</button><button data-mode="dual">双显示器</button></nav><div style="display:flex;gap:4px"><button class="tool" id="theme" aria-label="切换深色外观">◐ <span>外观</span></button><button class="tool" id="reset">重置</button></div></div></header>
+ <header class="preview-head"><div><div class="eyebrow">TASKREMINDER / INTERACTION STUDY 02</div><h1>截止与日程，靠近即见。</h1></div><div class="tools"><nav class="modes" aria-label="原型场景"><button data-mode="desktop" class="active">桌面</button><button data-mode="fullscreen">全屏</button><button data-mode="split">左右分屏</button><button data-mode="dual">双显示器</button></nav><div style="display:flex;gap:4px"><button class="tool" id="theme" aria-label="切换深色外观">◐ <span>外观</span></button><button class="tool" id="reset">重置</button></div></div></header>
  <div class="stage-scroll"><div class="stage" id="stage"></div></div>
- <footer class="preview-foot"><span><strong>将鼠标移到屏幕左侧日历侧签</strong>，悬停展开；每天先显示 3 项，悬停当天 0.5 秒展开全部，移开后平滑收起。键盘可聚焦日期后按 Enter 展开；Esc 收起面板。</span><span>可交互原型 · 虚构任务 · 系统置顶 / Spaces / 多屏行为为模拟</span></footer>
+ <footer class="preview-foot"><span><strong>将鼠标移到屏幕左侧日历侧签</strong>，悬停展开；每天先显示 3 项，悬停当天 0.5 秒展开全部，移开后平滑收起。键盘可聚焦日期后按 Enter 展开；Esc 收起面板。</span><span>Calendar 支持双指横滑切天，上下滚动时间轴；也可拖动空白处或使用方向键。可交互原型 · 虚构数据 · 未连接真实日历 · 系统置顶 / Spaces 行为为模拟</span></footer>
 </main>
-<aside class="drawer" id="drawer" aria-label="七天截止任务" inert>
- <header class="drawer-head"><div><div class="drawer-title">Deadlines</div><div class="range" id="range"></div></div><button class="collapse" id="collapse" aria-label="收起日历" title="收起 · Esc"></button></header>
+<aside class="drawer" id="drawer" aria-label="截止与日程" inert>
+ <header class="drawer-head"><div class="drawer-heading"><div class="edge-tabs" role="tablist" aria-label="边缘面板"><button class="edge-tab" id="tab-deadlines" role="tab" aria-selected="true" aria-controls="days">Deadlines</button><button class="edge-tab" id="tab-calendar" role="tab" aria-selected="false" aria-controls="calendar-pane" tabindex="-1">Calendar</button></div><div class="range-row"><div class="range" id="range"></div><nav class="cal-navigation" aria-label="切换日期" hidden><button id="cal-prev" aria-label="前一天" title="前一天 · ←"></button><button id="cal-today" aria-label="回到今天">今天</button><button class="cal-next" id="cal-next" aria-label="后一天" title="后一天 · →"></button></nav></div></div><button class="collapse" id="collapse" aria-label="收起日历" title="收起 · Esc"></button></header>
  <span class="sr-only" id="day-keyboard-help">按 Enter 或空格展开、收起当天；向右键展开，向左键收起。</span>
- <div class="days" id="days"></div>
- <footer class="drawer-foot"><span id="task-count"></span><span>未来 7 天</span></footer>
+ <div class="days" id="days" role="tabpanel" aria-labelledby="tab-deadlines"></div>
+ <section class="calendar-pane" id="calendar-pane" role="tabpanel" aria-labelledby="tab-calendar" aria-describedby="cal-help" tabindex="0" hidden>
+  <span class="sr-only" id="cal-help">双指左右滑动切换日期，上下滚动查看时间。也可使用左右方向键或上方日期按钮。</span>
+  <div class="cal-all-day" id="cal-all-day"></div>
+  <div class="cal-scroll" id="cal-scroll"><div class="cal-pages" id="cal-pages"></div></div>
+  <div class="cal-detail" id="cal-detail" role="region" aria-label="事项详情" hidden></div>
+ </section>
+ <span class="sr-only" id="cal-announcement" role="status" aria-live="polite"></span>
+ <footer class="drawer-foot"><span id="task-count"></span><span id="footer-context">未来 7 天</span></footer>
 </aside>
 <script>
 const icons={play:'<path d="m6 3 10 7-10 7z"/>',left:'<path d="m12 4-6 6 6 6"/>',check:'<path d="m4 10 4 4 8-8"/>',doc:'<rect x="4" y="2" width="12" height="16" rx="2"/><path d="M7 7h6M7 10h6M7 13h4"/>',calendar:'<rect x="2" y="4" width="16" height="14" rx="2"/><path d="M6 2v4M14 2v4M2 8h16"/>',wifi:'<path d="M2 7q8-7 16 0M5 10q5-4 10 0M8 13q2-2 4 0M10 16h.01"/>',book:'<path d="M10 4q-4-2-8 0v13q4-2 8 0 4-2 8 0V4q-4-2-8 0v13"/>'};
@@ -52,14 +60,16 @@ const seed=[
 const crowdedTitles=['阅读课程摘要','检查作业要求','整理小组资料','准备讨论问题','更新项目草稿','核对引用来源','阅读补充材料','整理文件夹','检查练习答案','提交学习记录'];
 seed.push(...crowdedTitles.map((title,i)=>({id:9+i,day:0,title,time:`${String(8+i).padStart(2,'0')}:00`,duration:20,progress:[0,50,100,25,75,10,40,60,80,0][i],list:'学习',color:'#6b96b8'})));
 seed.push(...crowdedTitles.slice(0,6).map((title,i)=>({id:19+i,day:3,title,time:`${String(9+i).padStart(2,'0')}:30`,duration:25,progress:i*15,list:'项目',color:'#8ca58c'})));
+seed.push({id:25,day:1,title:'提交选课清单',time:'',progress:0,list:'学习',color:'#6b96b8'},
+ {id:26,day:0,title:'确认下学期选课',time:'',progress:25,list:'生活',color:'#8ca58c'});
 const expandedDays=new Set(),dayHoverTimers=new Map(),dayLeaveTimers=new Map(),dayCleanupTimers=new Map();
 let tasks=structuredClone(seed),mode='desktop',opened=false,screenIndex=0,openTimer,closeTimer,noticeTimer,suppressHover=false;
 const stage=document.getElementById('stage'),drawer=document.getElementById('drawer'),days=document.getElementById('days');
 const labels=['星期日','星期一','星期二','星期三','星期四','星期五','星期六'];
 function screenHTML(i){return `<section class="display"><div class="display-label">DISPLAY ${String(i+1).padStart(2,'0')} · ${i?'外接显示器':'主显示器'}</div><div class="screen ${mode==='fullscreen'||(mode==='dual'&&i)?'fullscreen':mode==='split'?'split':''}" data-screen="${i}"><div class="wallpaper"></div><div class="menubar"><div class="menu-left"><span class="apple">●</span><b>Notes</b><span>文件</span><span>编辑</span><span>显示</span></div><div class="menu-right">${svg('wifi')}<span>${today.getMonth()+1}月${today.getDate()}日 ${labels[today.getDay()]}</span></div></div><article class="workspace"><header class="chrome"><i></i><i></i><i></i><span>Notes — Personal workspace</span></header><div class="document"><div class="sidebar"><strong>Workspace</strong><p class="selected">我的笔记</p><p>学习</p><p>项目</p><p>归档</p></div><div class="paper"><small>A LITTLE ROOM TO THINK</small><h2>留在当下。</h2><p>把注意力留给眼前的事情。<br>需要看截止任务时，向屏幕边缘靠近一点。</p><div class="writing-lines"><i></i><i></i><i></i><i></i><i></i><i></i></div></div></div></article><article class="second-app"><small>READING</small><h2>另一半，继续工作。</h2><p>任务日历叠在当前工作区上。<br>无需切换应用或寻找菜单栏图标。</p><hr><p>Ideas & references<br>Weekly reading notes<br>Project outline</p></article><div class="dock"><span>${svg('doc')}</span><span>${svg('book')}</span><span>${svg('calendar')}</span><span>${svg('check')}</span></div><div class="edge-zone"><button class="edge-handle" aria-label="展开七天 Deadlines · 显示器 ${i+1}" aria-expanded="false" title="Deadlines · 悬停展开">${svg('calendar')}</button></div></div></section>`}
 function cancelClose(){clearTimeout(closeTimer)}
-function openDrawer(i=screenIndex,focus=false){clearTimeout(openTimer);cancelClose();suppressHover=false;screenIndex=i;const screen=stage.querySelector(`[data-screen="${i}"]`);if(drawer.parentElement!==screen)screen.append(drawer);opened=true;drawer.inert=false;drawer.classList.add('open');updateHandles();if(focus)document.getElementById('collapse').focus()}
-function closeDrawer(returnFocus=false){clearDayHoverTimers();expandedDays.clear();renderDays();days.scrollTop=0;clearTimeout(openTimer);cancelClose();opened=false;drawer.classList.remove('open');drawer.inert=true;updateHandles();if(returnFocus){suppressHover=true;stage.querySelector(`[data-screen="${screenIndex}"] .edge-handle`).focus()}}
+function openDrawer(i=screenIndex,focus=false){clearTimeout(openTimer);cancelClose();suppressHover=false;screenIndex=i;const screen=stage.querySelector(`[data-screen="${i}"]`);if(drawer.parentElement!==screen)screen.append(drawer);opened=true;drawer.inert=false;drawer.classList.add('open');updateHandles();drawer.dispatchEvent(new Event('edge-open'));if(focus)document.getElementById('collapse').focus()}
+function closeDrawer(returnFocus=false){clearDayHoverTimers();expandedDays.clear();renderDays();days.scrollTop=0;clearTimeout(openTimer);cancelClose();opened=false;drawer.classList.remove('open');drawer.inert=true;updateHandles();drawer.dispatchEvent(new Event('edge-close'));if(returnFocus){suppressHover=true;stage.querySelector(`[data-screen="${screenIndex}"] .edge-handle`).focus()}}
 function scheduleClose(){cancelClose();closeTimer=setTimeout(()=>{if(!drawer.contains(document.activeElement))closeDrawer()},380)}
 function updateHandles(){stage.querySelectorAll('[data-screen]').forEach(s=>{const active=opened&&+s.dataset.screen===screenIndex;s.querySelector('.edge-zone').classList.toggle('active',active);s.querySelector('.edge-handle').setAttribute('aria-expanded',active)})}
 function renderScreens(){clearTimeout(openTimer);cancelClose();stage.append(drawer);stage.classList.toggle('dual',mode==='dual');stage.innerHTML=screenHTML(0)+(mode==='dual'?screenHTML(1):'');screenIndex=Math.min(screenIndex,mode==='dual'?1:0);stage.querySelector(`[data-screen="${screenIndex}"]`).append(drawer);stage.querySelectorAll('[data-screen]').forEach(s=>{const i=+s.dataset.screen,zone=s.querySelector('.edge-zone'),handle=s.querySelector('.edge-handle');zone.onpointerenter=()=>{cancelClose();if(!suppressHover)openTimer=setTimeout(()=>{if(!opened||screenIndex===i)openDrawer(i)},160)};zone.onpointerleave=()=>{clearTimeout(openTimer);suppressHover=false;if(opened&&screenIndex===i)scheduleClose()};handle.onclick=()=>openDrawer(i,true)});updateHandles();document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('active',b.dataset.mode===mode))}
@@ -94,5 +104,6 @@ const end=dayAt(6);document.getElementById('range').textContent=`${today.getMont
 renderScreens();renderDays();
 new ResizeObserver(sizeDays).observe(days);
 </script>
+<script src="calendar.js"></script>
 </body>
 </html>

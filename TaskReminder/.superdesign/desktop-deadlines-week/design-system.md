@@ -11,3 +11,5 @@ Selected direction: light native translucency, fine grid lines and restrained co
 - Prototype and native SwiftUI styling should remain aligned. Browser blur is only a visual approximation of AppKit/SwiftUI material.
 
 - Edge entry: a static 20 × 68 px calendar tab inside a 22 × 88 px hit region, with a blue calendar glyph and short blue grip. Use a contrasting material surface and fine outline on light/dark backgrounds. Hover brightens over 140 ms; keep the existing 160 ms reveal delay. No idle pulsing, recurring timers, new settings or persistent labels. Respect Reduce Motion and Reduce Transparency.
+
+- Keep Deadlines and Calendar as adjacent text tabs in the existing header. Calendar uses a single-day timeline, a small date-navigation row, pinned all-day items and parallel columns for overlaps. Preserve soft source colors and fine time-grid rules. Mark timed deadlines as milestones; their height must not imply planned duration. Horizontal input changes the viewed day; vertical input scrolls time without changing the day. The Calendar tab is currently prototype-only.
