@@ -3,10 +3,32 @@ import AppKit
 
 @MainActor
 final class EdgeDeadlinePresentation: ObservableObject {
+    enum Tab: String, CaseIterable { case deadlines = "Deadlines", calendar = "Calendar" }
     @Published var now = Date()
     @Published var presentationID = UUID()
     @Published var isPresented = false
     @Published var actionError: String?
+    @Published var tab: Tab = .deadlines
+    @Published var calendarDay = Calendar.autoupdatingCurrent.startOfDay(for: Date())
+    var calendarPosition: CGFloat = {
+        let calendar = Calendar.autoupdatingCurrent
+        let day = calendar.startOfDay(for: Date())
+        let morning = calendar.date(bySettingHour: 8, minute: 0, second: 0, of: day)!
+        return CGFloat(morning.timeIntervalSince(day) / 3600) * 56
+    }()
+
+    func refreshClock(_ date: Date = Date()) {
+        let calendar = Calendar.autoupdatingCurrent
+        let followsToday = calendar.isDate(calendarDay, inSameDayAs: now)
+        now = date
+        calendarDay = calendar.startOfDay(for: followsToday ? date : calendarDay)
+    }
+
+    func moveCalendarDay(_ direction: Int) {
+        if let day = Calendar.autoupdatingCurrent.date(byAdding: .day, value: direction, to: calendarDay) {
+            calendarDay = Calendar.autoupdatingCurrent.startOfDay(for: day)
+        }
+    }
 }
 
 @MainActor
@@ -18,6 +40,7 @@ struct EdgeDeadlinesView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
     let onStart: (String) -> Void
+    let onStartCalendar: (EdgeCalendarEntry) -> Void
     let onClose: () -> Void
 
     private var calendar: Calendar { .autoupdatingCurrent }
@@ -38,8 +61,22 @@ struct EdgeDeadlinesView: View {
         return VStack(spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Deadlines").font(.system(size: 16, weight: .semibold)).tracking(-0.4)
-                    if let first = snapshot.first, let last = snapshot.last {
+                    HStack(spacing: 15) {
+                        ForEach(EdgeDeadlinePresentation.Tab.allCases, id: \.self) { tab in
+                            Button { presentation.tab = tab } label: {
+                                Text(tab.rawValue).font(.system(size: 16, weight: presentation.tab == tab ? .semibold : .regular))
+                                    .tracking(-0.4).foregroundColor(presentation.tab == tab ? .primary : .secondary)
+                                    .padding(.vertical, 3)
+                                    .overlay(alignment: .bottom) {
+                                        if presentation.tab == tab { Capsule().fill(Color.primaryBlue.opacity(0.75)).frame(height: 2) }
+                                    }
+                            }.buttonStyle(.plain).accessibilityLabel(tab.rawValue)
+                                .accessibilityValue(presentation.tab == tab ? "Selected" : "")
+                                .accessibilityAddTraits(presentation.tab == tab ? .isSelected : [])
+                                .accessibilityIdentifier("edge-tab-\(tab.rawValue.lowercased())")
+                        }
+                    }
+                    if presentation.tab == .deadlines, let first = snapshot.first, let last = snapshot.last {
                         Text("\(first.date.formatted(.dateTime.month(.abbreviated).day())) – \(last.date.formatted(.dateTime.month(.abbreviated).day()))")
                             .font(.system(size: 10)).foregroundColor(.secondary)
                     }
@@ -47,11 +84,13 @@ struct EdgeDeadlinesView: View {
                 Spacer(minLength: 4)
                 Button(action: onClose) { Image(systemName: "chevron.left").frame(width: 26, height: 26) }
                     .buttonStyle(.plain).foregroundColor(.secondary)
-                    .help("Close deadlines · Escape").accessibilityLabel("Close deadlines")
+                    .help("Close panel · Escape").accessibilityLabel("Close panel")
             }
-            .padding(.horizontal, 13).frame(height: 58)
+            .padding(.horizontal, 13).frame(height: presentation.tab == .deadlines ? 58 : 45)
             Divider()
-            if let unavailable {
+            if presentation.tab == .calendar {
+                EdgeCalendarWorkspace(presentation: presentation, onStart: onStartCalendar, onClose: onClose)
+            } else if let unavailable {
                 Text(unavailable).font(.system(size: 12)).foregroundColor(.secondary)
                     .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
@@ -72,22 +111,27 @@ struct EdgeDeadlinesView: View {
                     .accessibilityIdentifier("edge-deadline-days")
                 }
             }
-            if unavailable == nil, let error {
+            if presentation.tab == .calendar, let unavailable {
+                Text(unavailable).font(.system(size: 10)).foregroundColor(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+            } else if unavailable == nil, let error {
                 Text(error).font(.system(size: 10)).foregroundColor(.primaryRed)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(8)
                     .accessibilityIdentifier("edge-deadline-error")
             }
-            Divider()
-            HStack(spacing: 6) {
-                Text("\(snapshot.reduce(0) { $0 + $1.tasks.count }) tasks")
-                Spacer()
-                if sync.isSyncing {
-                    ProgressView().controlSize(.mini)
-                    Text("Syncing…")
-                } else { Text("7 days") }
+            if presentation.tab == .deadlines {
+                Divider()
+                HStack(spacing: 6) {
+                    Text("\(snapshot.reduce(0) { $0 + $1.tasks.count }) tasks")
+                    Spacer()
+                    if sync.isSyncing {
+                        ProgressView().controlSize(.mini)
+                        Text("Syncing…")
+                    } else { Text("7 days") }
+                }
+                .font(.system(size: 9)).foregroundColor(.secondary)
+                .padding(.horizontal, 12).frame(height: 28)
             }
-            .font(.system(size: 9)).foregroundColor(.secondary)
-            .padding(.horizontal, 12).frame(height: 28)
         }
         .background {
             if reduceTransparency { Color(nsColor: .windowBackgroundColor) }
@@ -101,6 +145,10 @@ struct EdgeDeadlinesView: View {
                 .padding(0.5).allowsHitTesting(false)
         }
         .onExitCommand(perform: onClose)
+        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { date in
+            if presentation.isPresented { presentation.refreshClock(date) }
+        }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("edge-deadlines")
     }
 }

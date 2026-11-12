@@ -29,6 +29,10 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
     private let health: AppHealthState
     private let lookupTask: @MainActor (String) -> TaskItem?
     private let performStart: @MainActor (TaskItem) -> Bool
+    private let lookupBlock: @MainActor (String) -> DailyPlanBlock?
+    private let lookupAnchor: @MainActor (UUID) -> LongTermAnchor?
+    private let performCalendarStart: @MainActor (TaskItem, String?, UUID?) -> Bool
+    private let isSessionOpen: @MainActor (String) -> Bool
     private let failureMessage: @MainActor () -> String
     private let screens: @MainActor () -> [NSScreen]
     private var handles: [UInt32: NSPanel] = [:]
@@ -45,6 +49,12 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
         health: AppHealthState? = nil,
         lookupTask: @escaping @MainActor (String) -> TaskItem? = { ReminderSyncEngine.shared.task(withID: $0) },
         performStart: @escaping @MainActor (TaskItem) -> Bool = { TaskScheduler.shared.startTask($0) },
+        lookupBlock: @escaping @MainActor (String) -> DailyPlanBlock? = { DailyPlanManager.shared.scheduledBlock(id: $0) },
+        lookupAnchor: @escaping @MainActor (UUID) -> LongTermAnchor? = { id in LongTermStore.shared.anchors.first { $0.id == id } },
+        performCalendarStart: @escaping @MainActor (TaskItem, String?, UUID?) -> Bool = { task, blockID, anchorID in
+            TaskScheduler.shared.startTask(task, longTermAnchorID: anchorID, plannedTaskID: blockID == nil ? nil : task.id, plannedBlockID: blockID)
+        },
+        isSessionOpen: @escaping @MainActor (String) -> Bool = { MiniProgressController.shared.hasMiniWindow(for: $0) },
         failureMessage: @escaping @MainActor () -> String = {
             ReminderSyncEngine.shared.lastSyncError ?? "Could not start the task. Try again."
         },
@@ -53,6 +63,10 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
         self.health = health ?? .shared
         self.lookupTask = lookupTask
         self.performStart = performStart
+        self.lookupBlock = lookupBlock
+        self.lookupAnchor = lookupAnchor
+        self.performCalendarStart = performCalendarStart
+        self.isSessionOpen = isSessionOpen
         self.failureMessage = failureMessage
         self.screens = screens
         super.init()
@@ -73,7 +87,7 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
         for name in [Notification.Name.NSCalendarDayChanged, .NSSystemTimeZoneDidChange,
                      Notification.Name("NSSystemClockDidChangeNotification")] {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.presentation.now = Date() }
+                Task { @MainActor [weak self] in self?.presentation.refreshClock() }
             })
         }
         refreshAvailability()
@@ -110,6 +124,49 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
         return true
     }
 
+    /// Re-resolve the selected block, never fall back to another session of this task.
+    @discardableResult
+    func startCalendarEntry(_ entry: EdgeCalendarEntry) -> Bool {
+        let taskID: String
+        var blockID: String?
+        var anchorID: UUID?
+        switch entry.source {
+        case .event: return false
+        case .deadline(let id): return startTask(id: id)
+        case .planned(let id, let block):
+            taskID = id; blockID = block
+            guard let value = lookupBlock(block), value.taskID == id, [.pending, .started].contains(value.state) else {
+                presentation.actionError = "This planned session changed or was removed. Select it again after the calendar updates."
+                return false
+            }
+        case .anchor(let id, let anchor):
+            taskID = id; anchorID = anchor
+            guard let value = lookupAnchor(anchor), value.reminderID == id, [.planned, .started].contains(value.state) else {
+                presentation.actionError = "This planned session is no longer available."
+                return false
+            }
+        }
+        guard health.canPresentAutomatically, health.hasReminderSnapshot else {
+            presentation.actionError = "Tasks are not ready yet. Try again after loading finishes."
+            return false
+        }
+        guard let task = lookupTask(taskID), !task.isCompleted else {
+            presentation.actionError = "This task is no longer available."
+            return false
+        }
+        guard !isSessionOpen(taskID) else {
+            presentation.actionError = "This task already has an open session. Use its popup, or close it before starting this planned block."
+            return false
+        }
+        guard performCalendarStart(task, blockID, anchorID) else {
+            presentation.actionError = failureMessage()
+            return false
+        }
+        presentation.actionError = nil
+        closeDrawer(animated: false)
+        return true
+    }
+
     func handleActiveSpaceChange() {
         closeDrawer(animated: false)
         guard started, isAvailable else { return }
@@ -135,7 +192,7 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
     private func refreshAvailability() {
         guard started else { return }
         if isAvailable {
-            presentation.now = Date()
+            presentation.refreshClock()
             refreshScreens()
         } else {
             closeDrawer(animated: false)
@@ -213,6 +270,7 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
             let view = EdgeDeadlineHostingView(rootView: EdgeDeadlinesView(
                 presentation: presentation,
                 onStart: { [weak self] in _ = self?.startTask(id: $0) },
+                onStartCalendar: { [weak self] in _ = self?.startCalendarEntry($0) },
                 onClose: { [weak self] in self?.closeDrawer() }
             ))
             view.sizingOptions = []
@@ -227,7 +285,7 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
             presentation.presentationID = UUID()
             presentation.actionError = nil
         }
-        presentation.now = Date()
+        presentation.refreshClock()
         presentation.isPresented = true
         displayID = id
         let frame = EdgeDeadlineLayout.drawerFrame(in: screen.visibleFrame)

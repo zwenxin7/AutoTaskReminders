@@ -403,8 +403,8 @@ class TaskScheduler: ObservableObject {
         let task = ReminderSyncEngine.shared.task(withID: task.id)?.nextStep ?? task
         let familyID = ReminderSyncEngine.shared.groupID(for: task.id)
         let plannedID = plannedTaskID ?? (DailyPlanManager.shared.scheduledBlock(for: task.id) == nil ? familyID : task.id)
-        let planned = plannedBlockID.flatMap { DailyPlanManager.shared.scheduledBlock(id: $0) }
-            ?? DailyPlanManager.shared.scheduledBlock(for: plannedID)
+        let planned = longTermAnchorID == nil ? (plannedBlockID.flatMap { DailyPlanManager.shared.scheduledBlock(id: $0) }
+            ?? DailyPlanManager.shared.scheduledBlock(for: plannedID)) : nil
         let anchor = longTermAnchorID.flatMap { id in LongTermStore.shared.anchors.first { $0.id == id } }
         let scheduledMinutes = anchor.map { max(1, Int($0.endDate.timeIntervalSince($0.startDate) / 60)) }
             ?? planned?.durationMinutes
