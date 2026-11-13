@@ -193,6 +193,20 @@ final class TaskHierarchyIntegrationTests: XCTestCase {
         XCTAssertEqual(engine.task(withID: "parent-after-sync")?.nextStep?.id, "step-after-sync")
     }
 
+    func testCompletedOnlyHierarchyIsRefreshedWithoutAnActiveParent() async throws {
+        let service = HierarchyReminderService()
+        let identity = UUID()
+        await service.seed([snapshot("completed-parent", title: "Old project", completed: true,
+                                    hierarchy: .init(id: identity)),
+                            snapshot("completed-step", title: "Old step", completed: true,
+                                    hierarchy: .init(parentID: identity, order: 1024))])
+        let (engine, _, reconciler) = try await makeEngine(service)
+        defer { reconciler.stop() }
+        _ = await engine.sync()
+        XCTAssertTrue(engine.allTasks.isEmpty)
+        XCTAssertEqual(Set(engine.completedHierarchyTasks.map(\.id)), ["completed-parent", "completed-step"])
+    }
+
     func testAddIsUndatedIdempotentAndDoesNotQueueChildClassification() async throws {
         let service = HierarchyReminderService()
         await service.seed([snapshot("parent", title: "Project")])
@@ -332,8 +346,9 @@ private actor HierarchyReminderService: ReminderServicing, ReminderStateApplying
     func deleteReminder(withID id: String) async throws { reminders[id] = nil }
     func completeReminder(withID id: String) async throws { _ = try await applyReminderState(.init(reminderID: id, completion: .set(isCompleted: true, completionDate: nil))) }
     func updateReminderDueDate(withID id: String, dueDate: Date?) async throws { _ = try await applyReminderState(.init(reminderID: id, dueDate: dueDate.map(ReminderDueDateIntent.set) ?? .clear)) }
-    func createReminder(title: String, dueDate: Date?, notes: String?, calendarIdentifier: String?) async throws -> ReminderSnapshot {
-        let hierarchy = TaskHierarchyNotes.read(notes)
+    func createReminder(title: String, dueDate: Date?, notes: String?, calendarIdentifier: String?,
+                        hierarchy: TaskHierarchyMetadata?) async throws -> ReminderSnapshot {
+        XCTAssertNil(notes, "Step creation sends structured metadata separately from visible notes")
         if let existing = reminders.values.first(where: { $0.hierarchy?.id == hierarchy?.id }) { return existing }
         let id = UUID().uuidString
         let snapshot = ReminderSnapshot(id: id, title: title, dueDate: dueDate, isCompleted: false, completionDate: nil,

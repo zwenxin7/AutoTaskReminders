@@ -1,7 +1,7 @@
 import Foundation
 
-/// App-managed relationships. EventKit identifiers can change after a full account sync;
-/// these UUIDs travel with the reminders instead of referring to device-local identifiers.
+/// App-managed relationships, persisted in TaskHierarchyStore on this Mac. The legacy
+/// notes decoder below remains available to migrate existing reminders without changing IDs.
 struct TaskHierarchyMetadata: Codable, Equatable, Sendable {
     var id: UUID
     var parentID: UUID?
@@ -52,12 +52,13 @@ enum TaskHierarchyNotes {
 }
 
 enum TaskHierarchyError: LocalizedError {
-    case invalidRelationship, unavailable, invalidNotes, parentHasSteps, unfinishedSteps
+    case invalidRelationship, unavailable, invalidNotes, notesChanged, parentHasSteps, unfinishedSteps
     var errorDescription: String? {
         switch self {
         case .invalidRelationship: return "Choose an available big task. Only one level of steps is supported."
         case .unavailable: return "This reminder is no longer available, or Reminders access is unavailable."
         case .invalidNotes: return "The TaskReminder linkage section in Apple Reminders notes could not be read. Your notes were preserved."
+        case .notesChanged: return "This reminder's notes changed during sync. Sync again to keep the latest notes."
         case .parentHasSteps: return "A task with steps or a long-term goal cannot be moved under another task."
         case .unfinishedSteps: return "Finish or detach the remaining steps before completing the big task."
         }

@@ -204,7 +204,8 @@ protocol ReminderStateApplying: Sendable {
 }
 
 protocol ReminderHierarchyServicing: Sendable {
-    func createReminder(title: String, dueDate: Date?, notes: String?, calendarIdentifier: String?) async throws -> ReminderSnapshot
+    func createReminder(title: String, dueDate: Date?, notes: String?, calendarIdentifier: String?,
+                        hierarchy: TaskHierarchyMetadata?) async throws -> ReminderSnapshot
     func fetchCompletedHierarchyReminders() async throws -> [ReminderSnapshot]
 }
 
@@ -233,6 +234,7 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
     static let shared = ReminderStore()
 
     private let eventStore: EKEventStore
+    private let hierarchyStore: TaskHierarchyStore
     private let notificationCenter: NotificationCenter
     private let eventKitGate: ReminderStoreAsyncSerialGate
     private let observationLauncher: any ReminderObservationCommandLaunching
@@ -243,11 +245,13 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
 
     init(
         eventStore: EKEventStore = EKEventStore(),
+        hierarchyStore: TaskHierarchyStore = .shared,
         notificationCenter: NotificationCenter = .default,
         eventKitGate: ReminderStoreAsyncSerialGate = ReminderStoreAsyncSerialGate(),
         observationLauncher: any ReminderObservationCommandLaunching = ReminderObservationTaskLauncher()
     ) {
         self.eventStore = eventStore
+        self.hierarchyStore = hierarchyStore
         self.notificationCenter = notificationCenter
         self.eventKitGate = eventKitGate
         self.observationLauncher = observationLauncher
@@ -286,7 +290,7 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
                 ending: nil,
                 calendars: nil
             )
-            return await fetchSnapshotsInsideTransaction(matching: predicate)
+            return try await fetchSnapshotsInsideTransaction(matching: predicate)
         }
     }
 
@@ -305,7 +309,7 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
                 ending: endDate,
                 calendars: nil
             )
-            return await fetchSnapshotsInsideTransaction(matching: predicate)
+            return try await fetchSnapshotsInsideTransaction(matching: predicate)
         }
     }
 
@@ -319,7 +323,7 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
                 ending: nil,
                 calendars: [calendar]
             )
-            return await fetchSnapshotsInsideTransaction(matching: predicate)
+            return try await fetchSnapshotsInsideTransaction(matching: predicate)
         }
     }
 
@@ -379,13 +383,15 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
         title: String,
         dueDate: Date?,
         notes: String? = nil,
-        calendarIdentifier: String? = nil
+        calendarIdentifier: String? = nil,
+        hierarchy: TaskHierarchyMetadata? = nil
     ) async throws -> ReminderSnapshot {
         try await eventKitGate.run { [self] in
             guard try await requestAccessInsideTransaction() else { throw ReminderStoreError.accessDenied }
-            if let identity = TaskHierarchyNotes.read(notes)?.id {
+            let hierarchy = hierarchy ?? TaskHierarchyNotes.read(notes)
+            if let identity = hierarchy?.id {
                 let predicate = eventStore.predicateForReminders(in: nil)
-                let matches = await fetchSnapshotsInsideTransaction(matching: predicate).filter { $0.hierarchy?.id == identity }
+                let matches = try await fetchSnapshotsInsideTransaction(matching: predicate).filter { $0.hierarchy?.id == identity }
                 guard matches.count <= 1 else { throw TaskHierarchyError.invalidRelationship }
                 if let existing = matches.first { return existing }
             }
@@ -397,24 +403,37 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
                     hasTime: false
                 )
             }
-            reminder.notes = notes
+            let presentation = try hierarchy.map { try TaskHierarchyNotes.presentation($0, in: notes, previous: nil) }
+            if let presentation { reminder.notes = presentation.notes }
+            else { reminder.notes = notes }
             if let calendarIdentifier {
                 guard let calendar = eventStore.calendar(withIdentifier: calendarIdentifier),
                       calendar.allowsContentModifications else { throw ReminderStoreError.listNotFound }
                 reminder.calendar = calendar
             } else { reminder.calendar = eventStore.defaultCalendarForNewReminders() }
-            try eventStore.save(reminder, commit: true)
-            return Self.makeSnapshot(from: reminder)
+            do {
+                // Stage the native insert to obtain its ID, then durably save the relationship
+                // before committing it. A crash cannot leave a committed step without its identity.
+                try eventStore.save(reminder, commit: false)
+                if let hierarchy, let presentation {
+                    try saveHierarchy(hierarchy, presentation: presentation, content: Self.content(from: reminder))
+                }
+                try eventStore.commit()
+            } catch {
+                eventStore.reset()
+                throw error
+            }
+            return Self.snapshot(Self.content(from: reminder).snapshot, hierarchy: hierarchy)
         }
     }
 
     func fetchCompletedHierarchyReminders() async throws -> [ReminderSnapshot] {
         try await eventKitGate.run { [self] in
             // Completed steps must remain in their project after the analytics history window.
-            // ponytail: EventKit cannot predicate on our notes; scan completed reminders once
+            // EventKit cannot predicate on the local relationship store; scan completed reminders once
             // per pull, replacing this with an indexed cache only if real stores make it costly.
             let predicate = eventStore.predicateForCompletedReminders(withCompletionDateStarting: nil, ending: nil, calendars: nil)
-            return await fetchSnapshotsInsideTransaction(matching: predicate).filter { $0.hierarchy != nil }
+            return try await fetchSnapshotsInsideTransaction(matching: predicate).filter { $0.hierarchy != nil }
         }
     }
 
@@ -433,7 +452,8 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
             guard let reminder = eventStore.calendarItem(withIdentifier: reminderID) as? EKReminder else {
                 return nil
             }
-            return Self.makeSnapshot(from: reminder)
+            let content = Self.content(from: reminder)
+            return try await reconcileHierarchy(content, hierarchy: hierarchy(for: content))
         }
     }
 
@@ -449,7 +469,15 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
             }
             // Validate and merge notes before mutating the EventKit object. A malformed section
             // must not leave unrelated unsaved field changes behind in EventKit's cache.
-            let updatedNotes = try payload.hierarchy.map { try TaskHierarchyNotes.writing($0, into: reminder.notes) }
+            let content = Self.content(from: reminder)
+            let relationship = try payload.hierarchy ?? hierarchy(for: content)
+            let previous = try storedHierarchy(for: content)
+            let presentation = try relationship.map {
+                try TaskHierarchyNotes.presentation($0, in: content.notes, previous: previous)
+            }
+            if let relationship, let presentation {
+                try saveHierarchy(relationship, presentation: presentation, content: content)
+            }
 
             switch payload.dueDate {
             case .unchanged:
@@ -467,7 +495,7 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
                 Self.applyAlarmIntent(alarm, to: reminder)
             }
 
-            if let updatedNotes { reminder.notes = updatedNotes }
+            if let presentation { reminder.notes = presentation.notes }
 
             switch payload.completion {
             case .unchanged:
@@ -476,8 +504,9 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
                 reminder.isCompleted = isCompleted
             }
 
-            try eventStore.save(reminder, commit: true)
-            return Self.makeSnapshot(from: reminder)
+            do { try eventStore.save(reminder, commit: true) }
+            catch { eventStore.reset(); throw error }
+            return Self.snapshot(Self.content(from: reminder).snapshot, hierarchy: relationship)
         }
     }
 
@@ -598,25 +627,88 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
         observationSequence.current
     }
 
-    private func fetchSnapshotsInsideTransaction(matching predicate: NSPredicate) async -> [ReminderSnapshot] {
-        await withCheckedContinuation { continuation in
+    private struct Content: Sendable {
+        var snapshot: ReminderSnapshot
+        var notes: String?
+        var externalIdentifier: String?
+        var sourceIdentifier: String?
+    }
+
+    private func fetchSnapshotsInsideTransaction(matching predicate: NSPredicate) async throws -> [ReminderSnapshot] {
+        let contents: [Content] = await withCheckedContinuation { continuation in
             eventStore.fetchReminders(matching: predicate) { reminders in
                 // EventKit owns this callback queue. Copy its reference objects synchronously and
                 // resume the actor with immutable Sendable values only.
                 continuation.resume(
-                    returning: (reminders ?? []).map(Self.makeSnapshot(from:))
+                    returning: (reminders ?? []).map(Self.content(from:))
                 )
             }
         }
+        var relationships = try contents.map { try hierarchy(for: $0) }
+        let parents = Dictionary(grouping: contents.indices.filter {
+            relationships[$0] != nil
+        }, by: { relationships[$0]!.id })
+        for index in contents.indices {
+            if let parentID = relationships[index]?.parentID,
+               let matches = parents[parentID], matches.count == 1, let parent = matches.first,
+               relationships[parent]?.parentID == nil {
+                relationships[index]?.parentTitle = contents[parent].snapshot.title
+            }
+        }
+        return try contents.indices.map { try reconcileHierarchy(contents[$0], hierarchy: relationships[$0]) }
     }
 
-    private nonisolated static func makeSnapshot(from reminder: EKReminder) -> ReminderSnapshot {
+    private nonisolated func storedHierarchy(for content: Content) throws -> TaskHierarchyStore.Record? {
+        try hierarchyStore.record(for: content.snapshot.id, externalIdentifier: content.externalIdentifier,
+            calendarIdentifier: content.snapshot.listIdentifier, sourceIdentifier: content.sourceIdentifier)
+    }
+
+    private nonisolated func hierarchy(for content: Content) throws -> TaskHierarchyMetadata? {
+        try storedHierarchy(for: content)?.hierarchy ?? content.snapshot.hierarchy
+    }
+
+    private nonisolated func saveHierarchy(_ hierarchy: TaskHierarchyMetadata, presentation: TaskHierarchyNotes.Presentation,
+                               content: Content) throws {
+        guard !content.snapshot.id.isEmpty else { throw TaskHierarchyError.unavailable }
+        try hierarchyStore.stage(hierarchy, presentation: presentation, for: content.snapshot.id,
+            notes: content.notes, externalIdentifier: content.externalIdentifier,
+            calendarIdentifier: content.snapshot.listIdentifier, sourceIdentifier: content.sourceIdentifier)
+    }
+
+    /// Called under the EventKit gate, including for completed history. Preserve the legacy
+    /// block until its relationship is durably saved; failed migrations surface as sync errors.
+    private func reconcileHierarchy(_ content: Content, hierarchy: TaskHierarchyMetadata?) throws -> ReminderSnapshot {
+        guard let hierarchy else { return content.snapshot }
+        let previous = try storedHierarchy(for: content)
+        let presentation = try TaskHierarchyNotes.presentation(hierarchy, in: content.notes, previous: previous)
+        try saveHierarchy(hierarchy, presentation: presentation, content: content)
+        if presentation.notes != content.notes {
+            guard let reminder = eventStore.calendarItem(withIdentifier: content.snapshot.id) as? EKReminder else {
+                throw Self.notFoundError(reminderID: content.snapshot.id)
+            }
+            // An external edit racing the fetch must be retried, never overwritten.
+            guard reminder.notes == content.notes else { throw TaskHierarchyError.notesChanged }
+            reminder.notes = presentation.notes
+            do { try eventStore.save(reminder, commit: true) }
+            catch { eventStore.reset(); throw error }
+        }
+        return Self.snapshot(content.snapshot, hierarchy: hierarchy)
+    }
+
+    private nonisolated static func snapshot(_ value: ReminderSnapshot, hierarchy: TaskHierarchyMetadata?) -> ReminderSnapshot {
+        ReminderSnapshot(id: value.id, title: value.title, dueDate: value.dueDate,
+            dueDateHasTime: value.dueDateHasTime, reminderMinutesPrior: value.reminderMinutesPrior,
+            isCompleted: value.isCompleted, completionDate: value.completionDate,
+            listIdentifier: value.listIdentifier, listName: value.listName, hierarchy: hierarchy)
+    }
+
+    private nonisolated static func content(from reminder: EKReminder) -> Content {
         let dueDateComponents = reminder.dueDateComponents
         let dueDate = dueDateComponents.flatMap {
             Calendar.current.date(from: $0)
         }
         let hasTime = dueDateComponents?.hour != nil || dueDateComponents?.minute != nil
-        return ReminderSnapshot(
+        let snapshot = ReminderSnapshot(
             id: reminder.calendarItemIdentifier,
             title: reminder.title,
             dueDate: dueDate,
@@ -632,6 +724,9 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
             listName: reminder.calendar?.title,
             hierarchy: TaskHierarchyNotes.read(reminder.notes)
         )
+        return Content(snapshot: snapshot, notes: reminder.notes,
+            externalIdentifier: reminder.calendarItemExternalIdentifier,
+            sourceIdentifier: reminder.calendar?.source.sourceIdentifier)
     }
 
     private nonisolated static func dueDateComponents(

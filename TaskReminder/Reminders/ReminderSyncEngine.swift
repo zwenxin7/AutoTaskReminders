@@ -365,8 +365,7 @@ class ReminderSyncEngine: ObservableObject {
             let visibleTaskIDs = Set(tasks.map(\.id))
             newTasks.removeAll { !visibleTaskIDs.contains($0.id) }
             allTasks = tasks
-            if let hierarchyService = reminderService as? any ReminderHierarchyServicing,
-               tasks.contains(where: { $0.hierarchy != nil }) || !completedHierarchyTasks.isEmpty {
+            if let hierarchyService = reminderService as? any ReminderHierarchyServicing {
                 do {
                     let completed = try await hierarchyService.fetchCompletedHierarchyReminders()
                         .map { mapToTaskItem($0) }.filter(\.isCompleted)
@@ -1296,11 +1295,12 @@ extension ReminderSyncEngine {
         let linkage = TaskHierarchyMetadata(id: identity, parentID: parent.hierarchy!.id,
             order: (parent.steps.map { $0.hierarchy?.order ?? 0 }.max() ?? 0) + 1024, parentTitle: parent.title)
         let snapshot = try await service.createReminder(title: title, dueDate: nil,
-            notes: TaskHierarchyNotes.writing(linkage, into: nil), calendarIdentifier: parent.reminderListIdentifier)
+            notes: nil, calendarIdentifier: parent.reminderListIdentifier, hierarchy: linkage)
         var child = TaskHierarchyRules.inheriting(task: mapToTaskItem(snapshot), from: parent)
         child.durationMinutes = 15
         child.steps = []
-        // The Reminder already durably owns its linkage even if optional local metadata fails.
+        // The Reminder service has durably saved the local relationship before returning,
+        // even if the optional classification metadata below cannot be saved.
         publishPreparedTask(child)
         _ = updateTaskMetadata(for: child.reminderID, priority: child.priority, category: child.category,
             durationMinutes: child.durationMinutes, difficulty: child.difficulty, progress: nil, status: .pending)
