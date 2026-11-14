@@ -187,6 +187,137 @@ final class MiniProgressPresentationTests: XCTestCase {
         XCTAssertEqual(controller.activeItem(for: "spaces")?.progress, 0.2)
     }
 
+    func testSpaceRecoverySurvivesLaterApplicationDeactivationCollapse() async throws {
+        let suite = "MiniProgressSpaces.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let controller = MiniProgressController(defaults: defaults)
+        defer { controller.closeAll(); defaults.removePersistentDomain(forName: suite) }
+        _ = controller.show(title: "Full screen", id: "spaces", progress: 0.2, estimatedMinutes: 25, type: .task)
+        let model = try XCTUnwrap(controller.viewModelForTesting(id: "spaces"))
+        model.draftNote = "Preserve across Spaces"
+        controller.handleActiveSpaceChange()
+        // AppDelegate.applicationDidResignActive can collapse again during the transition.
+        controller.collapseAllToPet()
+        let bell = try petPanel()
+        let foreground = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        try await Task.sleep(nanoseconds: 250_000_000)
+        bell.orderOut(nil) // Emulate final ordering in the destination full-screen Space.
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+
+        XCTAssertTrue(bell.isVisible, "A later app-deactivation collapse must not discard every pending Space recovery")
+        XCTAssertTrue(bell.isOnActiveSpace)
+        XCTAssertFalse(bell.isKeyWindow)
+        XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, foreground)
+        XCTAssertEqual(controller.activeTimerCountForTesting, 1)
+        XCTAssertEqual(model.draftNote, "Preserve across Spaces")
+    }
+
+    func testAppSwitchRecoversHiddenBellWithoutSpaceChangeOrTakingFocus() async throws {
+        let suite = "MiniProgressAppSwitch.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let controller = MiniProgressController(defaults: defaults)
+        defer { controller.closeAll(); defaults.removePersistentDomain(forName: suite) }
+        _ = controller.show(title: "App switch", id: "switch", progress: 0.2, estimatedMinutes: 25, type: .task)
+        let model = try XCTUnwrap(controller.viewModelForTesting(id: "switch"))
+        model.draftNote = "Keep this draft"
+        controller.collapseAllToPet(animated: false)
+        let bell = try petPanel()
+        let foreground = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let key = NSApp.keyWindow
+        bell.orderOut(nil)
+
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        try await Task.sleep(nanoseconds: 250_000_000)
+        XCTAssertTrue(bell.isVisible, "Switching apps must recover the bell even when the desktop Space stays the same")
+        bell.orderOut(nil) // The new app can finish ordering windows after activation.
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+
+        XCTAssertTrue(bell.isVisible)
+        XCTAssertEqual(bell.alphaValue, 1)
+        XCTAssertTrue(bell.isOnActiveSpace)
+        XCTAssertFalse(bell.isKeyWindow)
+        XCTAssertTrue(NSApp.keyWindow === key)
+        XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, foreground)
+        XCTAssertEqual(controller.activeTimerCountForTesting, 1)
+        XCTAssertEqual(controller.activeItem(for: "switch")?.progress, 0.2)
+        XCTAssertEqual(model.draftNote, "Keep this draft")
+    }
+
+    func testAppSwitchRecoveryRespectsNewerSelectorAndExpandedDrafts() async throws {
+        let suite = "MiniProgressAppSwitch.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let controller = MiniProgressController(defaults: defaults)
+        defer { controller.closeAll(); defaults.removePersistentDomain(forName: suite) }
+        for id in ["first", "second"] {
+            _ = controller.show(title: id, id: id, progress: 0.2, estimatedMinutes: 25, type: .task)
+        }
+        controller.collapseAllToPet(animated: false)
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        controller.showPetSelector()
+        let bell = try petPanel()
+        try await Task.sleep(nanoseconds: 1_200_000_000)
+        XCTAssertTrue(controller.isPetSelectorVisibleForTesting)
+        XCTAssertEqual(bell.frame.size, MiniProgressLayout.petSelectorSize(taskCount: 2))
+
+        controller.collapseAllToPet(animated: false)
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        controller.restoreTask(id: "first")
+        let expanded = try panel(controller, id: "first")
+        let model = try XCTUnwrap(controller.viewModelForTesting(id: "first"))
+        model.draftNote = "Still editing"
+        model.draftProgress = 0.45
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        try await Task.sleep(nanoseconds: 1_200_000_000)
+        XCTAssertEqual(controller.visibleTaskIDForTesting, "first")
+        XCTAssertTrue(expanded.isVisible)
+        XCTAssertEqual(expanded.alphaValue, 1)
+        XCTAssertEqual(expanded.frame.size, MiniProgressLayout.expandedSize)
+        XCTAssertFalse(bell.isVisible)
+        XCTAssertEqual(model.draftNote, "Still editing")
+        XCTAssertEqual(model.draftProgress, 0.45)
+        XCTAssertEqual(controller.activeTimerCountForTesting, 2)
+    }
+
+    func testAppSwitchRecoveryCannotReopenClosedSession() async throws {
+        let suite = "MiniProgressAppSwitch.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let controller = MiniProgressController(defaults: defaults)
+        defer { controller.closeAll(); defaults.removePersistentDomain(forName: suite) }
+        _ = controller.show(title: "Close", id: "close", progress: 0.2, estimatedMinutes: 25, type: .task)
+        controller.collapseAllToPet(animated: false)
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        controller.closeAll()
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        try await Task.sleep(nanoseconds: 1_200_000_000)
+        XCTAssertFalse(controller.isPetVisibleForTesting)
+        XCTAssertNil(controller.visibleTaskIDForTesting)
+        XCTAssertEqual(controller.activeTimerCountForTesting, 0)
+    }
+
+    func testAppSwitchRecoveryWaitsForWakeBeforeRestoringHiddenBell() async throws {
+        let suite = "MiniProgressAppSwitch.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let controller = MiniProgressController(defaults: defaults)
+        defer { controller.closeAll(); defaults.removePersistentDomain(forName: suite) }
+        _ = controller.show(title: "Sleep", id: "sleep", progress: 0.2, estimatedMinutes: 25, type: .task)
+        controller.collapseAllToPet(animated: false)
+        let bell = try petPanel()
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        controller.prepareForSleep()
+        bell.orderOut(nil)
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        try await Task.sleep(nanoseconds: 1_200_000_000)
+        XCTAssertFalse(bell.isVisible)
+        XCTAssertEqual(controller.activeTimerCountForTesting, 0)
+
+        controller.resumeAfterWake()
+        bell.orderOut(nil)
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        try await Task.sleep(nanoseconds: 250_000_000)
+        XCTAssertTrue(bell.isVisible)
+        XCTAssertEqual(controller.activeTimerCountForTesting, 1)
+    }
+
     func testSpaceRecoveryCannotReopenClosedSessions() async throws {
         let suite = "MiniProgressSpaces.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

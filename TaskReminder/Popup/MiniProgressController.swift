@@ -85,6 +85,7 @@ class MiniProgressController: NSObject, ObservableObject {
     static let shared = MiniProgressController()
     private let defaults: UserDefaults
     private let recoveryKey = "miniProgressRecoveryRecords"
+    private var applicationObserver: NSObjectProtocol?
     @Published private(set) var recoveryRecords: [MiniProgressRecoveryRecord] = []
     @Published private(set) var activeItems: [MiniProgressItem] = []
 
@@ -94,6 +95,17 @@ class MiniProgressController: NSObject, ObservableObject {
         if let data = defaults.data(forKey: recoveryKey),
            let records = try? JSONDecoder().decode([MiniProgressRecoveryRecord].self, from: data) {
             recoveryRecords = records
+        }
+        applicationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.recoverCollapsedBell()
+        }
+    }
+
+    deinit {
+        if let applicationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(applicationObserver)
         }
     }
 
@@ -647,6 +659,9 @@ class MiniProgressController: NSObject, ObservableObject {
                 }
             }
         }
+        // A later application-deactivation collapse supersedes Space recovery too;
+        // the new presentation must own its own retries instead of only cancelling them.
+        recoverCollapsedBell()
     }
 
     /// Opens the shared selector only in response to a user click. Showing the passive pet itself
@@ -731,13 +746,18 @@ class MiniProgressController: NSObject, ObservableObject {
         // AppKit is already animating the Space transition. A second window animation
         // can leave the panel ordered behind the destination Space.
         collapseAllToPet(animated: false)
+    }
+
+    private func recoverCollapsedBell() {
+        guard !miniItems.isEmpty, !timers.isEmpty, visibleTaskID == nil,
+              !petViewModel.isSelectorVisible else { return }
         let generation = presentationGeneration
-        // The notification can precede the final window ordering. Reassert the passive
-        // bell after the transition, without activating the app or making it key.
-        for delay in [0.15, 0.5, 1.0] {
+        // App activation can hide the bell without a Space change. Window ordering may
+        // also finish after either notification; restore only the passive presentation.
+        for delay in [0.0, 0.15, 0.5, 1.0] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 guard let self, self.presentationGeneration == generation,
-                      !self.miniItems.isEmpty, self.visibleTaskID == nil,
+                      !self.miniItems.isEmpty, !self.timers.isEmpty, self.visibleTaskID == nil,
                       !self.petViewModel.isSelectorVisible,
                       let panel = self.petPanel else { return }
                 panel.collectionBehavior = MiniProgressWindowPolicy.collectionBehavior
