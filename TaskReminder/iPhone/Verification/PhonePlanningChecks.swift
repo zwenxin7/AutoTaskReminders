@@ -23,6 +23,23 @@ enum PhonePlanningChecks {
         precondition(ref.match(among: [(1, movedList)]) == 1)
         precondition(ref.match(among: [(1, movedList), (2, ref)]) == 2)
 
+        let timing = PhonePlanTime(start: start, minutes: 30)
+        let beforeDrag = LocalPhonePlan(id: "scheduled", localTaskID: "local", reference: nil, time: timing)
+        let afterReminderSync = LocalPhonePlan(id: "scheduled", localTaskID: "local", reference: ref, time: timing)
+        precondition(afterReminderSync.matchesSchedule(of: beforeDrag))
+        var resized = beforeDrag
+        resized.time = PhonePlanTime(start: timing.start, minutes: 60)
+        let saved = afterReminderSync.applyingSchedule(from: resized)
+        precondition(saved.time.start == timing.start && saved.time.minutes == 60 && saved.sharing?.task == ref)
+        // A second write from the same gesture snapshot must not move the resized block.
+        precondition(!saved.matchesSchedule(of: beforeDrag))
+        let renamed = LocalPhonePlan(id: saved.id, localTaskID: "local", reference: movedList, time: saved.time)
+        precondition(renamed.matchesSchedule(of: saved))
+        let undone = renamed.applyingSchedule(from: afterReminderSync)
+        precondition(undone.time == timing && undone.reference == movedList)
+        let replacedTask = LocalPhonePlan(id: saved.id, localTaskID: "local", reference: PhoneTaskReference(externalID: "other", listName: "School"), time: saved.time)
+        precondition(!replacedTask.matchesSchedule(of: saved))
+
         let plan = SharedPhonePlan(id: "one", task: ref, time: PhonePlanTime(start: start, minutes: 45), finished: false)
         let other = SharedPhonePlan(id: "two", task: ref, time: PhonePlanTime(start: start, minutes: 30), finished: false)
         var phone = PhonePlanReplica()

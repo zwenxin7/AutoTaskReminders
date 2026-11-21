@@ -236,23 +236,35 @@ struct PhoneDayView: View {
     @ViewBuilder private func tileBody(_ tile: Tile, height: CGFloat) -> some View {
         if let plan = tile.plan {
             let movable = !plan.finished && store.session?.blockID != plan.id
-            Button { precise = plan } label: {
-                tileLabel(tile, height: height)
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint(movable ? "Opens precise editing. Drag the block to move it." : "Opens plan details")
-            .overlay(alignment: .bottom) {
-                if movable && height >= 12 {
-                    Capsule().fill(.blue.opacity(0.65)).frame(width: 22, height: 2)
-                        .frame(maxWidth: .infinity).frame(height: min(13, height))
+            let gripHeight = movable ? min(13, height * 0.4) : 0
+            VStack(spacing: 0) {
+                Button { precise = plan } label: {
+                    Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(tile.title)
+                .accessibilityValue("\(plan.time.start.formatted(date: .omitted, time: .shortened)), \(plan.time.minutes) minutes")
+                .accessibilityHint(movable ? "Opens precise editing. Drag the block to move it or its bottom edge to resize it." : "Opens plan details")
+                .simultaneousGesture(gesture(.block(plan, resize: false)), isEnabled: movable)
+                // A sibling hit area keeps this drag out of the move gesture's view.
+                if movable {
+                    Color.clear
+                        .overlay {
+                            Capsule().fill(.blue.opacity(0.65)).frame(width: 22, height: 2)
+                                .allowsHitTesting(false)
+                        }
+                        .frame(height: gripHeight)
                         .contentShape(Rectangle())
                         .highPriorityGesture(gesture(.block(plan, resize: true)))
                         .accessibilityHidden(true)
                 }
             }
-            .simultaneousGesture(gesture(.block(plan, resize: false)), isEnabled: movable)
+            .background { tileLabel(tile, height: height).allowsHitTesting(false).accessibilityHidden(true) }
+            .modifier(PhoneTimelineTileStyle(isEvent: false))
         } else {
             tileLabel(tile, height: height)
+                .modifier(PhoneTimelineTileStyle(isEvent: true))
                 .allowsHitTesting(false)
         }
     }
@@ -267,11 +279,6 @@ struct PhoneDayView: View {
         }
         .padding(.horizontal, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .background(tile.plan == nil ? Color.secondary.opacity(0.13) : Color.blue.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
-        .overlay(alignment: .leading) {
-            Capsule().fill(tile.plan == nil ? Color.secondary.opacity(0.5) : .blue).frame(width: 2)
-        }
-        .clipped()
     }
 
     private var deadlines: some View {
@@ -401,6 +408,20 @@ struct PhoneDayView: View {
             try store.add(task, at: time)
             selectedTask = nil
         }
+    }
+}
+
+private struct PhoneTimelineTileStyle: ViewModifier {
+    let isEvent: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .background(isEvent ? Color.secondary.opacity(0.13) : Color.blue.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
+            .overlay(alignment: .leading) {
+                Capsule().fill(isEvent ? Color.secondary.opacity(0.5) : .blue).frame(width: 2)
+                    .allowsHitTesting(false)
+            }
+            .clipped()
     }
 }
 

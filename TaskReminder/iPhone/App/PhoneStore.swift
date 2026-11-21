@@ -54,19 +54,6 @@ struct PhoneTaskDetails: Codable, Equatable {
     var estimate: Int { steps.isEmpty ? minutes : steps.reduce(0) { $0 + $1.minutes } }
 }
 
-struct LocalPhonePlan: Codable, Equatable, Identifiable {
-    let id: String
-    let localTaskID: String?
-    let reference: PhoneTaskReference?
-    var time: PhonePlanTime
-    var finished = false
-    var snoozedUntil: Date?
-
-    var sharing: SharedPhonePlan? {
-        reference.map { SharedPhonePlan(id: id, task: $0, time: time, finished: finished) }
-    }
-}
-
 struct PhoneCalendarItem: Identifiable {
     let id: String
     let title: String
@@ -506,21 +493,31 @@ final class PhoneStore: ObservableObject {
         undoChange = nil
     }
 
-    private func replace(_ before: LocalPhonePlan?, with after: LocalPhonePlan?, isUndo: Bool = false) throws {
-        guard let id = before?.id ?? after?.id else { return }
-        guard data.plans[id] == before else { throw Failure.stalePlan }
-        guard session?.blockID != id, before?.finished != true else { throw Failure.busy }
+    private func replace(_ before: LocalPhonePlan?, with proposed: LocalPhonePlan?, isUndo: Bool = false) throws {
+        guard let id = before?.id ?? proposed?.id else { return }
+        let current = data.plans[id]
+        let after: LocalPhonePlan?
+        if let before {
+            guard let current, current.matchesSchedule(of: before) else { throw Failure.stalePlan }
+            // Keep any new EventKit binding added since this edit or drag began.
+            after = proposed.map { current.applyingSchedule(from: $0) }
+        } else {
+            guard current == nil else { throw Failure.stalePlan }
+            after = proposed
+        }
+        guard session?.blockID != id, current?.finished != true else { throw Failure.busy }
         if let after {
-            let unchangedStart = before?.time.start == after.time.start
-            let validTime = unchangedStart ? after.time.end > Date() : after.time.start >= Date()
+            let now = Date()
+            let unchangedStart = current?.time.start == after.time.start
+            let validTime = unchangedStart ? after.time.end > now : after.time.start >= now
             guard after.time.isValid(calendar: .autoupdatingCurrent), validTime || isUndo else { throw Failure.invalidTime }
         }
         try commit { state in
             state.plans[id] = after
             if let shared = after?.sharing { state.replica.edit(id, .plan(shared)) }
-            else if before?.reference != nil { state.replica.edit(id, .deleted) }
+            else if current?.reference != nil { state.replica.edit(id, .deleted) }
         }
-        if !isUndo { undoChange = (before, after) }
+        if !isUndo { undoChange = (current, after) }
         updateNotifications()
         requestCloudSync()
     }

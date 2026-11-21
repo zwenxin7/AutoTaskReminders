@@ -52,6 +52,39 @@ struct SharedPhonePlan: Codable, Equatable, Identifiable, Sendable {
     var finished: Bool
 }
 
+struct LocalPhonePlan: Codable, Equatable, Identifiable {
+    let id: String
+    let localTaskID: String?
+    let reference: PhoneTaskReference?
+    var time: PhonePlanTime
+    var finished = false
+    var snoozedUntil: Date?
+
+    var sharing: SharedPhonePlan? {
+        reference.map { SharedPhonePlan(id: id, task: $0, time: time, finished: finished) }
+    }
+
+    /// Compare the edited fields and the task binding, ignoring a newly resolved
+    /// native ID or a list rename while a user is editing the same plan.
+    func matchesSchedule(of earlier: Self) -> Bool {
+        guard id == earlier.id, time == earlier.time, finished == earlier.finished,
+              snoozedUntil == earlier.snoozedUntil else { return false }
+        // If both server IDs are known, never retarget an edit to a different reminder.
+        if let reference, let prior = earlier.reference {
+            return reference.externalID == prior.externalID &&
+                (reference.listName == prior.listName || (localTaskID != nil && localTaskID == earlier.localTaskID))
+        }
+        return localTaskID != nil && localTaskID == earlier.localTaskID
+    }
+
+    func applyingSchedule(from edited: Self) -> Self {
+        var result = self
+        result.time = edited.time
+        result.snoozedUntil = edited.snoozedUntil
+        return result
+    }
+}
+
 struct PhonePlanReplica: Codable, Equatable, Sendable {
     enum Entry: Codable, Equatable, Sendable {
         case plan(SharedPhonePlan)
