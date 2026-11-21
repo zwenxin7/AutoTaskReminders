@@ -44,6 +44,8 @@ enum PhoneAlarms {
     private struct Metadata: AlarmMetadata {}
     private static let titlesKey = "plannedAlarmTitles.v1"
 
+    static var permission: AlarmManager.AuthorizationState { AlarmManager.shared.authorizationState }
+
     static func authorize() async throws -> Bool {
         try await AlarmManager.shared.requestAuthorization() == .authorized
     }

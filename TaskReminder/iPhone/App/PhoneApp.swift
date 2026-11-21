@@ -80,15 +80,35 @@ final class PhoneAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
 
 struct PhoneWorkspace: View {
     @ObservedObject var store: PhoneStore
+    @AppStorage("didReviewPhonePermissions.v1") private var didReviewPermissions = false
+    @State private var showPermissionSetup = false
+
+    private var shouldOfferSetup: Bool {
+        !didReviewPermissions && store.needsPermissionSetup && store.session == nil &&
+            store.route == nil && !store.showFocus && store.errorMessage == nil
+    }
 
     var body: some View {
         TabView {
-            PhoneDayView(store: store)
+            PhoneDayView(store: store, openPermissionSetup: openPermissionSetup)
                 .safeAreaInset(edge: .bottom, spacing: 0) { mini }
                 .tabItem { Label("Plan", systemImage: "calendar") }
-            PhoneTasksView(store: store)
+            PhoneTasksView(store: store, openPermissionSetup: openPermissionSetup)
                 .safeAreaInset(edge: .bottom, spacing: 0) { mini }
                 .tabItem { Label("Tasks", systemImage: "checklist") }
+        }
+        .onChange(of: shouldOfferSetup, initial: true) { _, offer in
+            if offer { openPermissionSetup() }
+        }
+        .sheet(isPresented: $showPermissionSetup) {
+            NavigationStack {
+                PhonePermissionGuide(store: store)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showPermissionSetup = false }
+                        }
+                    }
+            }
         }
         .fullScreenCover(isPresented: Binding(
             get: { store.showFocus || store.route != nil },
@@ -100,6 +120,11 @@ struct PhoneWorkspace: View {
                                                      set: { if !$0 { store.errorMessage = nil } })) {
             Button("OK", role: .cancel) { store.errorMessage = nil }
         } message: { Text(store.errorMessage ?? "") }
+    }
+
+    private func openPermissionSetup() {
+        didReviewPermissions = true
+        showPermissionSetup = true
     }
 
     @ViewBuilder private var mini: some View {

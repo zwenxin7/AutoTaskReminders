@@ -5,6 +5,14 @@ import Foundation
 import SwiftUI
 import UserNotifications
 
+enum PhonePermission: CaseIterable {
+    case reminders, calendar, notifications, alarms
+}
+
+enum PhonePermissionState: Equatable {
+    case checking, request, settings, enableInApp, enabled, restricted, unsupported
+}
+
 struct PhoneTask: Identifiable, Equatable {
     let id: String
     let reference: PhoneTaskReference?
@@ -105,6 +113,7 @@ final class PhoneStore: ObservableObject {
     @Published private(set) var lists: [(id: String, title: String)] = []
     @Published private(set) var remindersAccess = false
     @Published private(set) var calendarAccess = false
+    @Published private(set) var permissions: [PhonePermission: PhonePermissionState] = [:]
     @Published private(set) var cloudStatus: String?
     @Published private(set) var notificationStatus: String?
     @Published var errorMessage: String?
@@ -115,6 +124,7 @@ final class PhoneStore: ObservableObject {
     private let file: URL
     private var canWrite = true
     private var refreshNumber = 0
+    private var permissionCheck = 0
     private var hasReminderSnapshot = false
     private var cloudRunning = false
     private var cloudRequested = false
@@ -166,39 +176,87 @@ final class PhoneStore: ObservableObject {
         data = next
     }
 
-    func connectReminders() async {
-        do { _ = try await events.requestFullAccessToReminders(); await refreshReminders() }
-        catch { errorMessage = error.localizedDescription }
-    }
-
-    func connectCalendar() async {
-        do { calendarAccess = try await events.requestFullAccessToEvents() }
-        catch { errorMessage = error.localizedDescription }
-    }
-
-    func setProminentAlarms(_ enabled: Bool) async {
-        guard #available(iOS 26, *) else { return }
-        if enabled {
-            do {
-                guard try await PhoneAlarms.authorize() else {
-                    errorMessage = "Allow Alarms in system settings to use prominent plan reminders."
-                    return
-                }
-            } catch {
-                errorMessage = error.localizedDescription
-                return
-            }
+    var needsPermissionSetup: Bool {
+        permissions[.notifications] != nil && permissions.values.contains {
+            $0 == .request || $0 == .settings || $0 == .enableInApp
         }
-        prominentAlarms = enabled
-        UserDefaults.standard.set(enabled, forKey: "plannedSystemAlarms")
-        updateNotifications()
     }
 
-    func connectNotifications() async {
-        do {
+    func permissionState(_ permission: PhonePermission) -> PhonePermissionState {
+        permissions[permission] ?? .checking
+    }
+
+    private func eventPermission(_ entity: EKEntityType) -> PhonePermissionState {
+        switch EKEventStore.authorizationStatus(for: entity) {
+        case .fullAccess: return .enabled
+        case .notDetermined, .writeOnly: return .request
+        case .restricted: return .restricted
+        case .denied: return .settings
+        @unknown default: return .settings
+        }
+    }
+
+    func refreshPermissionSettings() async {
+        permissionCheck += 1
+        let check = permissionCheck
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        guard check == permissionCheck else { return }
+        var next: [PhonePermission: PhonePermissionState] = [
+            .reminders: eventPermission(.reminder),
+            .calendar: eventPermission(.event)
+        ]
+        switch settings.authorizationStatus {
+        case .authorized, .ephemeral: next[.notifications] = .enabled
+        case .notDetermined: next[.notifications] = .request
+        case .denied, .provisional: next[.notifications] = .settings
+        @unknown default: next[.notifications] = .settings
+        }
+        next[.alarms] = alarmPermission()
+        if next != permissions { permissions = next }
+        calendarAccess = next[.calendar] == .enabled
+    }
+
+    private func alarmPermission() -> PhonePermissionState {
+        guard #available(iOS 26, *) else { return .unsupported }
+        switch PhoneAlarms.permission {
+        case .authorized: return prominentAlarms ? .enabled : .enableInApp
+        case .notDetermined: return .request
+        case .denied: return .settings
+        @unknown default: return .settings
+        }
+    }
+
+    func requestPermission(_ permission: PhonePermission) async throws {
+        let state = permissionState(permission)
+        guard state == .request || state == .enableInApp else { return }
+        switch permission {
+        case .reminders:
+            _ = try await events.requestFullAccessToReminders()
+            await refreshReminders()
+        case .calendar:
+            _ = try await events.requestFullAccessToEvents()
+        case .notifications:
             _ = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
             updateNotifications()
-        } catch { errorMessage = error.localizedDescription }
+        case .alarms:
+            if #available(iOS 26, *) {
+                if state == .enableInApp {
+                    setProminentAlarms(true)
+                } else if try await PhoneAlarms.authorize() {
+                    setProminentAlarms(true)
+                }
+            }
+        }
+        await refreshPermissionSettings()
+    }
+
+    /// Record the explicit choice to use prominent alarms. AlarmKit itself still
+    /// requires authorization before the scheduler will deliver any alarms.
+    func setProminentAlarms(_ enabled: Bool) {
+        prominentAlarms = enabled
+        UserDefaults.standard.set(enabled, forKey: "plannedSystemAlarms")
+        permissions[.alarms] = alarmPermission()
+        updateNotifications()
     }
 
     func refreshReminders() async {
@@ -544,6 +602,7 @@ final class PhoneStore: ObservableObject {
 
     func becomeActive() async {
         await refreshReminders()
+        await refreshPermissionSettings()
         updateSessionSurfaces()
         requestCloudSync()
     }

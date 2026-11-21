@@ -3,6 +3,7 @@ import SwiftUI
 
 struct PhoneTasksView: View {
     @ObservedObject var store: PhoneStore
+    let openPermissionSetup: () -> Void
     @State private var search = ""
     @State private var listID = ""
     @State private var completed = false
@@ -52,7 +53,7 @@ struct PhoneTasksView: View {
                     } description: {
                         Text("Connect your Reminders lists to see and plan your tasks.")
                     } actions: {
-                        Button("Connect Reminders") { Task { await store.connectReminders() } }
+                        Button("Set Up Permissions", action: openPermissionSetup)
                             .buttonStyle(.borderedProminent)
                     }
                 }
@@ -173,23 +174,9 @@ struct PhoneSettingsView: View {
         NavigationStack {
             Form {
                 Section("Permissions") {
-                    if !store.remindersAccess {
-                        Button("Connect Apple Reminders") { Task { await store.connectReminders() } }
-                    }
-                    if !store.calendarAccess {
-                        Button("Show Apple Calendar events") { Task { await store.connectCalendar() } }
-                    }
+                    NavigationLink("Set Up Permissions") { PhonePermissionGuide(store: store) }
                     if let status = store.notificationStatus {
                         Text(status).font(.footnote).foregroundStyle(.secondary)
-                        Button("Enable notifications") { Task { await store.connectNotifications() } }
-                    }
-                    if #available(iOS 26, *) {
-                        Toggle("Prominent system alarms", isOn: Binding(get: { store.prominentAlarms }, set: { enabled in
-                            Task { await store.setProminentAlarms(enabled) }
-                        }))
-                    }
-                    if let url = URL(string: UIApplication.openSettingsURLString) {
-                        Link("System settings", destination: url)
                     }
                 }
                 Section("Sync with Mac") {
@@ -223,6 +210,137 @@ struct PhoneSettingsView: View {
         case .deleted: return "Removed"
         case let .plan(plan):
             return plan.time.start.formatted(date: .abbreviated, time: .shortened) + " · \(plan.time.minutes) min"
+        }
+    }
+}
+struct PhonePermissionGuide: View {
+    @ObservedObject var store: PhoneStore
+    @Environment(\.openURL) private var openURL
+    @State private var working: PhonePermission?
+    @State private var failure: String?
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(PhonePermission.allCases, id: \.self) { permission in
+                    step(permission)
+                }
+            } header: {
+                Text("Choose what to enable")
+            } footer: {
+                Text("You can return here anytime from Plan settings.")
+            }
+
+            if let failure { Text(failure).foregroundStyle(.red) }
+        }
+        .navigationTitle("Permission Setup")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await store.refreshPermissionSettings() }
+    }
+
+    private func step(_ permission: PhonePermission) -> some View {
+        let state = store.permissionState(permission)
+        return VStack(alignment: .leading, spacing: 6) {
+            Label(permission.title, systemImage: state == .enabled ? "checkmark.circle.fill" : permission.symbol)
+                .font(.subheadline.weight(.semibold))
+            Text(permission.detail)
+                .font(.footnote).foregroundStyle(.secondary)
+            switch state {
+            case .checking:
+                ProgressView().controlSize(.small).accessibilityLabel("Checking permission")
+            case .request, .enableInApp:
+                Button(permission.enableTitle) { request(permission) }
+                    .disabled(working != nil)
+            case .settings:
+                Text(permission.settingsHint).font(.footnote).foregroundStyle(.secondary)
+                Button("Open Settings") { goToSettings(for: permission) }
+                    .disabled(working != nil)
+            case .enabled:
+                Text("Enabled").font(.footnote).foregroundStyle(.secondary)
+            case .restricted:
+                Text("Restricted by iOS").font(.footnote).foregroundStyle(.secondary)
+            case .unsupported:
+                Text("Requires iOS 26 or later").font(.footnote).foregroundStyle(.secondary)
+            }
+            if permission == .alarms, store.prominentAlarms, state == .enabled || state == .settings {
+                Button("Turn Off Prominent Alarms") { store.setProminentAlarms(false) }
+                    .disabled(working != nil)
+            }
+        }
+        .padding(.vertical, 3)
+    }
+
+    private func request(_ permission: PhonePermission) {
+        guard working == nil else { return }
+        working = permission
+        failure = nil
+        Task {
+            defer { working = nil }
+            do { try await store.requestPermission(permission) }
+            catch {
+                failure = error.localizedDescription
+                await store.refreshPermissionSettings()
+            }
+        }
+    }
+
+    private func goToSettings(for permission: PhonePermission) {
+        let target = permission == .notifications ? UIApplication.openNotificationSettingsURLString : UIApplication.openSettingsURLString
+        guard let url = URL(string: target) else { return }
+        failure = nil
+        openURL(url) { accepted in
+            if accepted {
+                if permission == .alarms { store.setProminentAlarms(true) }
+            } else {
+                failure = "Open Settings → Apps → TaskReminder to change this permission."
+            }
+        }
+    }
+}
+
+private extension PhonePermission {
+    var title: LocalizedStringKey {
+        switch self {
+        case .reminders: "Apple Reminders"
+        case .calendar: "Apple Calendar"
+        case .notifications: "Standard Notifications"
+        case .alarms: "Prominent System Alarms"
+        }
+    }
+
+    var detail: LocalizedStringKey {
+        switch self {
+        case .reminders: "Read and edit the tasks you want to plan."
+        case .calendar: "Show Apple Calendar events alongside your plans."
+        case .notifications: "Get regular alerts for planned blocks and completed focus timers."
+        case .alarms: "Ring a system alarm at the start of planned blocks. It can sound in Silent mode and Focus."
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .reminders: "checklist"
+        case .calendar: "calendar"
+        case .notifications: "bell"
+        case .alarms: "alarm"
+        }
+    }
+
+    var enableTitle: LocalizedStringKey {
+        switch self {
+        case .reminders: "Connect Apple Reminders"
+        case .calendar: "Show Apple Calendar Events"
+        case .notifications: "Enable Notifications"
+        case .alarms: "Enable Prominent System Alarms"
+        }
+    }
+
+    var settingsHint: LocalizedStringKey {
+        switch self {
+        case .reminders: "Under Reminders, select Full Access."
+        case .calendar: "Under Calendars, select Full Access."
+        case .notifications: "Turn on Allow Notifications."
+        case .alarms: "Turn on Alarms for TaskReminder in iOS Settings."
         }
     }
 }

@@ -3,6 +3,7 @@ import SwiftUI
 
 struct PhoneDayView: View {
     @ObservedObject var store: PhoneStore
+    let openPermissionSetup: () -> Void
     @State private var date = Date()
     @State private var drawer = false
     @State private var precise: LocalPhonePlan?
@@ -94,7 +95,7 @@ struct PhoneDayView: View {
     }
 
     private var reminderAccess: some View {
-        Button("Connect Apple Reminders") { Task { await store.connectReminders() } }
+        Button("Set Up Permissions", action: openPermissionSetup)
             .buttonStyle(.borderedProminent).padding(10)
     }
 
