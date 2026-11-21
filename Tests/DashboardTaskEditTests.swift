@@ -222,6 +222,58 @@ final class DashboardTaskEditTests: XCTestCase {
         XCTAssertTrue(engine.allTasks.isEmpty, "An old external snapshot must not resurrect the completed task")
     }
 
+    func testReminderProgressDraftKeepsSyncedDeadlineAndOnlyQueuesExplicitScheduleChanges() async throws {
+        let stack = CoreDataStack(configuration: .inMemory())
+        try await stack.prepare()
+        let original = TaskItem(
+            id: "popup-progress", reminderID: "popup-progress",
+            dueDate: date(15, hour: 18), dueDateHasTime: true, reminderMinutesPrior: 15
+        )
+        var latest = original
+        latest.dueDate = date(16, hour: 19)
+        latest.reminderMinutesPrior = 30
+        let service = TaskEditReminderService(snapshot: ReminderSnapshot(
+            id: latest.id, title: latest.title, dueDate: latest.dueDate, dueDateHasTime: true,
+            reminderMinutesPrior: 30, isCompleted: false, completionDate: nil,
+            listIdentifier: nil, listName: nil
+        ))
+        let outbox = SyncOperationStore(context: stack.viewContext)
+        let reconciler = ExternalSyncReconciler(
+            operationStoreProvider: { outbox }, reminderService: service, reminderDeleter: service,
+            calendarService: TaskEditCalendarService(), reminderModeProvider: { .shadow }
+        )
+        defer { reconciler.stop() }
+        let engine = ReminderSyncEngine(
+            reminderService: service, persistenceContext: stack.viewContext,
+            reminderSyncModeProvider: { .shadow }, reconcilerProvider: { reconciler }
+        )
+        engine.allTasks = [latest]
+        var draft = TaskFieldDraft(original)
+        draft.edited.progress = 0.4
+
+        XCTAssertTrue(engine.updateTask(draft.merging(into: latest)))
+        XCTAssertEqual(engine.allTasks.first?.dueDate, latest.dueDate)
+        XCTAssertEqual(engine.allTasks.first?.reminderMinutesPrior, 30)
+        XCTAssertEqual(engine.allTasks.first?.progress, 0.4)
+        let key = SyncOperationKey.reminderState(latest.reminderID)
+        guard case .reminderState(let progress) = try outbox.fetch(coalescingKey: key)?.payload else {
+            return XCTFail("Expected Reminder state")
+        }
+        XCTAssertEqual(progress.dueDate, .unchanged)
+        XCTAssertNil(progress.alarm)
+
+        draft.edited.dueDate = date(17, hour: 20)
+        XCTAssertTrue(engine.updateTask(draft.merging(into: latest)))
+        var afterEdit = try XCTUnwrap(engine.allTasks.first)
+        afterEdit.progress = 0.5
+        XCTAssertTrue(engine.updateTask(afterEdit))
+        guard case .reminderState(let combined) = try outbox.fetch(coalescingKey: key)?.payload else {
+            return XCTFail("Expected coalesced Reminder state")
+        }
+        XCTAssertEqual(combined.dueDate, .set(date(17, hour: 20)))
+        XCTAssertEqual(combined.alarm, .set(minutesPrior: 30))
+    }
+
     func testCollapsingEditedTaskPublishesFreshDeadlineSnapshotAndSurvivesStaleExternalSync() async throws {
         let stack = CoreDataStack(configuration: .inMemory())
         try await stack.prepare()

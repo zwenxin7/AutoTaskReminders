@@ -438,7 +438,7 @@ class ReminderSyncEngine: ObservableObject {
                 let task = allTasks.first { $0.reminderID == payload.reminderID }
                     ?? completedHierarchyTasks.first { $0.reminderID == payload.reminderID }
                     ?? TaskItem(id: payload.reminderID, reminderID: payload.reminderID)
-                enqueueShadowWrite(operation: operation, task: task, completesReminder: false)
+                enqueueShadowWrite(operation: operation, task: task)
             }
         }
         requestSync(reason: .manual)
@@ -747,11 +747,7 @@ class ReminderSyncEngine: ObservableObject {
         case .legacy, .active:
             reconciler.requestReminderReconcile()
         case .shadow:
-            enqueueShadowWrite(
-                operation: operation,
-                task: updatedTask,
-                completesReminder: isCompleted
-            )
+            enqueueShadowWrite(operation: operation, task: updatedTask)
         }
         return true
     }
@@ -762,37 +758,38 @@ class ReminderSyncEngine: ObservableObject {
         completionCorrelationID: UUID?
     ) throws -> SyncOperationRecord {
         let key = SyncOperationKey.reminderState(task.reminderID)
+        let previous: ReminderStateSyncPayload?
+        if let record = try syncOperationStore.fetch(coalescingKey: key),
+           case .reminderState(let payload) = record.payload {
+            previous = payload
+        } else {
+            previous = nil
+        }
         var completion: ReminderCompletionIntent = isCompleted
             ? .set(isCompleted: true, completionDate: nil)
             : .unchanged
         var correlationID = completionCorrelationID
         let existingTask = allTasks.first { $0.reminderID == task.reminderID }
-        var alarm: ReminderAlarmIntent? = existingTask?.reminderMinutesPrior == task.reminderMinutesPrior &&
-            existingTask?.dueDateHasTime == task.dueDateHasTime
-            ? nil
-            : task.reminderMinutesPrior.map(ReminderAlarmIntent.set(minutesPrior:)) ?? .clear
+        let changesDeadline = existingTask == nil || existingTask?.dueDate != task.dueDate ||
+            existingTask?.dueDateHasTime != task.dueDateHasTime
+        let changesAlarm = changesDeadline || existingTask?.reminderMinutesPrior != task.reminderMinutesPrior
+        let alarm = changesAlarm
+            ? task.reminderMinutesPrior.map(ReminderAlarmIntent.set(minutesPrior:)) ?? .clear
+            : previous?.alarm
 
         // A later metadata/progress edit must not erase a completion that is still pending.
-        if !isCompleted,
-           let existing = try syncOperationStore.fetch(coalescingKey: key),
-           case .reminderState(let existingPayload) = existing.payload,
-           case .set = existingPayload.completion {
-            completion = existingPayload.completion
-            correlationID = existingPayload.completionCorrelationID
-        }
-        if alarm == nil,
-           let existing = try syncOperationStore.fetch(coalescingKey: key),
-           case .reminderState(let existingPayload) = existing.payload {
-            alarm = existingPayload.alarm
+        if !isCompleted, let previous, case .set = previous.completion {
+            completion = previous.completion
+            correlationID = previous.completionCorrelationID
         }
 
-        let dueDateIntent: ReminderDueDateIntent = task.dueDate.map {
-            .set($0)
-        } ?? .clear
+        let dueDateIntent: ReminderDueDateIntent = changesDeadline
+            ? task.dueDate.map(ReminderDueDateIntent.set) ?? .clear
+            : previous?.dueDate ?? .unchanged
         let payload = ReminderStateSyncPayload(
             reminderID: task.reminderID,
             dueDate: dueDateIntent,
-            dueDateHasTime: task.dueDate != nil && task.dueDateHasTime,
+            dueDateHasTime: changesDeadline ? task.dueDate != nil && task.dueDateHasTime : previous?.dueDateHasTime,
             alarm: alarm,
             completion: completion,
             completionCorrelationID: correlationID,
@@ -807,8 +804,7 @@ class ReminderSyncEngine: ObservableObject {
 
     private func enqueueShadowWrite(
         operation: SyncOperationRecord,
-        task: TaskItem,
-        completesReminder: Bool
+        task: TaskItem
     ) {
         let previous = shadowWriteTail
         let write = Task { @MainActor [weak self] in
@@ -816,14 +812,16 @@ class ReminderSyncEngine: ObservableObject {
             guard let self else { return }
             // Coalescing may replace this generation while it is waiting behind another direct
             // shadow write. Never execute that stale intent.
-            guard isCurrentShadowOperation(operation) else { return }
+            guard isCurrentShadowOperation(operation), case .reminderState(let payload) = operation.payload else { return }
             do {
-                if case .reminderState(let payload) = operation.payload, payload.hierarchy != nil {
+                if payload.hierarchy != nil || (payload.dueDate == .unchanged && payload.alarm != nil) {
                     guard let writer = reminderService as? any ReminderStateApplying else { throw TaskHierarchyError.unavailable }
                     _ = try await writer.applyReminderState(payload)
                 } else {
-                    try await persistDueDate(for: task)
-                    if completesReminder { try await reminderService.completeReminder(withID: task.reminderID) }
+                    if payload.dueDate != .unchanged { try await persistDueDate(for: task) }
+                    if case .set(isCompleted: true, _) = payload.completion {
+                        try await reminderService.completeReminder(withID: task.reminderID)
+                    }
                 }
                 await reconcilerProvider().verifyLegacyReminderOperation(operation)
             } catch {
@@ -1209,7 +1207,7 @@ extension ReminderSyncEngine {
         for (task, _) in operations { publishPreparedTask(task) }
         reconcilerProvider().reminderOperationRecorded()
         if reminderSyncModeProvider() == .shadow {
-            for (task, operation) in operations { enqueueShadowWrite(operation: operation, task: task, completesReminder: false) }
+            for (task, operation) in operations { enqueueShadowWrite(operation: operation, task: task) }
         } else { reconcilerProvider().requestReminderReconcile() }
         return true
     }

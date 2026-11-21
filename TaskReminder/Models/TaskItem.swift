@@ -35,6 +35,34 @@ struct ProgressSegment: Codable, Identifiable, Equatable {
     var note: String
 }
 
+struct TaskFieldDraft {
+    let original: TaskItem
+    var edited: TaskItem
+
+    init(_ task: TaskItem) {
+        original = task
+        edited = task
+    }
+
+    func merging(into latest: TaskItem) -> TaskItem {
+        var merged = latest
+        if edited.priority != original.priority { merged.priority = edited.priority }
+        if edited.category != original.category { merged.category = edited.category }
+        if edited.priorityAssessment != original.priorityAssessment { merged.priorityAssessment = edited.priorityAssessment }
+        if edited.durationMinutes != original.durationMinutes { merged.durationMinutes = edited.durationMinutes }
+        if edited.difficulty != original.difficulty { merged.difficulty = edited.difficulty }
+        if edited.progress != original.progress { merged.progress = edited.progress }
+        if edited.dueDate != original.dueDate || edited.dueDateHasTime != original.dueDateHasTime {
+            merged.dueDate = edited.dueDate
+            merged.dueDateHasTime = edited.dueDateHasTime
+        }
+        if edited.reminderMinutesPrior != original.reminderMinutesPrior {
+            merged.reminderMinutesPrior = edited.reminderMinutesPrior
+        }
+        return merged
+    }
+}
+
 struct TaskItem: Identifiable, Codable, Equatable {
     let id: String
     var title: String
