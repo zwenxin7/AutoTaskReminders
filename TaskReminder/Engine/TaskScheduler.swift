@@ -366,13 +366,14 @@ class TaskScheduler: ObservableObject {
     @discardableResult
     func snooze(task: TaskItem, forMinutes minutes: Int, plannedBlockID: String? = nil) -> Bool {
         let familyID = ReminderSyncEngine.shared.groupID(for: task.id)
-        let plannedID = DailyPlanManager.shared.scheduledBlock(for: task.id) == nil ? familyID : task.id
-        let deadline = Self.snoozeDeadline(after: nowProvider(), minutes: minutes)
-        let planned = (plannedBlockID.flatMap { DailyPlanManager.shared.scheduledBlock(id: $0) }
-            ?? DailyPlanManager.shared.scheduledBlock(for: plannedID)).flatMap {
-            $0.state == .pending && nowProvider() >= $0.startDate && nowProvider() < $0.endDate ? $0 : nil
+        let now = nowProvider()
+        let deadline = Self.snoozeDeadline(after: now, minutes: minutes)
+        if let plannedBlockID {
+            guard let block = DailyPlanManager.shared.scheduledBlock(id: plannedBlockID),
+                  block.taskID == task.id || block.taskID == familyID,
+                  block.state == .pending, now >= block.startDate, deadline < block.endDate
+            else { return false }
         }
-        if let planned, deadline >= planned.endDate { return false }
         let previousProgress = currentTask(for: task.id)?.progress ?? task.progress
         guard ReminderSyncEngine.shared.updateTask(task, status: task.status) else { return false }
         _ = BehaviorAnalyticsStore.shared.recordProgress(
@@ -380,8 +381,8 @@ class TaskScheduler: ObservableObject {
             previousProgress: previousProgress
         )
         BehaviorAnalyticsStore.shared.recordSnooze(task: task)
-        if let planned {
-            return DailyPlanManager.shared.snoozeScheduledBlock(id: planned.id, until: deadline)
+        if let plannedBlockID {
+            return DailyPlanManager.shared.snoozeScheduledBlock(id: plannedBlockID, until: deadline)
         }
         snoozedTasks[familyID] = deadline
         DailyPlanManager.shared.globalSnoozeUntil = max(
@@ -399,13 +400,29 @@ class TaskScheduler: ObservableObject {
     }
 
     @discardableResult
-    func startTask(_ task: TaskItem, longTermAnchorID: UUID?, plannedTaskID: String? = nil, plannedBlockID: String? = nil) -> Bool {
-        let task = ReminderSyncEngine.shared.task(withID: task.id)?.nextStep ?? task
+    func startTask(_ requested: TaskItem, longTermAnchorID: UUID?, plannedBlockID: String? = nil) -> Bool {
+        guard let current = currentTask(for: requested.id), !current.isCompleted else { return false }
+        let task = current.nextStep ?? requested
         let familyID = ReminderSyncEngine.shared.groupID(for: task.id)
-        let plannedID = plannedTaskID ?? (DailyPlanManager.shared.scheduledBlock(for: task.id) == nil ? familyID : task.id)
-        let planned = longTermAnchorID == nil ? (plannedBlockID.flatMap { DailyPlanManager.shared.scheduledBlock(id: $0) }
-            ?? DailyPlanManager.shared.scheduledBlock(for: plannedID)) : nil
+        let planned: DailyPlanBlock?
+        if let plannedBlockID {
+            guard longTermAnchorID == nil,
+                  let block = DailyPlanManager.shared.scheduledBlock(id: plannedBlockID),
+                  block.taskID == task.id || block.taskID == familyID,
+                  [.pending, .started].contains(block.state)
+            else { return false }
+            planned = block
+        } else {
+            planned = nil
+        }
         let anchor = longTermAnchorID.flatMap { id in LongTermStore.shared.anchors.first { $0.id == id } }
+        if longTermAnchorID != nil && anchor == nil { return false }
+        let windows = MiniProgressController.shared
+        let openSession = windows.activeItem(for: task.id)
+        if let openSession {
+            guard planned == nil || openSession.plannedBlockID == plannedBlockID else { return false }
+            guard longTermAnchorID == nil || openSession.longTermAnchorID == longTermAnchorID else { return false }
+        }
         let scheduledMinutes = anchor.map { max(1, Int($0.endDate.timeIntervalSince($0.startDate) / 60)) }
             ?? planned?.durationMinutes
         let previousProgress = currentTask(for: task.id)?.progress ?? task.progress
@@ -414,19 +431,19 @@ class TaskScheduler: ObservableObject {
             task: task,
             previousProgress: previousProgress
         )
-        let alreadyOpen = MiniProgressController.shared.hasMiniWindow(for: task.id)
-        let didShow = MiniProgressController.shared.show(
+        let didShow = windows.show(
             title: task.focusTitle, id: task.id,
             progress: task.progress,
             estimatedMinutes: scheduledMinutes ?? task.durationMinutes,
             type: .task,
             longTermAnchorID: longTermAnchorID,
             reminderListIdentifier: task.reminderListIdentifier,
-            scheduledWorkMinutes: scheduledMinutes
+            scheduledWorkMinutes: scheduledMinutes,
+            plannedBlockID: plannedBlockID
         )
-        if didShow && !alreadyOpen { BehaviorAnalyticsStore.shared.beginTimedSession(for: task.id) }
-        if (didShow || alreadyOpen), let planned { DailyPlanManager.shared.markScheduledState(blockID: planned.id, state: .started) }
-        return didShow || alreadyOpen
+        if didShow && openSession == nil { BehaviorAnalyticsStore.shared.beginTimedSession(for: task.id) }
+        if didShow, let planned { DailyPlanManager.shared.markScheduledState(blockID: planned.id, state: .started) }
+        return didShow
     }
     
     func updateProgress(
@@ -509,7 +526,8 @@ class TaskScheduler: ObservableObject {
     func completeTask(
         _ task: TaskItem,
         cumulativeActiveSeconds: TimeInterval? = nil,
-        closeMiniProgress: Bool = true
+        closeMiniProgress: Bool = true,
+        plannedBlockID: String? = nil
     ) -> Bool {
         let familyID = ReminderSyncEngine.shared.groupID(for: task.id)
         let previousProgress = currentTask(for: task.id)?.progress ?? task.progress
@@ -525,14 +543,12 @@ class TaskScheduler: ObservableObject {
             cumulativeActiveSeconds: cumulativeActiveSeconds,
             completionCorrelationID: completionCorrelationID
         )
-        DailyPlanManager.shared.markScheduledState(taskID: task.id, state: .completed)
+        if let blockID = MiniProgressController.shared.activeItem(for: task.id)?.plannedBlockID ?? plannedBlockID {
+            DailyPlanManager.shared.markScheduledState(blockID: blockID, state: .completed)
+        }
         if familyID != task.id {
             // A finished step completes its focus session, not the big task or its remaining work.
             DailyPlanManager.shared.recentlyProgressedTaskID = familyID
-            if MiniProgressController.shared.activeItem(for: task.id) != nil,
-               DailyPlanManager.shared.scheduledBlock(for: familyID)?.state == .started {
-                DailyPlanManager.shared.markScheduledState(taskID: familyID, state: .completed)
-            }
         }
         _ = LongTermStore.shared.markPlanCompleted(reminderID: task.reminderID)
         let showedAchievement = AchievementStore.shared.evaluate(
@@ -738,7 +754,7 @@ class TaskScheduler: ObservableObject {
             for: task,
             onStart: { [weak self] t in
                 guard let self, self.plannedActionIsCurrent(plannedBlock) else { return false }
-                return self.startTask(t, longTermAnchorID: nil, plannedTaskID: plannedBlock?.taskID, plannedBlockID: plannedBlock?.id)
+                return self.startTask(t, longTermAnchorID: nil, plannedBlockID: plannedBlock?.id)
             },
             onUpdate: { [weak self] t in
                 guard let self, self.plannedActionIsCurrent(plannedBlock) else { return false }
@@ -748,7 +764,10 @@ class TaskScheduler: ObservableObject {
                 guard let self, self.plannedActionIsCurrent(plannedBlock) else { return false }
                 return self.snooze(task: t, forMinutes: minutes, plannedBlockID: plannedBlock?.id)
             },
-            onComplete: { [weak self] t in self?.completeTask(t) ?? false },
+            onComplete: { [weak self] t in
+                guard let self, self.plannedActionIsCurrent(plannedBlock) else { return false }
+                return self.completeTask(t, plannedBlockID: plannedBlock?.id)
+            },
             onShuffle: plannedBlock == nil ? { [weak self] currentID in self?.shuffledTask(excluding: currentID) } : nil,
             plannedBlock: plannedBlock,
             onReplan: plannedBlock == nil ? nil : { [weak self] in self?.showDailyPlan() }

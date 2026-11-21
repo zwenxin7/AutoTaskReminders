@@ -65,7 +65,7 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
         lookupBlock: @escaping @MainActor (String) -> DailyPlanBlock? = { DailyPlanManager.shared.scheduledBlock(id: $0) },
         lookupAnchor: @escaping @MainActor (UUID) -> LongTermAnchor? = { id in LongTermStore.shared.anchors.first { $0.id == id } },
         performCalendarStart: @escaping @MainActor (TaskItem, String?, UUID?) -> Bool = { task, blockID, anchorID in
-            TaskScheduler.shared.startTask(task, longTermAnchorID: anchorID, plannedTaskID: blockID == nil ? nil : task.id, plannedBlockID: blockID)
+            TaskScheduler.shared.startTask(task, longTermAnchorID: anchorID, plannedBlockID: blockID)
         },
         isSessionOpen: @escaping @MainActor (String) -> Bool = { MiniProgressController.shared.hasMiniWindow(for: $0) },
         failureMessage: @escaping @MainActor () -> String = {

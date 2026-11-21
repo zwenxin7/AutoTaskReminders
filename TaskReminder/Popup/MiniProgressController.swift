@@ -17,6 +17,7 @@ struct MiniProgressItem: Codable {
     var reminderListIdentifier: String? = nil
     var focusTimer: FocusTimerState? = nil
     var scheduledWorkMinutes: Int? = nil
+    var plannedBlockID: String? = nil
 }
 
 final class MiniProgressViewModel: ObservableObject {
@@ -88,13 +89,15 @@ struct MiniProgressRecoveryRecord: Codable, Identifiable {
 class MiniProgressController: NSObject, ObservableObject {
     static let shared = MiniProgressController()
     private let defaults: UserDefaults
+    private let dailyPlan: DailyPlanManager
     private let recoveryKey = "miniProgressRecoveryRecords"
     private var applicationObserver: NSObjectProtocol?
     @Published private(set) var recoveryRecords: [MiniProgressRecoveryRecord] = []
     @Published private(set) var activeItems: [MiniProgressItem] = []
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, dailyPlan: DailyPlanManager = .shared) {
         self.defaults = defaults
+        self.dailyPlan = dailyPlan
         super.init()
         if let data = defaults.data(forKey: recoveryKey),
            let records = try? JSONDecoder().decode([MiniProgressRecoveryRecord].self, from: data) {
@@ -160,18 +163,20 @@ class MiniProgressController: NSObject, ObservableObject {
         type: MiniItemType,
         longTermAnchorID: UUID? = nil,
         reminderListIdentifier: String? = nil,
-        scheduledWorkMinutes: Int? = nil
+        scheduledWorkMinutes: Int? = nil,
+        plannedBlockID: String? = nil
     ) -> Bool {
         guard Thread.isMainThread else {
             DispatchQueue.main.async { [weak self] in
                 _ = self?.show(title: title, id: id, progress: progress, estimatedMinutes: estimatedMinutes,
                                type: type, longTermAnchorID: longTermAnchorID,
                                reminderListIdentifier: reminderListIdentifier,
-                               scheduledWorkMinutes: scheduledWorkMinutes)
+                               scheduledWorkMinutes: scheduledWorkMinutes, plannedBlockID: plannedBlockID)
             }
             return true
         }
         if miniWindows[id] != nil {
+            guard plannedBlockID == nil || miniItems[id]?.plannedBlockID == plannedBlockID else { return false }
             if type == .task, miniItems[id]?.reminderListIdentifier != reminderListIdentifier {
                 miniItems[id]?.reminderListIdentifier = reminderListIdentifier
                 viewModels[id]?.item.reminderListIdentifier = reminderListIdentifier
@@ -212,7 +217,8 @@ class MiniProgressController: NSObject, ObservableObject {
             type: type,
             longTermAnchorID: longTermAnchorID,
             reminderListIdentifier: reminderListIdentifier,
-            scheduledWorkMinutes: type == .task ? scheduledWorkMinutes : nil
+            scheduledWorkMinutes: type == .task ? scheduledWorkMinutes : nil,
+            plannedBlockID: type == .task ? plannedBlockID : nil
         )
         if settings.mode == .pomodoro { item.focusTimer = FocusTimerState(settings: settings) }
         miniItems[id] = item
@@ -426,9 +432,7 @@ class MiniProgressController: NSObject, ObservableObject {
             model.saveError = "The next timer could not be opened. Your current session is kept."
             return false
         }
-        if DailyPlanManager.shared.scheduledBlock(for: plannedTaskID(id))?.state == .started {
-            DailyPlanManager.shared.markScheduledState(taskID: plannedTaskID(id), state: .needsReplan)
-        }
+        releasePlannedBlock(for: item)
         closeWindow(id: id)
         return true
     }
@@ -553,9 +557,7 @@ class MiniProgressController: NSObject, ObservableObject {
         item = checkpoint(item, at: Date())
         item = Self.itemByFinishingSession(item, progress: progress)
         guard accept(item, id: id) else { return false }
-        if DailyPlanManager.shared.scheduledBlock(for: plannedTaskID(id))?.state == .started {
-            DailyPlanManager.shared.markScheduledState(taskID: plannedTaskID(id), state: .needsReplan)
-        }
+        releasePlannedBlock(for: item)
         closeWindow(id: id)
         onSessionReleased?()
         return true
@@ -1014,21 +1016,15 @@ class MiniProgressController: NSObject, ObservableObject {
         }
         let records = recoveryRecords + [MiniProgressRecoveryRecord(item: item, endedAt: now, reason: reason)]
         guard storeRecoveryRecords(records) else { return false }
-        if DailyPlanManager.shared.scheduledBlock(for: plannedTaskID(id))?.state == .started {
-            DailyPlanManager.shared.markScheduledState(taskID: plannedTaskID(id), state: .needsReplan)
-        }
+        releasePlannedBlock(for: item)
         closeWindow(id: id)
         onSessionReleased?()
         return true
     }
 
-    private func plannedTaskID(_ id: String) -> String {
-        if DailyPlanManager.shared.scheduledBlock(for: id)?.state == .started { return id }
-        let familyID = TaskHierarchyRules.grouped(taskSnapshot()).first {
-            $0.steps.contains { $0.id == id }
-        }?.id ?? id
-        if DailyPlanManager.shared.scheduledBlock(for: familyID)?.state == .started { return familyID }
-        return DailyPlanManager.shared.scheduledBlock(for: id) == nil ? familyID : id
+    private func releasePlannedBlock(for item: MiniProgressItem) {
+        guard let blockID = item.plannedBlockID, dailyPlan.scheduledBlock(id: blockID)?.state == .started else { return }
+        dailyPlan.markScheduledState(blockID: blockID, state: .needsReplan)
     }
 
     private func storeRecoveryRecords(_ records: [MiniProgressRecoveryRecord]) -> Bool {
@@ -1042,8 +1038,26 @@ class MiniProgressController: NSObject, ObservableObject {
     /// Only call with a complete, successfully synced task snapshot, never on sync failure.
     func reconcileSessions(availableTasks: [TaskItem]) {
         let tasks = Dictionary(availableTasks.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-        for item in Array(miniItems.values) where item.type == .task {
+        for var item in Array(miniItems.values) where item.type == .task {
             let task = tasks[item.id]
+            // Older session records kept the duration, but not the block ID. Restore
+            // a binding only when the last saved plan identifies exactly one match.
+            if item.plannedBlockID == nil, item.longTermAnchorID == nil,
+               let duration = item.scheduledWorkMinutes {
+                let family = availableTasks.first {
+                    $0.hierarchy?.id == task?.hierarchy?.parentID && $0.hierarchy != nil
+                }?.id
+                let matches = dailyPlan.plannedCalendarBlocks.filter {
+                    ($0.taskID == item.id || $0.taskID == family) &&
+                        $0.state == .started && $0.durationMinutes == duration
+                }
+                if matches.count == 1 {
+                    item.plannedBlockID = matches.first?.id
+                    miniItems[item.id] = item
+                    publish(item, id: item.id)
+                    saveAllState()
+                }
+            }
             if task == nil || task?.isCompleted == true || task?.status == .completed {
                 _ = forceEndSession(id: item.id, reason: task == nil ? "Task no longer available" : "Task already completed")
             }
@@ -1135,7 +1149,8 @@ class MiniProgressController: NSObject, ObservableObject {
                 progress: item.progress,
                 estimatedMinutes: item.estimatedMinutes,
                 type: item.type,
-                scheduledWorkMinutes: item.scheduledWorkMinutes
+                scheduledWorkMinutes: item.scheduledWorkMinutes,
+                plannedBlockID: item.plannedBlockID
             )
             if var timer = item.focusTimer {
                 timer.settings = timer.settings.normalized
