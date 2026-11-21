@@ -211,6 +211,7 @@ protocol ReminderHierarchyServicing: Sendable {
 
 enum ReminderStoreError: LocalizedError {
     case accessDenied
+    case reminderFetchUnavailable
     case listNotFound
     case listColorNotEditable
     case invalidColor
@@ -218,6 +219,7 @@ enum ReminderStoreError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .accessDenied: "Apple Reminders access is not granted."
+        case .reminderFetchUnavailable: "Apple Reminders did not return a task list. Your existing plans were kept."
         case .listNotFound: "This Apple Reminders list no longer exists."
         case .listColorNotEditable: "Apple Reminders does not allow editing this list's color."
         case .invalidColor: "Choose a valid solid color."
@@ -635,13 +637,15 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
     }
 
     private func fetchSnapshotsInsideTransaction(matching predicate: NSPredicate) async throws -> [ReminderSnapshot] {
-        let contents: [Content] = await withCheckedContinuation { continuation in
+        let contents: [Content] = try await withCheckedThrowingContinuation { continuation in
             eventStore.fetchReminders(matching: predicate) { reminders in
                 // EventKit owns this callback queue. Copy its reference objects synchronously and
                 // resume the actor with immutable Sendable values only.
-                continuation.resume(
-                    returning: (reminders ?? []).map(Self.content(from:))
-                )
+                guard let reminders else {
+                    continuation.resume(throwing: ReminderStoreError.reminderFetchUnavailable)
+                    return
+                }
+                continuation.resume(returning: reminders.map(Self.content(from:)))
             }
         }
         var relationships = try contents.map { try hierarchy(for: $0) }

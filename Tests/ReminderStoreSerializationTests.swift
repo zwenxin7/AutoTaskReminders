@@ -134,3 +134,33 @@ private final class LockedInt: @unchecked Sendable {
         lock.unlock()
     }
 }
+
+extension ReminderStoreSerializationTests {
+    func testEventKitMissingResultIsAnErrorButEmptyListIsSuccessful() async throws {
+        let unavailable = ReminderStore(eventStore: ReminderFetchResultStore(result: nil))
+        do {
+            _ = try await unavailable.fetchIncompleteReminders()
+            XCTFail("An unavailable fetch must not publish an empty task snapshot")
+        } catch ReminderStoreError.reminderFetchUnavailable {
+            // The sync engine preserves its previous snapshot on errors.
+        }
+
+        let empty = ReminderStore(eventStore: ReminderFetchResultStore(result: []))
+        let tasks = try await empty.fetchIncompleteReminders()
+        XCTAssertTrue(tasks.isEmpty)
+    }
+}
+
+private final class ReminderFetchResultStore: EKEventStore {
+    private let result: [EKReminder]?
+
+    init(result: [EKReminder]?) {
+        self.result = result
+        super.init()
+    }
+
+    override func fetchReminders(matching predicate: NSPredicate, completion: @escaping ([EKReminder]?) -> Void) -> Any {
+        completion(result)
+        return UUID()
+    }
+}
