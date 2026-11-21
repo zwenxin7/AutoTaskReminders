@@ -144,7 +144,9 @@ struct DashboardView: View {
     @ObservedObject private var syncEngine = ReminderSyncEngine.shared
     @ObservedObject private var appHealth = AppHealthState.shared
     @ObservedObject private var externalSync = ExternalSyncReconciler.shared
+    @ObservedObject private var recurringTasks = RecurringTaskStore.shared
     @State private var selectedSection: DashboardSection = .main
+    @State private var showsRecurringTasks = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -172,6 +174,9 @@ struct DashboardView: View {
         .background(WorkspaceSurface(kind: .window))
         .environment(\.dashboardPresentationID, presentation.presentationID)
         .workspaceAppearance()
+        .sheet(isPresented: $showsRecurringTasks) {
+            RecurringTasksView(store: recurringTasks) { syncEngine.requestSync(reason: .taskMutation) }
+        }
     }
 
     private var toolbar: some View {
@@ -205,6 +210,11 @@ struct DashboardView: View {
                 }
                 .disabled(syncEngine.isSyncing || !appHealth.storage.isUsable)
                 .accessibilityIdentifier("dashboard-sync-now")
+                Button { showsRecurringTasks = true } label: {
+                    Label("Recurring Tasks", systemImage: "repeat")
+                }
+                .disabled(!appHealth.storage.isUsable)
+                .accessibilityIdentifier("dashboard-recurring-tasks")
                 Text(lastSyncHelp)
             } label: {
                 Image(systemName: "ellipsis")
@@ -271,6 +281,12 @@ struct DashboardView: View {
                 syncingStatus
             } else if externalSync.pendingOperationCount > 0 {
                 pendingStatus
+            } else if recurringTasks.storageError != nil || !recurringTasks.errors.isEmpty {
+                Button { showsRecurringTasks = true } label: {
+                    statusLabel("Recurring Tasks", icon: "exclamationmark.triangle.fill", color: .primaryOrange)
+                }
+                .buttonStyle(.plain)
+                .help("Review recurring tasks that could not be added.")
             } else {
                 EmptyView()
             }

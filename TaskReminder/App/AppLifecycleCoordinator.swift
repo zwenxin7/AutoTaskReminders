@@ -283,6 +283,12 @@ struct AppLifecycleDependencies {
                 TaskScheduler.shared.clearDailyState()
                 HabitScheduler.shared.clearDailyState()
                 QuickTodoScheduler.shared.handleDayChanged()
+                let now = Date()
+                if RecurringTaskStore.shared.rules.contains(where: { rule in
+                    rule.nextReleaseDay.map { $0 <= now } ?? false
+                }) {
+                    ReminderSyncEngine.shared.requestSync(reason: .periodic)
+                }
                 Task { @MainActor in
                     await LongTermCoordinator.shared.refreshCalendar()
                     LongTermCoordinator.shared.evaluateNow()

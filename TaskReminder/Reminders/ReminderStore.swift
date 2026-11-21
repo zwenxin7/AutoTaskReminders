@@ -151,12 +151,15 @@ struct ReminderListSnapshot: Equatable, Sendable {
     let title: String
     let colorHex: String
     let isColorEditable: Bool
+    let allowsTaskCreation: Bool
 
-    init(calendarIdentifier: String, title: String, colorHex: String = "#5B8DEF", isColorEditable: Bool = false) {
+    init(calendarIdentifier: String, title: String, colorHex: String = "#5B8DEF", isColorEditable: Bool = false,
+         allowsTaskCreation: Bool = true) {
         self.calendarIdentifier = calendarIdentifier
         self.title = title
         self.colorHex = colorHex
         self.isColorEditable = isColorEditable
+        self.allowsTaskCreation = allowsTaskCreation
     }
 }
 
@@ -235,7 +238,8 @@ enum ReminderStoreError: LocalizedError {
 /// EventKit's callback APIs are converted to immutable snapshots before their results leave this
 /// actor. The synchronous observation methods enqueue their work back onto this actor so existing
 /// app lifecycle call sites can remain synchronous.
-actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppearanceServicing, ReminderHierarchyServicing {
+actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppearanceServicing,
+                     ReminderHierarchyServicing, RecurringReminderWriting {
     static let shared = ReminderStore()
 
     private let eventStore: EKEventStore
@@ -381,7 +385,8 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
         } ?? "#5B8DEF"
         return ReminderListSnapshot(calendarIdentifier: calendar.calendarIdentifier, title: calendar.title,
                                     colorHex: colorHex,
-                                    isColorEditable: !calendar.isImmutable && calendar.allowsContentModifications)
+                                    isColorEditable: !calendar.isImmutable && calendar.allowsContentModifications,
+                                    allowsTaskCreation: calendar.allowsContentModifications)
     }
 
     func createReminder(
@@ -430,6 +435,58 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
             }
             return Self.snapshot(Self.content(from: reminder).snapshot, hierarchy: hierarchy)
         }
+    }
+
+    func ensureRecurringReminder(
+        _ creation: RecurringReminderCreation,
+        record: @escaping @MainActor @Sendable (RecurringTaskNativeReference, Bool) throws -> Void
+    ) async throws -> ReminderSnapshot? {
+        try await eventKitGate.run { [self] in
+            guard try await requestAccessInsideTransaction() else { throw ReminderStoreError.accessDenied }
+            if let previous = creation.previousReference,
+               let existing = try await recurringReminder(matching: previous) {
+                try await record(Self.recurringReference(for: existing), true)
+                return Self.content(from: existing).snapshot
+            }
+            // The native write was acknowledged earlier. A missing item may have been
+            // deleted by the user while classification or the local receipt was being saved.
+            if creation.wasCommitted { return nil }
+            guard let list = eventStore.calendar(withIdentifier: creation.listID),
+                  list.allowsContentModifications else { throw RecurringTaskError.listUnavailable }
+
+            let reminder = EKReminder(eventStore: eventStore)
+            reminder.calendar = list
+            reminder.title = creation.title
+            reminder.dueDateComponents = creation.dueDate
+            do {
+                try eventStore.save(reminder, commit: false)
+                // Keep the native identity on disk before commit so the next sync can find
+                // the same item even if the process stops before receiving the outcome.
+                try await record(Self.recurringReference(for: reminder), false)
+                try eventStore.commit()
+                try await record(Self.recurringReference(for: reminder), true)
+            } catch {
+                eventStore.reset()
+                throw error
+            }
+            return Self.content(from: reminder).snapshot
+        }
+    }
+
+    private func recurringReminder(matching reference: RecurringTaskNativeReference) throws -> EKReminder? {
+        if let exact = eventStore.calendarItem(withIdentifier: reference.id) as? EKReminder { return exact }
+        guard let externalID = reference.externalID else { return nil }
+        let matches = eventStore.calendarItems(withExternalIdentifier: externalID).compactMap { $0 as? EKReminder }
+            .filter { reference.sourceID == nil || $0.calendar?.source.sourceIdentifier == reference.sourceID }
+        guard matches.count <= 1 else { throw RecurringTaskError.ambiguousNativeIdentity }
+        return matches.first
+    }
+
+    private nonisolated static func recurringReference(for reminder: EKReminder) throws -> RecurringTaskNativeReference {
+        guard !reminder.calendarItemIdentifier.isEmpty else { throw RecurringTaskError.nativeIdentityUnavailable }
+        let externalID = reminder.calendarItemExternalIdentifier.flatMap { $0.isEmpty ? nil : $0 }
+        return RecurringTaskNativeReference(id: reminder.calendarItemIdentifier, externalID: externalID,
+                                            sourceID: reminder.calendar?.source.sourceIdentifier)
     }
 
     func fetchCompletedHierarchyReminders() async throws -> [ReminderSnapshot] {

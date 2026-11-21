@@ -103,7 +103,7 @@ final class ReminderChangeDebouncer {
 
 @MainActor
 class ReminderSyncEngine: ObservableObject {
-    static let shared = ReminderSyncEngine()
+    static let shared = ReminderSyncEngine(recurringTasks: .shared)
     
     @Published var allTasks: [TaskItem] = []
     /// Read-only history for analytics. Completed reminders never re-enter the active task queue.
@@ -147,6 +147,7 @@ class ReminderSyncEngine: ObservableObject {
 
     private let reminderService: ReminderServicing
     private let listAppearanceService: (any ReminderListAppearanceServicing)?
+    private let recurringTasks: RecurringTaskStore?
     private let listThemes: ListThemeStore
     private let dueDateWriter: ReminderDueDateWriting
     private let reminderDeleter: ReminderDeleting
@@ -170,6 +171,7 @@ class ReminderSyncEngine: ObservableObject {
     init(
         reminderService: ReminderServicing = ReminderStore.shared,
         listAppearanceService: (any ReminderListAppearanceServicing)? = nil,
+        recurringTasks: RecurringTaskStore? = nil,
         listThemes: ListThemeStore? = nil,
         dueDateWriter: ReminderDueDateWriting? = nil,
         reminderDeleter: ReminderDeleting? = nil,
@@ -222,6 +224,7 @@ class ReminderSyncEngine: ObservableObject {
     ) {
         self.reminderService = reminderService
         self.listAppearanceService = listAppearanceService ?? (reminderService as? any ReminderListAppearanceServicing)
+        self.recurringTasks = recurringTasks
         self.listThemes = listThemes ?? .shared
         self.dueDateWriter = dueDateWriter ?? reminderService
         self.reminderDeleter = reminderDeleter ?? reminderService
@@ -322,9 +325,15 @@ class ReminderSyncEngine: ObservableObject {
             catch { print("Reminder list appearance refresh failed: \(error)") }
         }
         
-        var transferRecoveryErrors = await recoverPendingTransferredReminders()
+        var syncErrors = await recoverPendingTransferredReminders()
+        if let recurringTasks, let writer = reminderService as? any RecurringReminderWriting {
+            syncErrors.append(contentsOf: await recurringTasks.reconcile(using: writer) { reminder, classification in
+                try prepareRecurringTaskMetadata(for: reminder.id, classification: classification)
+            })
+        }
         do {
             let reminders = try await reminderService.fetchIncompleteReminders()
+            let unpreparedRecurringIDs = recurringTasks?.unpreparedReminderIDs ?? []
             
             var tasks: [TaskItem] = []
             var newTasks: [TaskItem] = []
@@ -335,12 +344,13 @@ class ReminderSyncEngine: ObservableObject {
                     knownReminderIDs.insert(reminderID)
                     continue
                 }
+                guard !unpreparedRecurringIDs.contains(reminderID) else { continue }
                 let recovery = await recoverTransferredReminderIfNeeded(
                     sourceReminderID: reminderID
                 )
                 if recovery.shouldSuppressTask {
                     if let message = recovery.errorMessage {
-                        transferRecoveryErrors.append(message)
+                        syncErrors.append(message)
                     }
                     continue
                 }
@@ -381,7 +391,7 @@ class ReminderSyncEngine: ObservableObject {
                     }
                     completedHierarchyTasks = completed + pending
                 } catch {
-                    transferRecoveryErrors.append("Completed steps could not be refreshed: \(error.localizedDescription)")
+                    syncErrors.append("Completed steps could not be refreshed: \(error.localizedDescription)")
                 }
             }
             MiniProgressController.shared.updateListAssociations(from: tasks)
@@ -395,7 +405,7 @@ class ReminderSyncEngine: ObservableObject {
                 }
             }
 
-            transferRecoveryErrors.append(contentsOf:
+            syncErrors.append(contentsOf:
                 await importRecentlyCompletedReminders()
             )
             
@@ -414,16 +424,16 @@ class ReminderSyncEngine: ObservableObject {
             lastSyncTime = Date()
             if let reconciliationError = reconcilerProvider().lastError,
                !reconciliationError.isEmpty {
-                transferRecoveryErrors.append(reconciliationError)
+                syncErrors.append(reconciliationError)
             }
-            lastSyncError = transferRecoveryErrors.isEmpty
+            lastSyncError = syncErrors.isEmpty
                 ? nil
-                : transferRecoveryErrors.joined(separator: "\n")
+                : syncErrors.joined(separator: "\n")
             onSnapshotUpdated?()
             return .succeeded
         } catch {
-            transferRecoveryErrors.append(error.localizedDescription)
-            lastSyncError = transferRecoveryErrors.joined(separator: "\n")
+            syncErrors.append(error.localizedDescription)
+            lastSyncError = syncErrors.joined(separator: "\n")
             print("Sync failed: \(error)")
             return .failed(error.localizedDescription)
         }
@@ -1110,11 +1120,28 @@ class ReminderSyncEngine: ObservableObject {
     }
     
     private func hasTaskMetadata(for reminderID: String) -> Bool {
+        (try? taskMetadataExists(for: reminderID)) ?? false
+    }
+
+    private func taskMetadataExists(for reminderID: String) throws -> Bool {
         let context = persistenceContext
         let fetchRequest: NSFetchRequest<NSManagedObject> = NSFetchRequest(entityName: "ReminderMetadata")
         fetchRequest.predicate = NSPredicate(format: "reminderID == %@", reminderID)
         fetchRequest.fetchLimit = 1
-        return ((try? context.count(for: fetchRequest)) ?? 0) > 0
+        return try context.count(for: fetchRequest) > 0
+    }
+
+    private func prepareRecurringTaskMetadata(for reminderID: String, classification: RecurringTaskClassification) throws {
+        guard try !taskMetadataExists(for: reminderID) else { return }
+        do {
+            try stageTaskMetadata(for: reminderID, priority: classification.priority, category: classification.category,
+                                  durationMinutes: classification.durationMinutes, difficulty: nil,
+                                  progress: nil, status: nil)
+            try savePersistenceContext()
+        } catch {
+            persistenceContext.rollback()
+            throw error
+        }
     }
 
     private func importRecentlyCompletedReminders() async -> [String] {
