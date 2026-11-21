@@ -28,5 +28,7 @@
     <string>TaskReminder uses Calendar to sync Small To-Dos, your TaskReminder Schedule and Long-Term Anchors, and to calculate free time from calendars you select.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
     <string>TaskReminder needs full Calendar access to sync Small To-Dos, your schedule and Long-Term Anchors. Events from other selected calendars are read only and are not stored in TaskReminder.</string>
+    <key>TaskReminderPlanContainer</key>
+    <string>iCloud.com.taskreminder.plans</string>
 </dict>
 </plist>

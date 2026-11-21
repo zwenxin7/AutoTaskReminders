@@ -165,10 +165,8 @@ enum DailyPlanRules {
         calendar: Calendar = .autoupdatingCurrent
     ) -> String? {
         guard !task.isCompleted else { return "This task is already completed." }
-        let parts = calendar.dateComponents([.minute, .second], from: block.startDate)
-        guard (15...240).contains(block.durationMinutes), block.durationMinutes % 15 == 0,
-              (parts.minute ?? 0) % 15 == 0, (parts.second ?? 0) == 0 else {
-            return "Use a 15-minute start and a duration of 15–240 minutes."
+        guard (15...240).contains(block.durationMinutes), calendar.component(.second, from: block.startDate) == 0 else {
+            return "Use a minute-precision start and a duration of 15–240 minutes."
         }
         let start = calendar.startOfDay(for: day)
         let end = calendar.date(byAdding: .day, value: 1, to: start)!

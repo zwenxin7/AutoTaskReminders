@@ -344,6 +344,27 @@ class DailyPlanManager: ObservableObject {
         return true
     }
 
+    /// Applies a remote projection as one local write, without resetting active timers or
+    /// the delivery state of an unchanged block. Unknown Reminders are retried by the bridge.
+    func applyPhonePlanChanges(replacements: [DailyPlanBlock], deletions: Set<String>) -> Bool {
+        var plans = storedCalendarPlans
+        let active = Set(plans.flatMap(\.blocks).filter { $0.state == .started }.map(\.id))
+        let replacementIDs = Set(replacements.map(\.id))
+        let changes = deletions.union(replacementIDs).subtracting(active)
+        guard !changes.isEmpty else { return true }
+        for index in plans.indices { plans[index].blocks.removeAll { changes.contains($0.id) } }
+        for block in replacements where changes.contains(block.id) {
+            if let index = plans.firstIndex(where: { samePlanDay($0, as: block.startDate) }) {
+                plans[index].blocks.append(block)
+                plans[index].blocks.sort { ($0.startDate, $0.id) < ($1.startDate, $1.id) }
+            } else {
+                plans.append(DailyCalendarPlan(day: calendar.startOfDay(for: block.startDate),
+                                               timeZoneIdentifier: calendar.timeZone.identifier, blocks: [block]))
+            }
+        }
+        return persistCalendarPlans(plans)
+    }
+
     private func resetIfNeeded() {
         guard let shownDate = defaults.string(forKey: lastPlanShownDateKey), shownDate == todayKey else {
             clearDailyState()

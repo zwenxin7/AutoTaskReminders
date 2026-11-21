@@ -147,6 +147,7 @@ struct AppLifecycleDependencies {
                 ReminderSyncEngine.shared.onSnapshotUpdated = {
                     MiniProgressController.shared.reconcileSessions(availableTasks: ReminderSyncEngine.shared.allTasks)
                     AppLifecycleCoordinator.shared.reminderSnapshotDidUpdate()
+                    PhoneMacPlanSync.shared.requestSync()
                 }
                 ExternalSyncReconciler.shared.onReminderStateChanged = {
                     ReminderSyncEngine.shared.requestSync(reason: .taskMutation)

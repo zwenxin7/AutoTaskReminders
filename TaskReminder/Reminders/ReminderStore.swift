@@ -113,6 +113,7 @@ struct ReminderSnapshot: Equatable, Sendable {
     let listIdentifier: String?
     let listName: String?
     let hierarchy: TaskHierarchyMetadata?
+    let phoneReference: PhoneTaskReference?
 
     init(
         id: String,
@@ -124,7 +125,8 @@ struct ReminderSnapshot: Equatable, Sendable {
         completionDate: Date?,
         listIdentifier: String?,
         listName: String?,
-        hierarchy: TaskHierarchyMetadata? = nil
+        hierarchy: TaskHierarchyMetadata? = nil,
+        phoneReference: PhoneTaskReference? = nil
     ) {
         self.id = id
         self.title = title
@@ -139,6 +141,7 @@ struct ReminderSnapshot: Equatable, Sendable {
         self.listIdentifier = listIdentifier
         self.listName = listName
         self.hierarchy = hierarchy
+        self.phoneReference = phoneReference
     }
 }
 
@@ -703,7 +706,8 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
         ReminderSnapshot(id: value.id, title: value.title, dueDate: value.dueDate,
             dueDateHasTime: value.dueDateHasTime, reminderMinutesPrior: value.reminderMinutesPrior,
             isCompleted: value.isCompleted, completionDate: value.completionDate,
-            listIdentifier: value.listIdentifier, listName: value.listName, hierarchy: hierarchy)
+            listIdentifier: value.listIdentifier, listName: value.listName, hierarchy: hierarchy,
+            phoneReference: value.phoneReference)
     }
 
     private nonisolated static func content(from reminder: EKReminder) -> Content {
@@ -726,7 +730,9 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
             completionDate: reminder.completionDate,
             listIdentifier: reminder.calendar?.calendarIdentifier,
             listName: reminder.calendar?.title,
-            hierarchy: TaskHierarchyNotes.read(reminder.notes)
+            hierarchy: TaskHierarchyNotes.read(reminder.notes),
+            phoneReference: reminder.calendar?.source.sourceType == .calDAV && !reminder.calendarItemExternalIdentifier.isEmpty
+                ? PhoneTaskReference(externalID: reminder.calendarItemExternalIdentifier, listName: reminder.calendar?.title ?? "") : nil
         )
         return Content(snapshot: snapshot, notes: reminder.notes,
             externalIdentifier: reminder.calendarItemExternalIdentifier,
