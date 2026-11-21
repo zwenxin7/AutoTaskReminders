@@ -83,7 +83,7 @@ struct PhoneWorkspace: View {
     @AppStorage("didReviewPhonePermissions.v1") private var didReviewPermissions = false
     @State private var showPermissionSetup = false
 
-    private enum Tab { case plan, tasks }
+    private enum Tab { case plan, tasks, rankings }
     @State private var selectedTab = Tab.plan
     @State private var taskToSchedule: String?
 
@@ -105,6 +105,10 @@ struct PhoneWorkspace: View {
             .safeAreaInset(edge: .bottom, spacing: 0) { mini }
             .tabItem { Label("Tasks", systemImage: "checklist") }
             .tag(Tab.tasks)
+            PhoneRankingsView()
+                .safeAreaInset(edge: .bottom, spacing: 0) { mini }
+                .tabItem { Label("Rankings", systemImage: "trophy") }
+                .tag(Tab.rankings)
         }
         .onChange(of: shouldOfferSetup, initial: true) { _, offer in
             if offer { openPermissionSetup() }
