@@ -129,6 +129,7 @@ class ReminderSyncEngine: ObservableObject {
     @Published private(set) var lastSyncTime: Date?
     @Published private(set) var lastSyncError: String?
     @Published private(set) var initialSyncOutcome: ReminderSyncOutcome?
+    private(set) var phoneTaskReferences: [String: PhoneTaskReference] = [:]
     @Published private(set) var lastSyncOutcome: ReminderSyncOutcome?
     
     var onNewReminderDetected: ((TaskItem) -> Void)?
@@ -365,6 +366,9 @@ class ReminderSyncEngine: ObservableObject {
             let visibleTaskIDs = Set(tasks.map(\.id))
             newTasks.removeAll { !visibleTaskIDs.contains($0.id) }
             allTasks = tasks
+            phoneTaskReferences = reminders.reduce(into: [:]) { result, snapshot in
+                if visibleTaskIDs.contains(snapshot.id) { result[snapshot.id] = snapshot.phoneReference }
+            }
             if let hierarchyService = reminderService as? any ReminderHierarchyServicing {
                 do {
                     let completed = try await hierarchyService.fetchCompletedHierarchyReminders()

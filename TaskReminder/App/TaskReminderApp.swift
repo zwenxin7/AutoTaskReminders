@@ -13,6 +13,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         Task { @MainActor in
             await AppLifecycleCoordinator.shared.launch { [weak self] in
+                PhoneMacPlanSync.shared.start()
                 self?.presentRequestedDebugPanel()
             }
         }
@@ -139,6 +140,7 @@ struct TaskReminderApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @ObservedObject private var appHealth = AppHealthState.shared
     @ObservedObject private var sessions = MiniProgressController.shared
+    @ObservedObject private var phoneSync = PhoneMacPlanSync.shared
     
     var body: some Scene {
         MenuBarExtra("TaskReminder", systemImage: "bell.badge.fill") {
@@ -168,6 +170,22 @@ struct TaskReminderApp: App {
             }
             .disabled(!appHealth.canUseLocalData)
             
+            if phoneSync.available {
+                Menu("iPhone Plan Sync") {
+                    Toggle("Sync plans with iCloud", isOn: Binding(get: { phoneSync.enabled }, set: phoneSync.setEnabled))
+                    if phoneSync.enabled {
+                        Button("Sync Now", action: phoneSync.requestSync)
+                        if let status = phoneSync.status { Text(status) }
+                        ForEach(phoneSync.conflicts) { conflict in
+                            Menu("Resolve plan conflict") {
+                                Button("Keep Mac · " + phoneSync.describe(conflict.local)) { phoneSync.resolve(conflict, keepLocal: true) }
+                                Button("Keep iCloud · " + phoneSync.describe(conflict.cloud)) { phoneSync.resolve(conflict, keepLocal: false) }
+                            }
+                        }
+                    }
+                }
+            }
+
             if !sessions.activeItems.isEmpty {
                 Menu("Force End Session") {
                     ForEach(sessions.activeItems, id: \.id) { item in
