@@ -49,6 +49,8 @@ struct QuickTodoCalendarEventSnapshot: Equatable, Sendable {
 enum QuickTodoCalendarSyncError: LocalizedError {
     case accessDenied
     case noWritableCalendar
+    case ambiguousCalendarEvent
+    case unverifiedCalendarEvent
     case missingEventIdentifier
 
     var errorDescription: String? {
@@ -56,10 +58,27 @@ enum QuickTodoCalendarSyncError: LocalizedError {
         case .accessDenied:
             return "Apple Calendar access is not granted."
         case .noWritableCalendar:
-            return "No writable Apple Calendar is available."
+            return "The dedicated TaskReminder calendar is unavailable. The change is still pending."
+        case .ambiguousCalendarEvent:
+            return "Multiple events match this TaskReminder entry. The change is still pending."
+        case .unverifiedCalendarEvent:
+            return "The linked event is outside its verified TaskReminder calendar or its identity changed."
         case .missingEventIdentifier:
             return "Apple Calendar did not return an event identifier."
         }
+    }
+}
+
+struct ManagedCalendarBinding {
+    let calendarID: String
+    let sourceID: String
+
+    func contains(calendarID: String?, sourceID: String?) -> Bool {
+        calendarID == self.calendarID && sourceID == self.sourceID
+    }
+
+    func matchesEvent(calendarID: String?, sourceID: String?, eventURL: URL?, stableIdentity: String) -> Bool {
+        contains(calendarID: calendarID, sourceID: sourceID) && eventURL?.absoluteString == stableIdentity
     }
 }
 
@@ -145,7 +164,20 @@ actor QuickTodoCalendarSyncService:
     LongTermAnchorCalendarServicing {
     static let shared = QuickTodoCalendarSyncService()
 
-    private let eventStore = EKEventStore()
+    private let eventStore: EKEventStore
+    private let defaults: UserDefaults
+    private let accessOverride: (@Sendable () async throws -> Bool)?
+
+    init(
+        eventStore: EKEventStore = EKEventStore(),
+        defaults: UserDefaults = .standard,
+        accessOverride: (@Sendable () async throws -> Bool)? = nil
+    ) {
+        self.eventStore = eventStore
+        self.defaults = defaults
+        self.accessOverride = accessOverride
+    }
+
     private let calendarIdentifierKey = "quickTodoCalendarIdentifier"
     private let calendarTitle = "TaskReminder Small To-Dos"
     private let scheduleCalendarIdentifierKey = "scheduleCalendarIdentifier"
@@ -162,30 +194,20 @@ actor QuickTodoCalendarSyncService:
             throw QuickTodoCalendarSyncError.accessDenied
         }
 
-        let targetCalendar = try writableCalendar()
-        let event: EKEvent
-        if let eventID = item.calendarEventID,
-           let existing = eventStore.calendarItem(withIdentifier: eventID) as? EKEvent {
-            event = existing
-        } else if let existing = findExistingEvent(
-            for: item,
-            now: now,
-            calendar: systemCalendar,
-            eventCalendar: targetCalendar
-        ) {
-            event = existing
-        } else {
-            event = EKEvent(eventStore: eventStore)
-            event.calendar = targetCalendar
-            event.url = URL(string: "taskreminder://small-todo/\(item.id.uuidString)")
-        }
+        let targetCalendar = try writableCalendar(identifierKey: calendarIdentifierKey, title: calendarTitle)
+        let identity = "taskreminder://small-todo/\(item.id.uuidString)"
+        let event = try findEvent(
+            eventID: item.calendarEventID, stableIdentity: identity,
+            in: targetCalendar, now: now
+        ) ?? EKEvent(eventStore: eventStore)
+        event.calendar = targetCalendar
 
         let projection = QuickTodoCalendarProjection.make(
             from: item,
             now: now,
             calendar: systemCalendar
         )
-        event.url = URL(string: "taskreminder://small-todo/\(item.id.uuidString)")
+        event.url = URL(string: identity)
         event.title = projection.title
         event.startDate = projection.startDate
         event.endDate = projection.endDate
@@ -208,21 +230,10 @@ actor QuickTodoCalendarSyncService:
         guard try await requestAccess() else {
             throw QuickTodoCalendarSyncError.accessDenied
         }
-        let event: EKEvent?
-        if let eventID = item.calendarEventID,
-           let linkedEvent = eventStore.calendarItem(withIdentifier: eventID) as? EKEvent {
-            event = linkedEvent
-        } else {
-            let targetCalendar = try writableCalendar()
-            event = findExistingEvent(
-                for: item,
-                now: now,
-                calendar: systemCalendar,
-                eventCalendar: targetCalendar
-            )
-        }
-        guard let event else { return }
-        try eventStore.remove(event, span: .thisEvent, commit: true)
+        try removeCalendarEvent(
+            eventID: item.calendarEventID, stableIdentity: "taskreminder://small-todo/\(item.id.uuidString)",
+            identifierKey: calendarIdentifierKey, now: now
+        )
     }
 
     func applyCalendarProjection(
@@ -246,12 +257,10 @@ actor QuickTodoCalendarSyncService:
         guard try await requestAccess() else {
             throw QuickTodoCalendarSyncError.accessDenied
         }
-        guard let event = findEvent(
-            eventID: payload.calendarEventID,
-            stableIdentity: payload.stableIdentity,
-            now: now
-        ) else { return }
-        try eventStore.remove(event, span: .thisEvent, commit: true)
+        try removeCalendarEvent(
+            eventID: payload.calendarEventID, stableIdentity: payload.stableIdentity,
+            identifierKey: calendarIdentifierKey, now: now
+        )
     }
 
     func observeCalendarEvent(
@@ -263,12 +272,9 @@ actor QuickTodoCalendarSyncService:
             throw QuickTodoCalendarSyncError.accessDenied
         }
 
-        let event = findEvent(
-            eventID: eventID,
-            stableIdentity: stableIdentity,
-            now: now
-        )
-        guard let event else { return nil }
+        guard let event = try managedEvent(eventID: eventID, stableIdentity: stableIdentity,
+                                           identifierKey: calendarIdentifierKey, now: now)
+        else { return nil }
         return QuickTodoCalendarEventSnapshot(
             eventID: event.calendarItemIdentifier,
             title: event.title ?? "",
@@ -300,10 +306,9 @@ actor QuickTodoCalendarSyncService:
         selectedCalendarIDs: Set<String>
     ) async throws -> [CalendarEventSnapshot] {
         guard try await requestAccess() else { throw QuickTodoCalendarSyncError.accessDenied }
-        let ownedIDs = Set([
-            UserDefaults.standard.string(forKey: scheduleCalendarIdentifierKey),
-            UserDefaults.standard.string(forKey: anchorCalendarIdentifierKey)
-        ].compactMap { $0 })
+        let scheduleID = verifiedCalendarID(for: scheduleCalendarIdentifierKey)
+        let anchorID = verifiedCalendarID(for: anchorCalendarIdentifierKey)
+        let ownedIDs = Set([scheduleID, anchorID].compactMap { $0 })
         let requestedIDs = selectedCalendarIDs.union(ownedIDs)
         let calendars = eventStore.calendars(for: .event).filter {
             requestedIDs.contains($0.calendarIdentifier)
@@ -317,12 +322,8 @@ actor QuickTodoCalendarSyncService:
         return eventStore.events(matching: predicate).map { event in
             snapshot(
                 event,
-                scheduleCalendarID: UserDefaults.standard.string(
-                    forKey: scheduleCalendarIdentifierKey
-                ),
-                anchorCalendarID: UserDefaults.standard.string(
-                    forKey: anchorCalendarIdentifierKey
-                )
+                scheduleCalendarID: scheduleID,
+                anchorCalendarID: anchorID
             )
         }
     }
@@ -337,9 +338,10 @@ actor QuickTodoCalendarSyncService:
             identifierKey: scheduleCalendarIdentifierKey,
             title: scheduleCalendarTitle
         )
-        let event = findEvent(
+        let event = try findEvent(
             eventID: desired.calendarEventID,
             stableIdentity: desired.stableIdentity,
+            in: targetCalendar,
             now: now
         ) ?? EKEvent(eventStore: eventStore)
         event.calendar = targetCalendar
@@ -389,12 +391,10 @@ actor QuickTodoCalendarSyncService:
         now: Date
     ) async throws {
         guard try await requestAccess() else { throw QuickTodoCalendarSyncError.accessDenied }
-        guard let event = findEvent(
-            eventID: payload.calendarEventID,
-            stableIdentity: payload.stableIdentity,
-            now: now
-        ) else { return }
-        try eventStore.remove(event, span: span(for: payload.editScope), commit: true)
+        try removeCalendarEvent(
+            eventID: payload.calendarEventID, stableIdentity: payload.stableIdentity,
+            identifierKey: scheduleCalendarIdentifierKey, now: now, span: span(for: payload.editScope)
+        )
     }
 
     func observeScheduleEvent(
@@ -403,9 +403,9 @@ actor QuickTodoCalendarSyncService:
         now: Date
     ) async throws -> CalendarEventSnapshot? {
         guard try await requestAccess() else { throw QuickTodoCalendarSyncError.accessDenied }
-        guard let event = findEvent(eventID: eventID, stableIdentity: stableIdentity, now: now) else {
-            return nil
-        }
+        guard let event = try managedEvent(eventID: eventID, stableIdentity: stableIdentity,
+                                           identifierKey: scheduleCalendarIdentifierKey, now: now)
+        else { return nil }
         return snapshot(
             event,
             scheduleCalendarID: event.calendar.calendarIdentifier,
@@ -423,9 +423,10 @@ actor QuickTodoCalendarSyncService:
             identifierKey: anchorCalendarIdentifierKey,
             title: anchorCalendarTitle
         )
-        let event = findEvent(
+        let event = try findEvent(
             eventID: anchor.calendarEventID,
             stableIdentity: anchor.stableIdentity,
+            in: targetCalendar,
             now: now
         ) ?? EKEvent(eventStore: eventStore)
         event.calendar = targetCalendar
@@ -448,12 +449,10 @@ actor QuickTodoCalendarSyncService:
         now: Date
     ) async throws {
         guard try await requestAccess() else { throw QuickTodoCalendarSyncError.accessDenied }
-        guard let event = findEvent(
-            eventID: payload.calendarEventID,
-            stableIdentity: payload.stableIdentity,
-            now: now
-        ) else { return }
-        try eventStore.remove(event, span: .thisEvent, commit: true)
+        try removeCalendarEvent(
+            eventID: payload.calendarEventID, stableIdentity: payload.stableIdentity,
+            identifierKey: anchorCalendarIdentifierKey, now: now
+        )
     }
 
     func observeLongTermAnchor(
@@ -462,9 +461,9 @@ actor QuickTodoCalendarSyncService:
         now: Date
     ) async throws -> CalendarEventSnapshot? {
         guard try await requestAccess() else { throw QuickTodoCalendarSyncError.accessDenied }
-        guard let event = findEvent(eventID: eventID, stableIdentity: stableIdentity, now: now) else {
-            return nil
-        }
+        guard let event = try managedEvent(eventID: eventID, stableIdentity: stableIdentity,
+                                           identifierKey: anchorCalendarIdentifierKey, now: now)
+        else { return nil }
         return snapshot(
             event,
             scheduleCalendarID: nil,
@@ -473,6 +472,7 @@ actor QuickTodoCalendarSyncService:
     }
 
     private func requestAccess() async throws -> Bool {
+        if let accessOverride { return try await accessOverride() }
         let status = EKEventStore.authorizationStatus(for: .event)
         switch status {
         case .notDetermined:
@@ -494,42 +494,63 @@ actor QuickTodoCalendarSyncService:
         }
     }
 
-    private func writableCalendar() throws -> EKCalendar {
-        try writableCalendar(identifierKey: calendarIdentifierKey, title: calendarTitle)
+    private func verifiedCalendarID(for identifierKey: String) -> String? {
+        (try? managedCalendar(identifierKey: identifierKey))?.calendarIdentifier
+    }
+
+    private func managedCalendar(identifierKey: String, writing: Bool = false) throws -> EKCalendar? {
+        guard let binding = defaults.dictionary(forKey: identifierKey + ".verified") else {
+            return nil
+        }
+        guard let identifier = binding["calendar"] as? String,
+              let sourceID = binding["source"] as? String,
+              let calendar = eventStore.calendar(withIdentifier: identifier),
+              ManagedCalendarBinding(calendarID: identifier, sourceID: sourceID).contains(
+                calendarID: calendar.calendarIdentifier, sourceID: calendar.source?.sourceIdentifier
+              ),
+              !calendar.isSubscribed,
+              !writing || calendar.allowsContentModifications else {
+            throw QuickTodoCalendarSyncError.noWritableCalendar
+        }
+        return calendar
     }
 
     private func writableCalendar(identifierKey: String, title: String) throws -> EKCalendar {
-        if let identifier = UserDefaults.standard.string(forKey: identifierKey),
-           let calendar = eventStore.calendar(withIdentifier: identifier),
-           calendar.allowsContentModifications {
-            return calendar
-        }
+        if let calendar = try managedCalendar(identifierKey: identifierKey, writing: true) { return calendar }
+        guard let source = preferredCalendarSource() else { throw QuickTodoCalendarSyncError.noWritableCalendar }
 
-        if let existing = eventStore.calendars(for: .event).first(where: {
-            $0.title == title && $0.allowsContentModifications
-        }) {
-            UserDefaults.standard.set(existing.calendarIdentifier, forKey: identifierKey)
-            return existing
+        // Old preferences recorded calendars selected by name. Create a dedicated calendar
+        // before making any new writes. Existing events outside that binding are left alone.
+        let calendar = EKCalendar(for: .event, eventStore: eventStore)
+        calendar.title = title
+        calendar.source = source
+        try eventStore.saveCalendar(calendar, commit: true)
+        guard calendar.allowsContentModifications, !calendar.calendarIdentifier.isEmpty else {
+            throw QuickTodoCalendarSyncError.noWritableCalendar
         }
+        defaults.set(["calendar": calendar.calendarIdentifier, "source": source.sourceIdentifier],
+                     forKey: identifierKey + ".verified")
+        return calendar
+    }
 
-        if let source = preferredCalendarSource() {
-            let calendar = EKCalendar(for: .event, eventStore: eventStore)
-            calendar.title = title
-            calendar.source = source
-            do {
-                try eventStore.saveCalendar(calendar, commit: true)
-                UserDefaults.standard.set(calendar.calendarIdentifier, forKey: identifierKey)
-                return calendar
-            } catch {
-                // Some managed accounts do not allow calendar creation; use their default event calendar.
-            }
-        }
+    private func removeCalendarEvent(
+        eventID: String?, stableIdentity: String, identifierKey: String, now: Date, span: EKSpan = .thisEvent
+    ) throws {
+        guard let event = try managedEvent(eventID: eventID, stableIdentity: stableIdentity,
+                                           identifierKey: identifierKey, now: now, writing: true)
+        else { return }
+        try eventStore.remove(event, span: span, commit: true)
+    }
 
-        if let fallback = eventStore.defaultCalendarForNewEvents,
-           fallback.allowsContentModifications {
-            return fallback
+    private func managedEvent(
+        eventID: String?, stableIdentity: String, identifierKey: String, now: Date, writing: Bool = false
+    ) throws -> EKEvent? {
+        guard let calendar = try managedCalendar(identifierKey: identifierKey, writing: writing) else {
+            if eventID != nil { throw QuickTodoCalendarSyncError.unverifiedCalendarEvent }
+            return nil
         }
-        throw QuickTodoCalendarSyncError.noWritableCalendar
+        return try findEvent(eventID: eventID, stableIdentity: stableIdentity, in: calendar,
+                             now: now, allowNewProjection: false)
     }
 
     private func preferredCalendarSource() -> EKSource? {
@@ -547,79 +568,43 @@ actor QuickTodoCalendarSyncService:
     private func findEvent(
         eventID: String?,
         stableIdentity: String,
-        now: Date
-    ) -> EKEvent? {
-        if let eventID,
-           let linked = eventStore.calendarItem(withIdentifier: eventID) as? EKEvent,
-           event(linked, matchesStableIdentity: stableIdentity) {
-            return linked
+        in calendar: EKCalendar,
+        now: Date,
+        allowNewProjection: Bool = true
+    ) throws -> EKEvent? {
+        guard let sourceID = calendar.source?.sourceIdentifier else { throw QuickTodoCalendarSyncError.noWritableCalendar }
+        let binding = ManagedCalendarBinding(calendarID: calendar.calendarIdentifier, sourceID: sourceID)
+        func matches(_ event: EKEvent) -> Bool {
+            binding.matchesEvent(calendarID: event.calendar?.calendarIdentifier,
+                sourceID: event.calendar?.source?.sourceIdentifier, eventURL: event.url, stableIdentity: stableIdentity)
         }
+        let linked = eventID.flatMap { eventStore.calendarItem(withIdentifier: $0) as? EKEvent }
+        if let linked, matches(linked) { return linked }
 
         let systemCalendar = Calendar.current
         let searchStart = systemCalendar.date(byAdding: .year, value: -20, to: now)
             ?? now.addingTimeInterval(-20 * 365 * 24 * 60 * 60)
         let searchEnd = systemCalendar.date(byAdding: .year, value: 5, to: now)
             ?? now.addingTimeInterval(5 * 365 * 24 * 60 * 60)
-        let calendars = eventStore.calendars(for: .event)
         var rangeStart = searchStart
-
+        var result: EKEvent?
         while rangeStart < searchEnd {
-            let proposedEnd = systemCalendar.date(
-                byAdding: .year,
-                value: 3,
-                to: rangeStart
-            ) ?? rangeStart.addingTimeInterval(3 * 365 * 24 * 60 * 60)
+            let proposedEnd = systemCalendar.date(byAdding: .year, value: 3, to: rangeStart)
+                ?? rangeStart.addingTimeInterval(3 * 365 * 24 * 60 * 60)
             let rangeEnd = min(proposedEnd, searchEnd)
-            let predicate = eventStore.predicateForEvents(
-                withStart: rangeStart,
-                end: rangeEnd,
-                calendars: calendars
-            )
-            if let match = eventStore.events(matching: predicate).first(where: {
-                event($0, matchesStableIdentity: stableIdentity)
-            }) {
-                return match
+            let predicate = eventStore.predicateForEvents(withStart: rangeStart, end: rangeEnd, calendars: [calendar])
+            for event in eventStore.events(matching: predicate) where matches(event) {
+                if let result, result.calendarItemIdentifier != event.calendarItemIdentifier {
+                    throw QuickTodoCalendarSyncError.ambiguousCalendarEvent
+                }
+                if result == nil { result = event }
             }
             rangeStart = rangeEnd
         }
-        return nil
-    }
-
-    private func event(_ event: EKEvent, matchesStableIdentity stableIdentity: String) -> Bool {
-        if event.url?.absoluteString == stableIdentity { return true }
-        guard let identityID = URL(string: stableIdentity)?.lastPathComponent else {
-            return false
+        if result == nil, linked != nil, !allowNewProjection {
+            throw QuickTodoCalendarSyncError.unverifiedCalendarEvent
         }
-        return event.notes?.contains("ID: \(identityID)") ?? false
-    }
-
-    private func findExistingEvent(
-        for item: QuickTodoItem,
-        now: Date,
-        calendar systemCalendar: Calendar,
-        eventCalendar: EKCalendar
-    ) -> EKEvent? {
-        let earliest = min(item.createdAt, item.completedAt ?? now)
-        let start = systemCalendar.date(
-            byAdding: .day,
-            value: -1,
-            to: systemCalendar.startOfDay(for: earliest)
-        ) ?? earliest.addingTimeInterval(-24 * 60 * 60)
-        let end = systemCalendar.date(
-            byAdding: .day,
-            value: 2,
-            to: systemCalendar.startOfDay(for: now)
-        ) ?? now.addingTimeInterval(2 * 24 * 60 * 60)
-        let predicate = eventStore.predicateForEvents(
-            withStart: start,
-            end: end,
-            calendars: [eventCalendar]
-        )
-        let expectedURL = "taskreminder://small-todo/\(item.id.uuidString)"
-        let expectedID = "ID: \(item.id.uuidString)"
-        return eventStore.events(matching: predicate).first {
-            $0.url?.absoluteString == expectedURL || ($0.notes?.contains(expectedID) ?? false)
-        }
+        return result
     }
 
     private func snapshot(
