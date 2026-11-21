@@ -228,6 +228,17 @@ enum SyncOperationPayload: Equatable, Sendable {
     case longTermAnchorProjection(LongTermAnchorProjectionSyncPayload)
     case longTermAnchorDelete(LongTermAnchorDeleteSyncPayload)
 
+    var scheduleOccurrence: Date? {
+        switch self {
+        case .scheduleEventProjection(let payload) where payload.editScope != .allEvents:
+            return payload.occurrenceStartDate
+        case .scheduleEventDelete(let payload) where payload.editScope != .allEvents:
+            return payload.occurrenceStartDate
+        default:
+            return nil
+        }
+    }
+
     var kind: SyncOperationKind {
         switch self {
         case .reminderState: return .reminderState

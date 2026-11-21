@@ -13,8 +13,10 @@ enum SyncOperationKey {
         "calendar:\(quickTodoID.uuidString)"
     }
 
-    static func scheduleCalendar(_ scheduleEventID: UUID) -> String {
-        "schedule-calendar:\(scheduleEventID.uuidString)"
+    static func scheduleCalendar(_ scheduleEventID: UUID, occurrence: Date? = nil) -> String {
+        let series = "schedule-calendar:\(scheduleEventID.uuidString)"
+        guard let occurrence else { return series }
+        return series + ":occurrence:" + String(occurrence.timeIntervalSinceReferenceDate)
     }
 
     static func longTermAnchorCalendar(_ anchorID: UUID) -> String {

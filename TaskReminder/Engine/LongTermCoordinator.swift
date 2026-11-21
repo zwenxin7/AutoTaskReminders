@@ -409,9 +409,7 @@ final class LongTermCoordinator: ObservableObject {
     private func reconcileOwnedCalendarChanges() async {
         if let service = calendarService as? any ScheduleCalendarServicing {
             for event in store.scheduleEvents {
-                guard !store.hasPendingCalendarIntent(
-                    coalescingKey: SyncOperationKey.scheduleCalendar(event.id)
-                ) else { continue }
+                guard !store.hasPendingScheduleIntent(id: event.id) else { continue }
                 do {
                     let snapshot = try await service.observeScheduleEvent(
                         eventID: event.calendarEventID,

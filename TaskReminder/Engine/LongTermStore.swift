@@ -14,12 +14,14 @@ enum LongTermStoreError: LocalizedError {
     case missingEntity(String)
     case malformedEntity(String)
     case duplicateAnchorDay
+    case missingOccurrence
 
     var errorDescription: String? {
         switch self {
         case .missingEntity(let name): return "The \(name) storage entity is unavailable."
         case .malformedEntity(let name): return "Stored \(name) data is incomplete."
         case .duplicateAnchorDay: return "Only one Long-Term Anchor can occupy a day."
+        case .missingOccurrence: return "Select the occurrence again before editing this recurring event."
         }
     }
 }
@@ -273,10 +275,12 @@ final class LongTermStore: ObservableObject {
             let entity = try existing ?? insertEntity("ScheduleEventEntity")
             var desired = event
             desired.updatedAt = Date()
+            let occurrence: Date?
             if let existing,
                (try mapScheduleEvent(existing)).recurrence == .weekly,
-               scope != .allEvents,
-               let occurrenceStartDate {
+               scope != .allEvents {
+                guard let occurrenceStartDate else { throw LongTermStoreError.missingOccurrence }
+                occurrence = occurrenceStartDate
                 for prior in try fetchEntities("ScheduleEventExceptionEntity") where
                     prior.value(forKey: "scheduleEventID") as? UUID == event.id &&
                     prior.value(forKey: "originalStartDate") as? Date == occurrenceStartDate {
@@ -294,16 +298,17 @@ final class LongTermStore: ObservableObject {
                 )
                 apply(exception, to: try insertEntity("ScheduleEventExceptionEntity"))
             } else {
+                occurrence = nil
                 apply(desired, to: entity)
             }
             _ = try SyncOperationStore(context: context).enqueue(
-                coalescingKey: SyncOperationKey.scheduleCalendar(event.id),
+                coalescingKey: SyncOperationKey.scheduleCalendar(event.id, occurrence: occurrence),
                 targetID: event.id.uuidString,
                 payload: .scheduleEventProjection(
                     ScheduleEventProjectionSyncPayload(
                         event: desired,
-                        editScope: scope,
-                        occurrenceStartDate: occurrenceStartDate
+                        editScope: occurrence == nil ? .allEvents : scope,
+                        occurrenceStartDate: occurrence
                     )
                 )
             )
@@ -327,27 +332,29 @@ final class LongTermStore: ObservableObject {
         do {
             guard let entity = try findEntity("ScheduleEventEntity", id: id) else { return true }
             let event = try mapScheduleEvent(entity)
-            _ = try SyncOperationStore(context: context).enqueue(
-                coalescingKey: SyncOperationKey.scheduleCalendar(id),
+            let occurrence: Date?
+            if scope != .allEvents && event.recurrence == .weekly {
+                guard let occurrenceStartDate else { throw LongTermStoreError.missingOccurrence }
+                occurrence = occurrenceStartDate
+            } else {
+                occurrence = nil
+            }
+            let operations = SyncOperationStore(context: context)
+            if occurrence == nil { try operations.discardScheduleOccurrenceOperations(for: id) }
+            _ = try operations.enqueue(
+                coalescingKey: SyncOperationKey.scheduleCalendar(id, occurrence: occurrence),
                 targetID: id.uuidString,
                 payload: .scheduleEventDelete(
                     ScheduleEventDeleteSyncPayload(
                         scheduleEventID: id,
                         calendarEventID: event.calendarEventID,
                         stableIdentity: event.stableIdentity,
-                        editScope: scope,
-                        occurrenceStartDate: occurrenceStartDate
+                        editScope: occurrence == nil ? .allEvents : scope,
+                        occurrenceStartDate: occurrence
                     )
                 )
             )
-            if scope == .allEvents || event.recurrence == .none {
-                context.delete(entity)
-                for exceptionEntity in try fetchEntities("ScheduleEventExceptionEntity") where
-                    exceptionEntity.value(forKey: "scheduleEventID") as? UUID == id {
-                    context.delete(exceptionEntity)
-                }
-            } else {
-                let originalStart = occurrenceStartDate ?? event.startDate
+            if let originalStart = occurrence {
                 for prior in try fetchEntities("ScheduleEventExceptionEntity") where
                     prior.value(forKey: "scheduleEventID") as? UUID == id &&
                     prior.value(forKey: "originalStartDate") as? Date == originalStart {
@@ -361,6 +368,12 @@ final class LongTermStore: ObservableObject {
                     createdAt: Date()
                 )
                 apply(exception, to: try insertEntity("ScheduleEventExceptionEntity"))
+            } else {
+                context.delete(entity)
+                for exceptionEntity in try fetchEntities("ScheduleEventExceptionEntity") where
+                    exceptionEntity.value(forKey: "scheduleEventID") as? UUID == id {
+                    context.delete(exceptionEntity)
+                }
             }
             try coreDataStack.saveContextThrowing()
             try reload()
@@ -461,9 +474,14 @@ final class LongTermStore: ObservableObject {
         (try? SyncOperationStore(context: context).fetch(coalescingKey: coalescingKey)) != nil
     }
 
+    func hasPendingScheduleIntent(id: UUID) -> Bool {
+        let operations = try? SyncOperationStore(context: context).scheduleOperations(for: id)
+        return operations?.isEmpty != true
+    }
+
     func importExternalScheduleChange(id: UUID, snapshot: CalendarEventSnapshot?) {
         do {
-            guard !hasPendingCalendarIntent(coalescingKey: SyncOperationKey.scheduleCalendar(id)),
+            guard !hasPendingScheduleIntent(id: id),
                   let entity = try findEntity("ScheduleEventEntity", id: id) else { return }
             guard let snapshot else {
                 // Schedule events are app-owned; an external Calendar deletion is authoritative.
@@ -473,6 +491,8 @@ final class LongTermStore: ObservableObject {
                 return
             }
             var value = try mapScheduleEvent(entity)
+            // A readback of a later occurrence cannot establish a new start for the series.
+            if value.recurrence == .weekly && snapshot.startDate != value.startDate { return }
             value.title = snapshot.title
             value.location = snapshot.location ?? ""
             value.notes = Self.userNotes(fromOwnedNotes: snapshot.notes)

@@ -5,6 +5,46 @@ import XCTest
 
 @MainActor
 final class ExternalSyncReconcilerTests: XCTestCase {
+    func testRecurringChangesReplayIndependentlyWithoutReplacingSeriesLink() async throws {
+        let stack = try await makeStack()
+        let store = LongTermStore(coreDataStack: stack)
+        let outbox = SyncOperationStore(context: stack.viewContext)
+        let first = reconciliationNow.addingTimeInterval(3600)
+        let second = first.addingTimeInterval(7 * 86400)
+        let series = ScheduleEvent(title: "Class", startDate: first,
+            endDate: first.addingTimeInterval(3600), recurrence: .weekly)
+        XCTAssertTrue(store.saveScheduleEvent(series))
+        XCTAssertTrue(store.deleteScheduleEvent(id: series.id, scope: .thisEvent, occurrenceStartDate: first))
+        var edited = series
+        edited.title = "Second class"
+        edited.startDate = second.addingTimeInterval(3600)
+        edited.endDate = second.addingTimeInterval(7200)
+        XCTAssertTrue(store.saveScheduleEvent(edited, scope: .thisEvent, occurrenceStartDate: second))
+        XCTAssertEqual(try outbox.scheduleOperations(for: series.id).count, 3)
+
+        let reminders = ReconcilerReminderService()
+        let calendar = RecurringCalendarFixture()
+        let later = Date().addingTimeInterval(30)
+        let reconciler = ExternalSyncReconciler(
+            operationStoreProvider: { outbox }, reminderService: reminders, reminderDeleter: reminders,
+            calendarService: calendar, nowProvider: { later }, longTermCalendarModeProvider: { .active }
+        )
+        defer { reconciler.stop() }
+        await reconciler.reconcileCalendarAndWait()
+
+        let reads = await calendar.observed
+        let writes = await calendar.written
+        XCTAssertEqual(writes.first, .series)
+        XCTAssertTrue(writes.contains(.deleted(first)))
+        XCTAssertTrue(writes.contains(.edited(second)))
+        XCTAssertTrue(reads.contains(RecurringCalendarFixture.Read(occurrence: first, projectedStart: nil)))
+        XCTAssertTrue(reads.contains(RecurringCalendarFixture.Read(occurrence: second, projectedStart: edited.startDate)))
+        XCTAssertTrue(try outbox.scheduleOperations(for: series.id).isEmpty)
+        try store.reload()
+        XCTAssertEqual(store.scheduleEvents.first?.calendarEventID, "series-event")
+        XCTAssertEqual(store.scheduleExceptions.count, 2)
+    }
+
     func testActiveCalendarProjectionPersistsEventIDAndAcknowledgesOperation() async throws {
         let stack = try await makeStack()
         let store = SyncOperationStore(context: stack.viewContext)
@@ -712,6 +752,60 @@ final class ExternalSyncReconcilerTests: XCTestCase {
         request.fetchLimit = 1
         return try context.fetch(request).first?.value(forKey: "calendarEventID") as? String
     }
+}
+
+private actor RecurringCalendarFixture: QuickTodoCalendarOperationServicing, ScheduleCalendarServicing {
+    enum Write: Equatable {
+        case series
+        case edited(Date)
+        case deleted(Date)
+    }
+    struct Read: Equatable {
+        let occurrence: Date?
+        let projectedStart: Date?
+    }
+
+    private var base: ScheduleEvent?
+    private var overrides: [Date: ScheduleEvent] = [:]
+    private(set) var written: [Write] = []
+    private(set) var observed: [Read] = []
+
+    func applyScheduleProjection(_ payload: ScheduleEventProjectionSyncPayload, now: Date) async throws -> String {
+        if let occurrence = payload.occurrenceStartDate {
+            written.append(.edited(occurrence))
+            overrides[occurrence] = payload.event
+            return "detached-event"
+        }
+        written.append(.series)
+        base = payload.event
+        return "series-event"
+    }
+
+    func applyScheduleDelete(_ payload: ScheduleEventDeleteSyncPayload, now: Date) async throws {
+        if let occurrence = payload.occurrenceStartDate {
+            written.append(.deleted(occurrence))
+            overrides.removeValue(forKey: occurrence)
+        } else {
+            base = nil
+        }
+    }
+
+    func observeScheduleEvent(eventID: String?, stableIdentity: String, occurrence: Date?,
+                              projectedStart: Date?, now: Date) async throws -> CalendarEventSnapshot? {
+        observed.append(Read(occurrence: occurrence, projectedStart: projectedStart))
+        guard let event = occurrence.map({ overrides[$0] }) ?? base else { return nil }
+        return CalendarEventSnapshot(eventID: eventID ?? "series-event", calendarID: "managed",
+            calendarTitle: "Schedule", calendarColorHex: "#123456", title: event.title, location: nil, notes: nil,
+            startDate: event.startDate, endDate: event.endDate, isAllDay: event.isAllDay, isFree: false,
+            isOwnedSchedule: true, isOwnedAnchor: false, stableIdentity: stableIdentity)
+    }
+
+    func applyCalendarProjection(_ payload: QuickTodoCalendarProjectionSyncPayload, now: Date) async throws -> String {
+        throw QuickTodoCalendarSyncError.noWritableCalendar
+    }
+    func applyCalendarDelete(_ payload: QuickTodoCalendarDeleteSyncPayload, now: Date) async throws {}
+    func observeCalendarEvent(eventID: String?, stableIdentity: String,
+                              now: Date) async throws -> QuickTodoCalendarEventSnapshot? { nil }
 }
 
 private final class ReconcilerModeBox {
