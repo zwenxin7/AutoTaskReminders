@@ -25,6 +25,9 @@ final class MiniProgressViewModel: ObservableObject {
     @Published var draftProgress: Double?
     @Published var draftNote = ""
     @Published var timerSettings = FocusTimerSettings()
+    @Published var isCompact = false
+
+    var hasDraft: Bool { draftProgress != nil || !draftNote.isEmpty }
 
     init(item: MiniProgressItem) {
         self.item = item
@@ -39,7 +42,8 @@ enum MiniProgressWindowPolicy {
 }
 
 struct MiniProgressLayout {
-    static let expandedSize = NSSize(width: 340, height: 320)
+    static let expandedSize = NSSize(width: 340, height: 304)
+    static let compactSize = NSSize(width: 310, height: 44)
     static let petIconSize = NSSize(width: 56, height: 56)
     static let petSelectorWidth: CGFloat = 300
     static let petSelectorRowHeight: CGFloat = 54
@@ -234,8 +238,9 @@ class MiniProgressController: NSObject, ObservableObject {
                 self?.addNote(id: id, note: note, progress: progress) ?? false
             },
             onCollapseRequested: { [weak self] in
-                self?.collapseAllToPet()
+                self?.collapseTask(id: id)
             },
+            onExpandRequested: { [weak self] in self?.restoreTask(id: id) },
             onTimerSettings: { [weak self] settings in
                 self?.configureTimer(id: id, settings: settings) ?? false
             },
@@ -247,7 +252,7 @@ class MiniProgressController: NSObject, ObservableObject {
                 self?.switchFocusTask(from: id, to: taskID) ?? false
             }
         )
-        let hosting = NSHostingView(rootView: view)
+        let hosting = FirstClickHostingView(rootView: view)
         hosting.sizingOptions = []
         let size = MiniProgressLayout.expandedSize
         hosting.frame = NSRect(origin: .zero, size: size)
@@ -602,6 +607,12 @@ class MiniProgressController: NSObject, ObservableObject {
     ) -> Bool {
         acceptor?(id, item) ?? true
     }
+
+    private func collapseTask(id: String) {
+        guard visibleTaskID == id, let model = viewModels[id] else { return }
+        if model.isCompact { collapseAllToPet() }
+        else { showTask(id: id, compact: true) }
+    }
     
     /// Replaces every visible progress panel with one passive companion. Task windows remain alive
     /// and their timers continue to run; only their AppKit presentation changes.
@@ -678,7 +689,7 @@ class MiniProgressController: NSObject, ObservableObject {
             return
         }
         if activeItems.count == 1, let item = activeItems.first {
-            restoreTask(id: item.id)
+            showTask(id: item.id, compact: true)
             return
         }
         guard !miniItems.isEmpty else { return }
@@ -707,14 +718,28 @@ class MiniProgressController: NSObject, ObservableObject {
     }
 
     func restoreTask(id: String) {
+        showTask(id: id, compact: false)
+    }
+
+    private func showTask(id: String, compact: Bool) {
         guard Thread.isMainThread else {
-            DispatchQueue.main.async { [weak self] in self?.restoreTask(id: id) }
+            DispatchQueue.main.async { [weak self] in self?.showTask(id: id, compact: compact) }
             return
         }
-        guard let panel = miniWindows[id] else { return }
-        if visibleTaskID == id, panel.isVisible,
-           panel.alphaValue == 1, panel.frame.size == MiniProgressLayout.expandedSize {
-            WindowPresenter.bringToFront(panel, level: .floating)
+        guard let panel = miniWindows[id], let model = viewModels[id] else { return }
+        let size = compact ? MiniProgressLayout.compactSize : MiniProgressLayout.expandedSize
+        if visibleTaskID == id, panel.isVisible, panel.alphaValue == 1 {
+            let frame = panel.frame
+            let target = NSRect(x: frame.maxX - size.width, y: frame.minY, width: size.width, height: size.height)
+            if model.isCompact != compact || frame.size != size {
+                model.isCompact = compact
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = accessibilityReduceMotion ? 0 : 0.18
+                    context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                    panel.animator().setFrame(target, display: true)
+                }
+            }
+            if !compact { WindowPresenter.bringToFront(panel, level: .floating) }
             return
         }
 
@@ -727,11 +752,13 @@ class MiniProgressController: NSObject, ObservableObject {
         }
         let source = petPanel?.frame ?? petFrame(selectorVisible: false)
         hidePet()
-        let target = expandedFrame()
+        model.isCompact = compact
+        let target = progressFrame(size: size)
         panel.hidesOnDeactivate = false
         panel.alphaValue = 0
         panel.setFrame(accessibilityReduceMotion ? target : source, display: false)
-        WindowPresenter.bringToFront(panel, level: .floating)
+        if compact { panel.orderFrontRegardless() }
+        else { WindowPresenter.bringToFront(panel, level: .floating) }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = animationDuration(0.24, animated: true)
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -866,11 +893,15 @@ class MiniProgressController: NSObject, ObservableObject {
     }
 
     private func expandedFrame() -> NSRect {
+        progressFrame(size: MiniProgressLayout.expandedSize)
+    }
+
+    private func progressFrame(size: NSSize) -> NSRect {
         let visibleFrame = activeScreen()?.visibleFrame
             ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         return MiniProgressLayout.bottomRightFrame(
             in: visibleFrame,
-            size: MiniProgressLayout.expandedSize
+            size: size
         )
     }
 

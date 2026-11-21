@@ -306,7 +306,7 @@ final class FocusTimerControllerTests: XCTestCase {
             var submitted: [FocusTimerSettings] = []
             let view = MiniProgressView(model: model, onUpdateProgress: { _ in true }, onPauseResume: { true },
                 onFinishSession: { _ in true }, onForceEnd: { _, _ in true }, onAddNote: { _, _ in true },
-                onCollapseRequested: {}, onTimerSettings: { submitted.append($0); return true },
+                onCollapseRequested: {}, onExpandRequested: {}, onTimerSettings: { submitted.append($0); return true },
                 onTimerAction: { _ in true }, nextTasks: { [] }, onNextTask: { _ in true })
             let host = NSHostingView(rootView: view)
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: MiniProgressLayout.expandedSize),
@@ -369,17 +369,17 @@ final class FocusTimerControllerTests: XCTestCase {
         }
     }
 
-    func testCompactViewHasApprovedLogicalSize() {
+    func testExpandedTimerFitsItsPanel() {
         let item = MiniProgressItem(id: "layout", title: "Focus layout", progress: 0.3, elapsedTime: 0,
                                     isPaused: false, estimatedMinutes: 30, notes: "", sessions: [], type: .task,
                                     focusTimer: FocusTimerState(settings: FocusTimerSettings(mode: .pomodoro)))
         let view = MiniProgressView(model: MiniProgressViewModel(item: item), onUpdateProgress: { _ in true },
             onPauseResume: { true }, onFinishSession: { _ in true }, onForceEnd: { _,_ in true },
-            onAddNote: { _,_ in true }, onCollapseRequested: {}, onTimerSettings: { _ in true },
+            onAddNote: { _,_ in true }, onCollapseRequested: {}, onExpandRequested: {}, onTimerSettings: { _ in true },
             onTimerAction: { _ in true }, nextTasks: { [] }, onNextTask: { _ in true })
         let host = NSHostingView(rootView: view)
         XCTAssertEqual(host.fittingSize.width, 340, accuracy: 1)
-        XCTAssertEqual(host.fittingSize.height, 320, accuracy: 1)
+        XCTAssertEqual(host.fittingSize.height, MiniProgressLayout.expandedSize.height, accuracy: 1)
     }
 
     func testAlertOnceSettingsPreserveCurrentPhaseAndRestoreWaitsForResume() throws {

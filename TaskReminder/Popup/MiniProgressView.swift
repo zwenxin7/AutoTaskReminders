@@ -2,13 +2,16 @@ import SwiftUI
 
 struct MiniProgressView: View {
     @ObservedObject var model: MiniProgressViewModel
+    @ObservedObject private var listThemes = ListThemeStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     let onUpdateProgress: (Double) -> Bool
     let onPauseResume: () -> Bool
     let onFinishSession: (Double) -> Bool
     let onForceEnd: (Double, String) -> Bool
     let onAddNote: (String, Double) -> Bool
     let onCollapseRequested: () -> Void
+    let onExpandRequested: () -> Void
     let onTimerSettings: (FocusTimerSettings) -> Bool
     let onTimerAction: (FocusTimerAction) -> Bool
     let nextTasks: () -> [TaskItem]
@@ -29,13 +32,25 @@ struct MiniProgressView: View {
     private var item: MiniProgressItem { model.item }
     private var clock: FocusTimerState? { item.focusTimer }
     private var currentProgress: Double { model.draftProgress ?? item.progress }
+    private var taskAccent: Color? {
+        guard item.type == .task, let hex = listThemes.colorHex(for: item.reminderListIdentifier) else { return nil }
+        return ListThemeTokens(colorHex: hex, colorScheme: colorScheme).accent
+    }
     private var phaseColor: Color {
         if clock?.phase.isRunning == false { return .primaryRed }
         if item.isPaused { return .primaryOrange }
-        return clock?.phase == .rest ? .primaryGreen : .primaryBlue
+        return clock?.phase == .rest ? .primaryGreen : (taskAccent ?? .primaryBlue)
     }
 
     var body: some View {
+        Group {
+            if model.isCompact { compactSession }
+            else { fullSession }
+        }
+        .onExitCommand(perform: onCollapseRequested)
+    }
+
+    private var fullSession: some View {
         VStack(spacing: 7) {
             header
             if historyShown {
@@ -52,13 +67,83 @@ struct MiniProgressView: View {
         }
         .padding(12)
         .frame(width: MiniProgressLayout.expandedSize.width, height: MiniProgressLayout.expandedSize.height)
-        .solidPanelStyle(cornerRadius: CornerRadius.card, borderWidth: 1.5)
+        .solidPanelStyle(cornerRadius: CornerRadius.card, borderWidth: 0.5)
         .overlay(alignment: .bottom) { errorNotice.padding(.horizontal, 12).padding(.bottom, 46) }
-        .listTheme(item.type == .task ? item.reminderListIdentifier : nil)
+    }
+
+    private var taskMarker: some View {
+        Capsule().fill(taskAccent ?? Color.secondary.opacity(0.45))
+            .frame(width: 3, height: 12).accessibilityHidden(true)
+    }
+
+    private var compactStatus: String? {
+        if model.saveError != nil { return "Save failed" }
+        if let clock, !clock.phase.isRunning { return clock.phase.title }
+        if item.isPaused { return "Paused" }
+        if clock?.phase == .rest { return "Break" }
+        if model.hasDraft { return "Unsaved" }
+        return nil
+    }
+
+    private var compactSession: some View {
+        HStack(spacing: 6) {
+            Button(action: onExpandRequested) {
+                HStack(spacing: 6) {
+                    taskMarker
+                    Text(item.title).lineLimit(1).truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let compactStatus {
+                        Text(compactStatus).font(.system(size: 10))
+                            .foregroundColor(model.saveError != nil || clock?.phase.isRunning == false ? .primaryRed : .secondary)
+                            .fixedSize()
+                    }
+                    Text(formatTime(clock?.remaining ?? item.elapsedTime))
+                        .font(.system(size: 17, weight: .medium, design: .monospaced)).fixedSize()
+                }
+                .frame(minHeight: 30)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help([item.title, compactStatus, "Open session details"].compactMap { $0 }.joined(separator: " · "))
+            .accessibilityLabel("Open session details for \(item.title)")
+            .accessibilityValue("\(compactStatus ?? (clock == nil ? "Elapsed" : "Focus")), \(formatTime(clock?.remaining ?? item.elapsedTime))")
+            .accessibilityIdentifier("focus-expand-panel")
+
+            if clock?.phase.isRunning != false {
+                iconButton(item.isPaused ? "play.fill" : "pause.fill", label: item.isPaused ? "Resume timer" : "Pause timer",
+                           identifier: "focus-compact-pause") { perform(.pauseResume) }
+            }
+            iconButton("arrow.down.right.and.arrow.up.left", label: "Collapse to timer ring",
+                       identifier: "focus-collapse-ring", action: onCollapseRequested)
+        }
+        .font(.system(size: 12))
+        .padding(.horizontal, 10)
+        .frame(width: MiniProgressLayout.compactSize.width, height: MiniProgressLayout.compactSize.height)
+        .overlay(alignment: .bottom) {
+            if let clock {
+                phaseProgress(clock).padding(.horizontal, 10).padding(.bottom, 2)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+        .solidPanelStyle(cornerRadius: 10, borderWidth: 0.5)
+    }
+
+    private func iconButton(_ symbol: String, label: String, identifier: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 12))
+                .frame(width: 28, height: 28).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(label).accessibilityLabel(label).accessibilityIdentifier(identifier)
+    }
+
+    private func phaseProgress(_ clock: FocusTimerState) -> some View {
+        ProgressView(value: clock.phaseProgress).controlSize(.mini)
+            .tint(phaseColor).accessibilityLabel("Phase time progress")
     }
 
     private var header: some View {
         HStack(alignment: .top, spacing: 6) {
+            taskMarker.padding(.top, 4)
             Text(item.title)
                 .font(.system(size: 13, weight: .semibold))
                 .lineLimit(2).help(item.title)
@@ -79,8 +164,8 @@ struct MiniProgressView: View {
                 Button("Force End Session…", role: .destructive) { _ = onForceEnd(currentProgress, model.draftNote) }
             } label: { Image(systemName: "ellipsis.circle") }
             .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Session actions")
-            Button(action: onCollapseRequested) { Image(systemName: "rectangle.compress.vertical") }
-                .buttonStyle(.plain).help("Collapse to bell").accessibilityLabel("Collapse mini progress")
+            iconButton("arrow.down.right.and.arrow.up.left", label: "Collapse to timer strip",
+                       identifier: "focus-collapse-strip", action: onCollapseRequested)
         }
         .frame(minHeight: 24)
     }
@@ -117,7 +202,8 @@ struct MiniProgressView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.isPaused ? "PAUSED" : (clock?.phase.title.uppercased() ?? "ELAPSED"))
-                        .font(.system(size: 10, weight: .semibold)).foregroundColor(phaseColor)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(item.isPaused || clock?.phase == .rest ? phaseColor : .textSecondary)
                     if let clock {
                         Text("Cycle \(clock.completedCycles + 1)" +
                              (clock.settings.cyclesBeforeSwitch.map { " / \($0)" } ?? ""))
@@ -129,7 +215,7 @@ struct MiniProgressView: View {
                     .font(.system(size: 32, weight: .regular, design: .monospaced)).monospacedDigit()
             }
             .frame(maxHeight: .infinity, alignment: .center)
-            if let clock { ProgressView(value: clock.phaseProgress).tint(phaseColor).accessibilityLabel("Phase time progress") }
+            if let clock { phaseProgress(clock) }
             HStack {
                 if let clock {
                     Button(clock.settings.cyclesBeforeSwitch.map { "Next task after \($0) cycles" } ?? "Stay on this task") {
@@ -142,7 +228,7 @@ struct MiniProgressView: View {
             HStack(spacing: 6) {
                 Text("Progress")
                 Slider(value: Binding(get: { currentProgress }, set: { model.draftProgress = $0 }), in: 0...1)
-                    .tint(.primaryGreen).accessibilityLabel("Task progress")
+                    .accessibilityLabel("Task progress")
                 Text("\(Int(currentProgress * 100))%").monospacedDigit().frame(width: 32)
             }.font(.system(size: 11))
             TextField("Add a note…", text: $model.draftNote)
@@ -334,8 +420,8 @@ struct MiniProgressView: View {
                 .contentShape(Rectangle())
         }
             .buttonStyle(.plain)
-            .foregroundColor(primary ? .white : .textPrimary)
-            .background(primary ? Color.primaryBlue : Color.textSecondary.opacity(0.12))
+            .foregroundColor(.textPrimary)
+            .background(Color.primary.opacity(primary ? 0.12 : 0.06))
             .cornerRadius(6)
     }
 

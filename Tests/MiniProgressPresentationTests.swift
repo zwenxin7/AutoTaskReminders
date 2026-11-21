@@ -10,7 +10,7 @@ final class MiniProgressPresentationTests: XCTestCase {
         })
     }
 
-    func testReopeningBeforeCollapseCompletesKeepsExpandedWindowVisible() async throws {
+    func testReopeningBeforeCollapseCompletesKeepsTimerStripVisible() async throws {
         let suite = "MiniProgressPresentationTests.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
         let controller = MiniProgressController(defaults: defaults)
@@ -26,7 +26,62 @@ final class MiniProgressPresentationTests: XCTestCase {
         XCTAssertFalse(controller.isPetVisibleForTesting)
         XCTAssertTrue(window.isVisible)
         XCTAssertEqual(window.alphaValue, 1, accuracy: 0.01)
-        XCTAssertEqual(window.frame.size, MiniProgressLayout.expandedSize)
+        XCTAssertEqual(window.frame.size, MiniProgressLayout.compactSize)
+    }
+
+    func testNativeTimerControlsFoldInBothDirectionsWithoutSavingDrafts() async throws {
+        _ = NSApplication.shared
+        for attribute in ["AXManualAccessibility", "AXEnhancedUserInterface"] {
+            NSApp.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: NSNumber(value: true), with: attribute)
+        }
+        let suite = "MiniProgressFolding.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let controller = MiniProgressController(defaults: defaults)
+        defer { controller.closeAll(); defaults.removePersistentDomain(forName: suite) }
+        var writes = 0
+        controller.onItemUpdated = { _, _ in writes += 1; return true }
+        XCTAssertTrue(controller.show(title: "A long task title that should fit or truncate without hiding the timer controls",
+                                      id: "fold", progress: 0.2, estimatedMinutes: 25, type: .task))
+        let taskWindow = try panel(controller, id: "fold")
+        let model = try XCTUnwrap(controller.viewModelForTesting(id: "fold"))
+        model.draftNote = "Keep this unsaved note"
+        model.draftProgress = 0.65
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let initialFrame = taskWindow.frame
+        try await press("focus-collapse-strip", in: taskWindow)
+        XCTAssertEqual(taskWindow.frame.size, MiniProgressLayout.compactSize)
+        XCTAssertEqual(taskWindow.frame.maxX, initialFrame.maxX, accuracy: 1)
+        XCTAssertEqual(taskWindow.frame.minY, initialFrame.minY, accuracy: 1)
+        XCTAssertEqual(writes, 0)
+        try await press("focus-compact-pause", in: taskWindow)
+        XCTAssertTrue(model.item.isPaused)
+        let pausedAt = model.item.elapsedTime
+        try await press("focus-collapse-ring", in: taskWindow)
+        XCTAssertFalse(taskWindow.isVisible)
+        try await press("focus-open-ring", in: petPanel())
+        XCTAssertTrue(taskWindow.isVisible)
+        XCTAssertEqual(taskWindow.frame.size, MiniProgressLayout.compactSize)
+        XCTAssertFalse(controller.isPetVisibleForTesting)
+        try await press("focus-expand-panel", in: taskWindow)
+        XCTAssertEqual(taskWindow.frame.size, MiniProgressLayout.expandedSize)
+        XCTAssertTrue(model.item.isPaused)
+        XCTAssertEqual(model.item.elapsedTime, pausedAt)
+        XCTAssertEqual(model.item.progress, 0.2)
+        XCTAssertEqual(model.draftNote, "Keep this unsaved note")
+        XCTAssertEqual(model.draftProgress, 0.65)
+        XCTAssertEqual(controller.activeTimerCountForTesting, 1)
+        XCTAssertEqual(writes, 1, "Only pause should write to the session")
+    }
+
+    private func press(_ id: String, in window: NSWindow) async throws {
+        func find(_ element: Any) -> AnyObject? {
+            let object = element as AnyObject
+            if object.accessibilityIdentifier?() == id { return object }
+            return (object.accessibilityChildren?() ?? []).lazy.compactMap { find($0) }.first
+        }
+        let control = try XCTUnwrap(find(window), "Missing native control: \(id)")
+        XCTAssertTrue(control.accessibilityPerformPress?() ?? false, id)
+        try await Task.sleep(nanoseconds: 300_000_000)
     }
 
     func testSleepDuringCollapseDoesNotAllowDeferredPresentationToReappear() async throws {
@@ -48,7 +103,7 @@ final class MiniProgressPresentationTests: XCTestCase {
         try await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertTrue(window.isVisible)
         XCTAssertEqual(window.alphaValue, 1, accuracy: 0.01)
-        XCTAssertEqual(window.frame.size, MiniProgressLayout.expandedSize)
+        XCTAssertEqual(window.frame.size, MiniProgressLayout.compactSize)
     }
 
     func testClickRepairsAnAlreadyVisibleTransparentWindow() async throws {
@@ -61,7 +116,7 @@ final class MiniProgressPresentationTests: XCTestCase {
         try await Task.sleep(nanoseconds: 300_000_000)
         window.alphaValue = 0
         window.setFrame(NSRect(origin: window.frame.origin, size: NSSize(width: 76, height: 76)), display: false)
-        controller.showPetSelector()
+        controller.restoreTask(id: "focus")
         try await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertTrue(window.isVisible)
         XCTAssertEqual(window.alphaValue, 1, accuracy: 0.01)

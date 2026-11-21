@@ -30,7 +30,7 @@ struct MiniProgressPetTaskSummary: Identifiable, Equatable {
 
     var timerDescription: String {
         if let clock = focusTimer {
-            return "\(isPaused ? "Paused" : clock.phase.title) · \(MiniProgressPetState.formatTime(clock.remaining)) remaining"
+            return "\(clock.phase.isRunning && isPaused ? "Paused" : clock.phase.title) · \(timeLabel) remaining"
         }
         let estimate = TimeInterval(estimatedMinutes * 60)
         let remaining = estimate - elapsedTime
@@ -40,6 +40,7 @@ struct MiniProgressPetTaskSummary: Identifiable, Equatable {
     }
 
     var ringProgress: Double { focusTimer?.phaseProgress ?? progress }
+    var timeLabel: String { MiniProgressPetState.formatTime(focusTimer?.remaining ?? elapsedTime) }
 
     var isOvertime: Bool {
         focusTimer == nil && estimatedMinutes > 0 && elapsedTime > TimeInterval(estimatedMinutes * 60)
@@ -69,8 +70,8 @@ struct MiniProgressPetState: Equatable {
     var accessibilitySummary: String {
         guard !tasks.isEmpty else { return "No active tasks" }
         return tasks.map { task in
-            let status = task.isPaused ? "paused" : "running"
-            return "\(task.title), \(task.timerDescription), \(Int(task.progress * 100)) percent, \(status)"
+            let paused = task.focusTimer == nil && task.isPaused ? ", paused" : ""
+            return "\(task.title), \(task.timerDescription), \(Int(task.progress * 100)) percent\(paused)"
         }.joined(separator: "\n")
     }
 
@@ -157,29 +158,34 @@ struct MiniProgressPetView: View {
     private var petButton: some View {
         Button(action: onShowSelector) {
             ZStack {
+                Circle().fill(Color.cardBackground)
                 segmentedProgressRing
-                Circle()
-                    .fill(Color.cardBackground)
-                    .frame(width: 42, height: 42)
-                    .overlay(
-                        Image(systemName: model.state.allTasksPaused ? "bell.slash.fill" : "bell.badge.fill")
-                            .font(.system(size: 20, weight: .semibold))
-                            .foregroundColor(centerColor)
-                            .modifier(TimerBellShake(alertID: model.state.timerAlertID))
-                            .scaleEffect(shouldBreathe && isBreathing ? 1.06 : 0.98)
-                    )
-                    .overlay(Circle().stroke(Color.borderColor, lineWidth: 1))
+                if model.state.taskCount == 1, let task = model.state.tasks.first, model.state.timerAlertID == nil {
+                    VStack(spacing: 1) {
+                        Text(task.timeLabel)
+                            .font(.system(size: task.timeLabel.count > 5 ? 10 : 14, weight: .medium, design: .monospaced))
+                            .fixedSize()
+                        Text(task.isPaused ? "Paused" : (task.focusTimer?.phase == .rest ? "Break" : (task.focusTimer == nil ? "Elapsed" : "Focus")))
+                            .font(.system(size: 9)).foregroundColor(.secondary)
+                    }
+                } else {
+                    Image(systemName: model.state.allTasksPaused ? "bell.slash.fill" : "bell.badge.fill")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundColor(centerColor)
+                        .modifier(TimerBellShake(alertID: model.state.timerAlertID))
+                        .scaleEffect(shouldBreathe && isBreathing ? 1.06 : 0.98)
+                }
             }
             .frame(width: MiniProgressLayout.petIconSize.width, height: MiniProgressLayout.petIconSize.height)
             .overlay(alignment: .topTrailing) {
                 if model.state.taskCount > 1 {
                     Text("\(model.state.taskCount)")
                         .font(.system(size: 10, weight: .bold, design: .rounded))
-                        .foregroundColor(.white)
-                        .frame(width: 18, height: 18)
-                        .background(Color.primaryBlue)
+                        .frame(width: 16, height: 16)
+                        .foregroundColor(.textPrimary)
+                        .background(Color.cardBackground)
                         .clipShape(Circle())
-                        .overlay(Circle().stroke(Color.cardBackground, lineWidth: 1.5))
+                        .overlay(Circle().strokeBorder(Color.borderColor, lineWidth: 0.5))
                         .offset(x: 2, y: -2)
                 }
             }
@@ -187,8 +193,10 @@ struct MiniProgressPetView: View {
             .contentShape(Circle())
         }
         .buttonStyle(PetPressButtonStyle(reduceMotion: reduceMotion))
-        .accessibilityHint("Hover for remaining time; click to open the session")
+        .accessibilityHint(model.state.timerAlertID != nil ? "Open timer alert" :
+                           (model.state.taskCount == 1 ? "Open the timer strip" : "Choose an active task"))
         .accessibilityLabel("TaskReminder active task companion")
+        .accessibilityIdentifier("focus-open-ring")
         .accessibilityValue(model.state.accessibilitySummary)
         .scaleEffect(petScale)
         .opacity(petOpacity)
@@ -206,14 +214,14 @@ struct MiniProgressPetView: View {
 
                 Circle()
                     .trim(from: start, to: start + available)
-                    .stroke(Color.borderColor.opacity(0.45), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                    .stroke(Color.borderColor, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                 Circle()
                     .trim(from: start, to: start + available * task.ringProgress)
-                    .stroke(color(for: task), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                    .stroke(color(for: task), style: StrokeStyle(lineWidth: 2, lineCap: .round))
                     .animation(reduceMotion ? .linear(duration: 0.1) : .easeInOut(duration: 0.25), value: task.ringProgress)
             }
         }
-        .frame(width: 54, height: 54)
+        .frame(width: 52, height: 52)
         .rotationEffect(.degrees(-90))
     }
 
@@ -252,19 +260,18 @@ struct MiniProgressPetView: View {
                     }
                     .padding(.horizontal, Spacing.sm)
                     .frame(height: MiniProgressLayout.petSelectorRowHeight)
-                    .listThemeSurface(.inner, radius: CornerRadius.button)
+                    .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: CornerRadius.button))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .focused($focusedTaskID, equals: task.id)
                 .accessibilityLabel("Open \(task.title)")
                 .accessibilityValue("\(MiniProgressPetState.formatTime(task.elapsedTime)), \(Int(task.progress * 100)) percent")
-                .listTheme(task.type == .task ? task.reminderListIdentifier : nil)
             }
         }
         .padding(Spacing.md)
         .frame(width: MiniProgressLayout.petSelectorWidth)
-        .solidPanelStyle(cornerRadius: CornerRadius.card, borderWidth: 1.5)
+        .solidPanelStyle(cornerRadius: CornerRadius.card, borderWidth: 0.5)
     }
 
     private var hoverSummary: some View {
@@ -292,7 +299,7 @@ struct MiniProgressPetView: View {
         if model.state.timerAlertID != nil || model.state.hasOvertimeTask { return .primaryRed }
         if model.state.allTasksPaused { return .primaryOrange }
         if model.state.isOnBreak { return .primaryGreen }
-        return .primaryBlue
+        return .secondary
     }
 
     private func color(for task: MiniProgressPetTaskSummary) -> Color {
