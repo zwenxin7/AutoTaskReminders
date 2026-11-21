@@ -20,6 +20,7 @@
 		00000000000000000000001E /* FocusWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000000B /* FocusWidget.swift */; };
 		00000000000000000000001F /* PhoneFocusAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000008 /* PhoneFocusAttributes.swift */; };
 		000000000000000000000021 /* TaskReminderFocus.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 00000000000000000000000D /* TaskReminderFocus.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		000000000000000000000032 /* PhoneRankingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000031 /* PhoneRankingsView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -60,6 +61,7 @@
 		00000000000000000000000B /* FocusWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusWidget.swift; sourceTree = "<group>"; };
 		00000000000000000000000C /* TaskReminder.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = TaskReminder.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		00000000000000000000000D /* TaskReminderFocus.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; path = TaskReminderFocus.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000031 /* PhoneRankingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneRankingsView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -80,6 +82,7 @@
 				000000000000000000000003 /* PhoneDayView.swift */,
 				000000000000000000000004 /* PhoneLiveActivities.swift */,
 				000000000000000000000005 /* PhoneNotifications.swift */,
+				000000000000000000000031 /* PhoneRankingsView.swift */,
 				000000000000000000000006 /* PhoneStore.swift */,
 				000000000000000000000007 /* PhoneTasksView.swift */,
 			);
@@ -186,6 +189,7 @@
 				000000000000000000000015 /* PhoneDayView.swift in Sources */,
 				000000000000000000000016 /* PhoneLiveActivities.swift in Sources */,
 				000000000000000000000017 /* PhoneNotifications.swift in Sources */,
+				000000000000000000000032 /* PhoneRankingsView.swift in Sources */,
 				000000000000000000000018 /* PhoneStore.swift in Sources */,
 				000000000000000000000019 /* PhoneTasksView.swift in Sources */,
 				00000000000000000000001A /* PhoneFocusAttributes.swift in Sources */,

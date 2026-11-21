@@ -96,6 +96,9 @@ struct PhoneWorkspace: View {
             PhoneTasksView(store: store, openPermissionSetup: openPermissionSetup)
                 .safeAreaInset(edge: .bottom, spacing: 0) { mini }
                 .tabItem { Label("Tasks", systemImage: "checklist") }
+            PhoneRankingsView()
+                .safeAreaInset(edge: .bottom, spacing: 0) { mini }
+                .tabItem { Label("Rankings", systemImage: "trophy") }
         }
         .onChange(of: shouldOfferSetup, initial: true) { _, offer in
             if offer { openPermissionSetup() }
