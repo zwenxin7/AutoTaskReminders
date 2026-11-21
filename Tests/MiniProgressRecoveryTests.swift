@@ -46,6 +46,38 @@ final class MiniProgressRecoveryTests: XCTestCase {
         }
     }
 
+    func testOnlyTheBoundPartOfAPlanIsReleasedAfterRelaunch() throws {
+        let suite = "MiniProgressBlockTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let day = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 11, day: 20)))
+        let plan = DailyPlanManager(defaults: defaults, nowProvider: { day }, calendar: calendar)
+        let task = TaskItem(id: "task")
+        let first = DailyPlanBlock(task: task, startDate: day.addingTimeInterval(9 * 3600), durationMinutes: 30)
+        let second = DailyPlanBlock(task: task, startDate: day.addingTimeInterval(14 * 3600), durationMinutes: 60)
+        XCTAssertNil(plan.saveCalendarPlan([first, second], on: day, tasks: [task]))
+        plan.markScheduledState(blockID: first.id, state: .started)
+        plan.markScheduledState(blockID: second.id, state: .started)
+
+        let controller = MiniProgressController(defaults: defaults, dailyPlan: plan)
+        defer { controller.closeAll() }
+        XCTAssertTrue(controller.show(title: "Task", id: task.id, progress: 0, estimatedMinutes: 60,
+                                      type: .task, scheduledWorkMinutes: 60, plannedBlockID: second.id))
+        XCTAssertFalse(controller.show(title: "Task", id: task.id, progress: 0, estimatedMinutes: 30,
+                                       type: .task, scheduledWorkMinutes: 30, plannedBlockID: first.id))
+        controller.saveAllState()
+
+        let restored = MiniProgressController(defaults: defaults, dailyPlan: plan)
+        defer { restored.closeAll() }
+        restored.restoreAllState()
+        XCTAssertEqual(restored.activeItem(for: task.id)?.plannedBlockID, second.id)
+        XCTAssertTrue(restored.forceEndSession(id: task.id))
+        XCTAssertEqual(plan.scheduledBlock(id: second.id)?.state, .needsReplan)
+        XCTAssertEqual(plan.scheduledBlock(id: first.id)?.state, .started)
+    }
+
     func testForcedEndBypassesRejectedSaveAndKeepsExactDraftWithoutCompletion() {
         withController { controller, _ in
             show(controller)
