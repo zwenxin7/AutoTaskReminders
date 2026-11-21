@@ -604,10 +604,8 @@ final class ExternalSyncReconciler: ObservableObject {
 
                 case .scheduleEventProjection(let payload):
                     guard let service = calendarService as? any ScheduleCalendarServicing,
-                          let observed = try await service.observeScheduleEvent(
-                            eventID: payload.event.calendarEventID,
-                            stableIdentity: payload.event.stableIdentity,
-                            now: now
+                          let observed = try await observeScheduleProjection(
+                            using: service, payload: payload, eventID: payload.event.calendarEventID, now: now
                           ) else {
                         try recordShadowDiscrepancy(
                             operation,
@@ -622,12 +620,7 @@ final class ExternalSyncReconciler: ObservableObject {
                         )
                         continue
                     }
-                    try acknowledgeOwnedCalendarProjection(
-                        operation,
-                        entityName: "ScheduleEventEntity",
-                        id: payload.event.id,
-                        eventID: observed.eventID
-                    )
+                    try acknowledgeScheduleProjection(operation, payload: payload, eventID: observed.eventID)
 
                 case .scheduleEventDelete(let payload):
                     guard let service = calendarService as? any ScheduleCalendarServicing else {
@@ -636,6 +629,8 @@ final class ExternalSyncReconciler: ObservableObject {
                     let observed = try await service.observeScheduleEvent(
                         eventID: payload.calendarEventID,
                         stableIdentity: payload.stableIdentity,
+                        occurrence: operation.payload.scheduleOccurrence,
+                        projectedStart: nil,
                         now: now
                     )
                     if observed == nil {
@@ -763,14 +758,11 @@ final class ExternalSyncReconciler: ObservableObject {
     }
 
     private func drainDueCalendarOperations() async throws {
-        let due = try operationStore.fetchDue(now: nowProvider()).filter { operation in
-            guard Self.calendarKinds.contains(operation.kind) else {
-                return false
-            }
-            guard calendarExecutionMode(for: operation.kind) != .shadow else { return false }
-            return try calendarOperationIsEligible(operation)
+        let due = try operationStore.fetchDue(now: nowProvider()).filter {
+            Self.calendarKinds.contains($0.kind) && calendarExecutionMode(for: $0.kind) != .shadow
         }
         for operation in due where !Task.isCancelled {
+            guard try calendarOperationIsEligible(operation) else { continue }
             try await executeCalendar(operation)
         }
     }
@@ -941,20 +933,13 @@ final class ExternalSyncReconciler: ObservableObject {
                 }
                 let eventID = try await service.applyScheduleProjection(payload, now: nowProvider())
                 try Task.checkCancellation()
-                guard let observed = try await service.observeScheduleEvent(
-                    eventID: eventID,
-                    stableIdentity: payload.event.stableIdentity,
-                    now: nowProvider()
+                guard let observed = try await observeScheduleProjection(
+                    using: service, payload: payload, eventID: eventID, now: nowProvider()
                 ), scheduleProjection(payload.event, matches: observed) else {
                     try scheduleRetry(operation, message: "Apple Calendar returned a different schedule event after saving.")
                     return
                 }
-                try acknowledgeOwnedCalendarProjection(
-                    operation,
-                    entityName: "ScheduleEventEntity",
-                    id: payload.event.id,
-                    eventID: eventID
-                )
+                try acknowledgeScheduleProjection(operation, payload: payload, eventID: eventID)
             case .scheduleEventDelete(let payload):
                 guard let service = calendarService as? any ScheduleCalendarServicing else {
                     throw QuickTodoCalendarSyncError.noWritableCalendar
@@ -963,6 +948,8 @@ final class ExternalSyncReconciler: ObservableObject {
                 let observed = try await service.observeScheduleEvent(
                     eventID: payload.calendarEventID,
                     stableIdentity: payload.stableIdentity,
+                    occurrence: operation.payload.scheduleOccurrence,
+                    projectedStart: nil,
                     now: nowProvider()
                 )
                 guard observed == nil else {
@@ -1051,6 +1038,33 @@ final class ExternalSyncReconciler: ObservableObject {
         }
         try saveContext()
         lastError = nil
+    }
+
+    private func observeScheduleProjection(
+        using service: any ScheduleCalendarServicing,
+        payload: ScheduleEventProjectionSyncPayload,
+        eventID: String?,
+        now: Date
+    ) async throws -> CalendarEventSnapshot? {
+        try await service.observeScheduleEvent(
+            eventID: eventID,
+            stableIdentity: payload.event.stableIdentity,
+            occurrence: payload.editScope == .thisEvent ? payload.occurrenceStartDate : nil,
+            projectedStart: payload.editScope == .allEvents ? nil : payload.event.startDate,
+            now: now
+        )
+    }
+
+    private func acknowledgeScheduleProjection(
+        _ operation: SyncOperationRecord, payload: ScheduleEventProjectionSyncPayload, eventID: String
+    ) throws {
+        if payload.editScope == .allEvents {
+            try acknowledgeOwnedCalendarProjection(operation, entityName: "ScheduleEventEntity",
+                                                    id: payload.event.id, eventID: eventID)
+        } else {
+            // A detached occurrence may have a different identifier than the series.
+            _ = try acknowledge(operation)
+        }
     }
 
     private func acknowledgeOwnedCalendarProjection(
@@ -1404,6 +1418,11 @@ final class ExternalSyncReconciler: ObservableObject {
     /// A transferred Small To-Do is not projected until its source Reminder deletion has been
     /// durably acknowledged. Calendar deletes and ordinary projections remain independent.
     private func calendarOperationIsEligible(_ operation: SyncOperationRecord) throws -> Bool {
+        if operation.payload.scheduleOccurrence != nil, let id = UUID(uuidString: operation.targetID),
+           let series = try operationStore.fetch(coalescingKey: SyncOperationKey.scheduleCalendar(id)),
+           series.id != operation.id, series.payload.scheduleOccurrence == nil {
+            return false
+        }
         guard case .quickTodoCalendarProjection(let payload) = operation.payload else {
             return true
         }

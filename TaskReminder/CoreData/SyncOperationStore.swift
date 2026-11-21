@@ -103,6 +103,25 @@ final class SyncOperationStore {
         try fetchEntity(coalescingKey: coalescingKey).map(map)
     }
 
+    func scheduleOperations(for id: UUID) throws -> [SyncOperationRecord] {
+        let request = NSFetchRequest<NSManagedObject>(entityName: Self.entityName)
+        request.predicate = NSPredicate(
+            format: "targetID == %@ AND kindRaw IN %@", id.uuidString,
+            [SyncOperationKind.scheduleEventProjection.rawValue, SyncOperationKind.scheduleEventDelete.rawValue]
+        )
+        request.sortDescriptors = [
+            NSSortDescriptor(key: "createdAt", ascending: true),
+            NSSortDescriptor(key: "id", ascending: true)
+        ]
+        return try context.fetch(request).map(map)
+    }
+
+    func discardScheduleOccurrenceOperations(for id: UUID) throws {
+        for operation in try scheduleOperations(for: id) where operation.payload.scheduleOccurrence != nil {
+            if let entity = try fetchEntity(id: operation.id) { context.delete(entity) }
+        }
+    }
+
     func fetchDue(now: Date = Date(), limit: Int? = nil) throws -> [SyncOperationRecord] {
         let request = NSFetchRequest<NSManagedObject>(entityName: Self.entityName)
         request.predicate = NSPredicate(
@@ -274,9 +293,12 @@ final class SyncOperationStore {
         _ entity: NSManagedObject,
         insteadOf newPayload: SyncOperationPayload
     ) throws -> Bool {
+        if case .scheduleEventProjection = newPayload,
+           case .scheduleEventDelete(let deletion) = try map(entity).payload {
+            return deletion.editScope == .allEvents
+        }
         let dominancePairs: [SyncOperationKind: SyncOperationKind] = [
             .quickTodoCalendarProjection: .quickTodoCalendarDelete,
-            .scheduleEventProjection: .scheduleEventDelete,
             .longTermAnchorProjection: .longTermAnchorDelete
         ]
         guard let dominantDelete = dominancePairs[newPayload.kind] else { return false }
