@@ -4,78 +4,335 @@ import SwiftUI
 struct PhoneTasksView: View {
     @ObservedObject var store: PhoneStore
     let openPermissionSetup: () -> Void
+    let scheduleTask: (String) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var search = ""
-    @State private var listID = ""
+    @State private var selectedListID: String?
     @State private var completed = false
     @State private var editor: Editor?
+    @State private var pendingSchedule: String?
+    @State private var overviewAnchors: [Bool: String] = [:]
+    @State private var railAnchor: String?
+    @State private var taskAnchors: [ScrollKey: String] = [:]
 
     private struct Editor: Identifiable {
         let id = UUID()
         var task: PhoneTask?
+        var preferredListID: String?
     }
 
-    private var visible: [PhoneTask] {
-        store.rootTasks.filter { task in
-            task.done == completed && (listID.isEmpty || task.listID == listID) &&
-                (search.isEmpty || task.title.localizedStandardContains(search) || task.notes.localizedStandardContains(search))
-        }
+    private struct ScrollKey: Hashable {
+        let list: String
+        let completed: Bool
     }
+
+    private var searching: Bool { !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var board: PhoneTaskBoard {
+        PhoneTaskBoard(tasks: store.rootTasks, completed: completed, query: search)
+    }
+    private var separator: Color { Color(uiColor: .separator).opacity(0.6) }
 
     var body: some View {
         NavigationStack {
             Group {
                 if store.remindersAccess {
-                    List {
-                        Picker("List", selection: $listID) {
-                            Text("All lists").tag("")
-                            ForEach(store.lists, id: \.id) { list in Text(list.title).tag(list.id) }
-                        }
-                        Toggle("Completed", isOn: $completed)
-                        ForEach(visible) { task in
-                            Button { editor = Editor(task: task) } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(task.title).font(.body).foregroundStyle(.primary)
-                                    Text("\(task.listName) · \(store.details(for: task).estimate) min")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        if visible.isEmpty { Text("No tasks match.").foregroundStyle(.secondary) }
-                    }
-                    .searchable(text: $search)
-                    .refreshable { await store.refreshReminders() }
+                    boardContent(board)
+                        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always),
+                                    prompt: "Search all lists")
+                        .refreshable { await store.refreshReminders() }
                 } else {
                     ContentUnavailableView {
                         Label("Apple Reminders", systemImage: "checklist")
                     } description: {
                         Text("Connect your Reminders lists to see and plan your tasks.")
                     } actions: {
-                        Button("Set Up Permissions", action: openPermissionSetup)
-                            .buttonStyle(.borderedProminent)
+                        Button("Set Up Permissions", action: openPermissionSetup).buttonStyle(.borderedProminent)
                     }
                 }
             }
             .navigationTitle("Tasks")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if store.remindersAccess {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Menu {
+                            Picker("Show", selection: $completed) {
+                                Text("Active Tasks").tag(false)
+                                Text("Completed Tasks").tag(true)
+                            }
+                        } label: {
+                            Text(completed ? "Completed" : "Active")
+                        }
+                        .accessibilityHint("Filter by completion status")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { editor = Editor() } label: { Image(systemName: "plus") }
-                        .accessibilityLabel("New task")
-                        .disabled(!store.remindersAccess || store.lists.isEmpty)
+                    Button {
+                        let openGroup = searching ? nil : board.groups.first { $0.id == selectedListID }
+                        editor = Editor(preferredListID: openGroup?.id)
+                    } label: { Image(systemName: "plus") }
+                    .accessibilityLabel("New task")
+                    .disabled(!store.remindersAccess || store.lists.isEmpty)
                 }
             }
-            .sheet(item: $editor) { editor in
-                PhoneTaskEditor(store: store, task: editor.task)
+            .sheet(item: $editor, onDismiss: proceedToPlan) { editor in
+                PhoneTaskEditor(store: store, task: editor.task, preferredListID: editor.preferredListID) { id in
+                    pendingSchedule = id
+                }
             }
         }
+    }
+
+    private func proceedToPlan() {
+        guard let id = pendingSchedule else { return }
+        pendingSchedule = nil
+        scheduleTask(id)
+    }
+
+    @ViewBuilder private func boardContent(_ snapshot: PhoneTaskBoard) -> some View {
+        if snapshot.groups.isEmpty {
+            ScrollView {
+                if searching { ContentUnavailableView.search(text: search) }
+                else {
+                    ContentUnavailableView(completed ? "No completed tasks" : "No active tasks", systemImage: "checklist")
+                }
+            }
+            .scrollBounceBehavior(.always)
+        } else if searching {
+            searchResults(snapshot.groups)
+        } else if let selected = snapshot.groups.first(where: { $0.id == selectedListID }) {
+            GeometryReader { geometry in
+                if typeSize.isAccessibilitySize {
+                    // Keep both panes reachable at the largest text sizes, where
+                    // the side-by-side layout cannot fit readable task rows.
+                    VStack(spacing: 8) {
+                        categoryRail(snapshot.groups, horizontal: true)
+                        taskPane(selected)
+                    }
+                    .padding(.horizontal, 12)
+                } else {
+                    HStack(alignment: .top, spacing: 8) {
+                        categoryRail(snapshot.groups, horizontal: false)
+                            .frame(width: min(114, max(80, (geometry.size.width - 24) * 0.28)))
+                        taskPane(selected)
+                    }
+                    .padding(.horizontal, 12)
+                }
+            }
+        } else {
+            overview(snapshot)
+        }
+    }
+
+    private func overview(_ snapshot: PhoneTaskBoard) -> some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top),
+                            count: typeSize.isAccessibilitySize ? 1 : 2)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                LazyVGrid(columns: columns, spacing: 8) {
+                    ForEach(snapshot.groups) { group in
+                        categoryCard(group, compact: snapshot.usesCompactCards)
+                    }
+                }
+                .scrollTargetLayout()
+                if !snapshot.upcoming.isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Upcoming Deadlines").font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                        rowList(snapshot.upcoming, showsList: true)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(separator).allowsHitTesting(false) }
+                    }
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 5)
+        }
+        .scrollPosition(id: Binding(get: { overviewAnchors[completed] }, set: {
+            if let id = $0 { overviewAnchors[completed] = id }
+        }), anchor: .top)
+    }
+
+    private func categoryCard(_ group: PhoneTaskBoard.Group, compact: Bool) -> some View {
+        Button {
+            railAnchor = group.id
+            selectedListID = group.id
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(group.name).font(.subheadline.weight(.medium)).lineLimit(1)
+                countLine(group)
+                if !compact {
+                    Divider().padding(.vertical, 2)
+                    ForEach(group.rows.prefix(2)) { row in
+                        Text(row.task.title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: compact ? 52 : 93, alignment: .topLeading)
+            .padding(9)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 11))
+            .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(separator).allowsHitTesting(false) }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(group.name)
+        .accessibilityValue(taskCount(group.rows.count))
+        .accessibilityHint("Opens the tasks in this list on the same page")
+    }
+
+    @ViewBuilder private func categoryRail(_ groups: [PhoneTaskBoard.Group], horizontal: Bool) -> some View {
+        ScrollView(horizontal ? .horizontal : .vertical) {
+            if horizontal {
+                LazyHStack(spacing: 5) {
+                    ForEach(groups) { group in railButton(group) }
+                }
+                .scrollTargetLayout()
+            } else {
+                LazyVStack(spacing: 5) {
+                    ForEach(groups) { group in railButton(group) }
+                }
+                .scrollTargetLayout()
+            }
+        }
+        .scrollPosition(id: $railAnchor, anchor: horizontal ? .leading : .top)
+    }
+
+    private func railButton(_ group: PhoneTaskBoard.Group) -> some View {
+        let selected = group.id == selectedListID
+        return Button {
+            selectedListID = selected ? nil : group.id
+        } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(group.name).font(.caption.weight(.medium)).lineLimit(1)
+                countLine(group)
+            }
+            .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
+            .padding(.horizontal, 7).padding(.vertical, 4)
+            .background {
+                RoundedRectangle(cornerRadius: 9).fill(selected ? Color.accentColor.opacity(0.13) : Color(uiColor: .secondarySystemBackground))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 9).strokeBorder(selected ? Color.accentColor : separator)
+                    .allowsHitTesting(false)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(group.name)
+        .accessibilityValue(taskCount(group.rows.count))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func taskPane(_ group: PhoneTaskBoard.Group) -> some View {
+        let key = ScrollKey(list: group.id, completed: completed)
+        return VStack(spacing: 0) {
+            HStack(spacing: 4) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(group.name).font(.subheadline.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    Text(taskCount(group.rows.count)).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Button {
+                    selectedListID = nil
+                } label: {
+                    Image(systemName: "xmark").font(.caption.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close task list")
+            }
+            .padding(.leading, 9)
+            .background(.regularMaterial, in: UnevenRoundedRectangle(topLeadingRadius: 11, topTrailingRadius: 11))
+            Divider()
+            ScrollView {
+                rowList(group.rows)
+                    .scrollTargetLayout()
+                    .background(.regularMaterial, in: UnevenRoundedRectangle(bottomLeadingRadius: 11, bottomTrailingRadius: 11))
+            }
+            .scrollPosition(id: Binding(get: { taskAnchors[key] }, set: {
+                if let id = $0 { taskAnchors[key] = id }
+            }), anchor: .top)
+            .id(key)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 11))
+    }
+
+    private func searchResults(_ groups: [PhoneTaskBoard.Group]) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 10) {
+                ForEach(groups) { group in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 5) {
+                            colorDot(group.color)
+                            Text(group.name).font(.subheadline.weight(.medium)).accessibilityAddTraits(.isHeader)
+                        }
+                        rowList(group.rows)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                    }
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 5)
+        }
+    }
+
+    private func rowList(_ rows: [PhoneTaskBoard.Row], showsList: Bool = false) -> some View {
+        LazyVStack(spacing: 0) {
+            ForEach(rows) { row in
+                VStack(spacing: 0) {
+                    if row.id != rows.first?.id { Divider().padding(.horizontal, 8).accessibilityHidden(true) }
+                    Button { editor = Editor(task: row.task) } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(row.task.title).font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                            HStack(spacing: 4) {
+                                if showsList {
+                                    colorDot(row.task.listColor)
+                                    Text(row.task.listName).lineLimit(1)
+                                    Text("·").accessibilityHidden(true)
+                                }
+                                if let due = row.dueDate {
+                                    Text(due, format: .dateTime.month(.abbreviated).day())
+                                        .foregroundStyle(row.deadline.map { !row.task.done && $0 <= .now } == true ? Color.red : Color.secondary)
+                                    Text("·").accessibilityHidden(true)
+                                }
+                                Text("\(store.details(for: row.task).estimate) min").fixedSize()
+                            }
+                            .font(.caption).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func countLine(_ group: PhoneTaskBoard.Group) -> some View {
+        HStack(spacing: 4) {
+            colorDot(group.color)
+            Text(taskCount(group.rows.count)).font(.caption2).foregroundStyle(.secondary)
+        }
+    }
+
+    private func taskCount(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 task") : String(localized: "\(count) tasks")
+    }
+
+    private func colorDot(_ rgb: UInt32?) -> some View {
+        let color = rgb.map {
+            Color(red: Double(($0 >> 16) & 255) / 255, green: Double(($0 >> 8) & 255) / 255, blue: Double($0 & 255) / 255)
+        } ?? .secondary
+        return Circle().fill(color).frame(width: 7, height: 7).accessibilityHidden(true)
     }
 }
 
 private struct PhoneTaskEditor: View {
     @ObservedObject var store: PhoneStore
     let task: PhoneTask?
+    let scheduleTask: (String) -> Void
+    private let initialDraft: PhoneTaskDraft
+    private let initialDue: Date
     @State private var draft: PhoneTaskDraft
     @State private var due: Date
     @State private var hasDue: Bool
@@ -84,11 +341,16 @@ private struct PhoneTaskEditor: View {
     @State private var failure: String?
     @Environment(\.dismiss) private var dismiss
 
-    init(store: PhoneStore, task: PhoneTask?) {
-        self.store = store; self.task = task
-        let draft = store.draft(for: task)
+    init(store: PhoneStore, task: PhoneTask?, preferredListID: String?, scheduleTask: @escaping (String) -> Void) {
+        self.store = store; self.task = task; self.scheduleTask = scheduleTask
+        var draft = store.draft(for: task)
+        if task == nil, let preferredListID, store.lists.contains(where: { $0.id == preferredListID }) {
+            draft.listID = preferredListID
+        }
+        initialDraft = draft
+        initialDue = draft.due.flatMap { Calendar.autoupdatingCurrent.date(from: $0) } ?? .now
         _draft = State(initialValue: draft)
-        _due = State(initialValue: draft.due.flatMap { Calendar.autoupdatingCurrent.date(from: $0) } ?? .now)
+        _due = State(initialValue: initialDue)
         _hasDue = State(initialValue: draft.due != nil)
         _timed = State(initialValue: draft.due?.hour != nil)
     }
@@ -129,6 +391,16 @@ private struct PhoneTaskEditor: View {
                 }
                 Section("Notes") { TextField("Notes", text: $draft.notes, axis: .vertical) }
                 if let task {
+                    if !task.done {
+                        Button("Schedule in Plan", systemImage: "calendar.badge.plus") {
+                            guard !hasUnsavedChanges else {
+                                failure = "Save your changes before scheduling this task."
+                                return
+                            }
+                            scheduleTask(task.id)
+                            dismiss()
+                        }
+                    }
                     Button(task.done ? "Reopen task" : "Complete task") {
                         run { try await store.completeTask(task, done: !task.done) }
                     }
@@ -153,6 +425,13 @@ private struct PhoneTaskEditor: View {
             }
             .interactiveDismissDisabled(saving)
         }
+    }
+
+    private var hasUnsavedChanges: Bool {
+        draft != initialDraft ||
+        hasDue != (initialDraft.due != nil) ||
+        (hasDue && (timed != (initialDraft.due?.hour != nil) ||
+                    !Calendar.autoupdatingCurrent.isDate(due, equalTo: initialDue, toGranularity: timed ? .minute : .day)))
     }
 
     private func run(_ action: @escaping @MainActor () async throws -> Void) {

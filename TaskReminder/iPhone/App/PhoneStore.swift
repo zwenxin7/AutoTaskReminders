@@ -13,18 +13,7 @@ enum PhonePermissionState: Equatable {
     case checking, request, settings, enableInApp, enabled, restricted, unsupported
 }
 
-struct PhoneTask: Identifiable, Equatable {
-    let id: String
-    let reference: PhoneTaskReference?
-    var title: String
-    var notes: String
-    var due: DateComponents?
-    var listID: String
-    var listName: String
-    var done: Bool
-}
-
-struct PhoneTaskDraft {
+struct PhoneTaskDraft: Equatable {
     var title = ""
     var notes = ""
     var listID = ""
@@ -123,7 +112,14 @@ final class PhoneStore: ObservableObject {
 
     var plans: [LocalPhonePlan] { Array(data.plans.values) }
     var rootTasks: [PhoneTask] {
-        let childIDs = Set(data.details.values.flatMap { $0.steps.compactMap { currentStep($0)?.id } })
+        let steps = data.details.values.flatMap(\.steps)
+        guard !steps.isEmpty else { return tasks }
+        let ids = Set(tasks.map(\.id))
+        let references = tasks.compactMap { task in task.reference.map { (task.id, $0) } }
+        let childIDs = Set(steps.compactMap { step -> String? in
+            if let id = step.reminderID, ids.contains(id) { return id }
+            return step.reference?.match(among: references)
+        })
         return tasks.filter { !childIDs.contains($0.id) }
     }
     var session: PhoneFocusSession? { data.session }
@@ -305,7 +301,16 @@ final class PhoneStore: ObservableObject {
         } else { nil }
         return PhoneTask(id: reminder.calendarItemIdentifier, reference: reference, title: reminder.title ?? "",
                          notes: reminder.notes ?? "", due: reminder.dueDateComponents,
-                         listID: calendar?.calendarIdentifier ?? "", listName: calendar?.title ?? "", done: reminder.isCompleted)
+                         listID: calendar?.calendarIdentifier ?? "", listName: calendar?.title ?? "", done: reminder.isCompleted,
+                         listColor: listColor(calendar?.cgColor))
+    }
+
+    private nonisolated static func listColor(_ color: CGColor?) -> UInt32? {
+        guard let color, let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let rgb = color.converted(to: space, intent: .defaultIntent, options: nil)?.components,
+              rgb.count >= 3 else { return nil }
+        func channel(_ value: CGFloat) -> UInt32 { UInt32((min(1, max(0, value)) * 255).rounded()) }
+        return channel(rgb[0]) << 16 | channel(rgb[1]) << 8 | channel(rgb[2])
     }
 
     func calendarItems(in range: DateInterval) -> [PhoneCalendarItem] {
@@ -377,7 +382,9 @@ final class PhoneStore: ObservableObject {
         let reminder: EKReminder
         if let original {
             guard let existing = events.calendarItem(withIdentifier: original.id) as? EKReminder else { throw Failure.unavailableTask }
-            guard Self.snapshot(existing) == original else { throw Failure.staleTask }
+            var snapshot = Self.snapshot(existing)
+            snapshot.listColor = original.listColor
+            guard snapshot == original else { throw Failure.staleTask }
             reminder = existing
         } else {
             reminder = EKReminder(eventStore: events)

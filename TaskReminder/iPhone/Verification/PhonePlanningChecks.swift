@@ -85,7 +85,49 @@ enum PhonePlanningChecks {
         resumed.togglePause(now: restart)
         precondition(resumed.remaining(at: restart.addingTimeInterval(30000)) == 0)
         precondition(resumed.interval?.upperBound == restart.addingTimeInterval(2100))
-        print("Phone planning checks passed: DST, minute edits, identity, offline merge/deletion, upload races, and durable focus clock.")
+        taskBoardChecks(calendar: calendar)
+        print("Phone planning checks passed: task grouping, search, upcoming deadlines, DST, minute edits, identity, offline merge/deletion, upload races, and durable focus clock.")
     }
+
+    private static func taskBoardChecks(calendar: Calendar) {
+        let now = calendar.date(from: DateComponents(year: 2026, month: 11, day: 20, hour: 12))!
+        func task(_ id: String, list: String = "course", name: String = "Courses",
+                  dueDay: Int? = nil, done: Bool = false, notes: String = "") -> PhoneTask {
+            let date = dueDay.map { DateComponents(year: 2026, month: 11, day: $0) }
+            return PhoneTask(id: id, reference: nil, title: id, notes: notes, due: date,
+                             listID: list, listName: name, done: done, listColor: 0x115599)
+        }
+
+        let sample = [
+            task("overdue", dueDay: 19), task("today", dueDay: 20),
+            task("third", dueDay: 21), task("fourth", dueDay: 23), task("fifth", dueDay: 24),
+            task("sixth", dueDay: 25), task("later", dueDay: 29),
+            task("completed", dueDay: 21, done: true),
+            task("note match", list: "another-list", notes: "recursive worksheet"),
+            task("other visible", list: "another-list")
+        ]
+        let small = PhoneTaskBoard(tasks: sample, completed: false, now: now, calendar: calendar)
+        precondition(small.groups.count == 2) // Same list name, different native Reminders IDs.
+        precondition(small.groups.allSatisfy { $0.color == 0x115599 })
+        precondition(small.groups.first { $0.id == "course" }?.rows.prefix(2).map(\.id) == ["overdue", "today"])
+        precondition(small.upcoming.map(\.id) == ["third", "fourth", "fifth"])
+        precondition(small.groups.flatMap(\.rows).first { $0.id == "today" }!.deadline! > now)
+
+        let search = PhoneTaskBoard(tasks: sample, completed: false, query: "  WORKSHEET ", now: now, calendar: calendar)
+        precondition(search.groups.flatMap(\.rows).map(\.id) == ["note match"] && search.upcoming.isEmpty)
+        let completed = PhoneTaskBoard(tasks: sample, completed: true, query: "Courses", now: now, calendar: calendar)
+        precondition(completed.groups.flatMap(\.rows).map(\.id) == ["completed"])
+
+        let large = (0..<14).flatMap { list in
+            (0..<(list == 0 ? 40 : 9)).map { index in
+                task("\(list)-\(index)", list: "list-\(list)", name: "List \(list)")
+            }
+        }
+        let dense = PhoneTaskBoard(tasks: large, completed: false, now: now, calendar: calendar)
+        precondition(dense.groups.count == 14 && dense.groups.reduce(0) { $0 + $1.rows.count } == 157)
+        precondition(dense.usesCompactCards && dense.upcoming.isEmpty)
+        precondition(dense.groups.first { $0.id == "list-0" }?.rows.count == 40)
+    }
+
 }
 #endif

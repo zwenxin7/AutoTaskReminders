@@ -83,19 +83,28 @@ struct PhoneWorkspace: View {
     @AppStorage("didReviewPhonePermissions.v1") private var didReviewPermissions = false
     @State private var showPermissionSetup = false
 
+    private enum Tab { case plan, tasks }
+    @State private var selectedTab = Tab.plan
+    @State private var taskToSchedule: String?
+
     private var shouldOfferSetup: Bool {
         !didReviewPermissions && store.needsPermissionSetup && store.session == nil &&
             store.route == nil && !store.showFocus && store.errorMessage == nil
     }
 
     var body: some View {
-        TabView {
-            PhoneDayView(store: store, openPermissionSetup: openPermissionSetup)
+        TabView(selection: $selectedTab) {
+            PhoneDayView(store: store, openPermissionSetup: openPermissionSetup, taskToSchedule: $taskToSchedule)
                 .safeAreaInset(edge: .bottom, spacing: 0) { mini }
                 .tabItem { Label("Plan", systemImage: "calendar") }
-            PhoneTasksView(store: store, openPermissionSetup: openPermissionSetup)
-                .safeAreaInset(edge: .bottom, spacing: 0) { mini }
-                .tabItem { Label("Tasks", systemImage: "checklist") }
+                .tag(Tab.plan)
+            PhoneTasksView(store: store, openPermissionSetup: openPermissionSetup) { id in
+                taskToSchedule = id
+                selectedTab = .plan
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) { mini }
+            .tabItem { Label("Tasks", systemImage: "checklist") }
+            .tag(Tab.tasks)
         }
         .onChange(of: shouldOfferSetup, initial: true) { _, offer in
             if offer { openPermissionSetup() }

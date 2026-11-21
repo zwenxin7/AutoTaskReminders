@@ -1,5 +1,17 @@
 import Foundation
 
+struct PhoneTask: Identifiable, Equatable {
+    let id: String
+    let reference: PhoneTaskReference?
+    var title: String
+    var notes: String
+    var due: DateComponents?
+    var listID: String
+    var listName: String
+    var done: Bool
+    var listColor: UInt32?
+}
+
 struct PhoneTaskReference: Codable, Equatable, Sendable {
     let externalID: String
     let listName: String
@@ -192,6 +204,67 @@ struct PhoneFocusSession: Codable, Equatable, Sendable {
         switch clock {
         case .running: clock = .paused(remaining: time)
         case .paused: clock = .running(since: now, ends: now.addingTimeInterval(time))
+        }
+    }
+}
+
+
+/// Read-only projection of the Apple Reminders lists and deadlines for the Tasks page.
+struct PhoneTaskBoard {
+    struct Row: Identifiable {
+        let task: PhoneTask
+        let dueDate: Date?
+        let deadline: Date?
+        var id: String { task.id }
+    }
+
+    struct Group: Identifiable {
+        let id: String
+        let name: String
+        let color: UInt32?
+        let rows: [Row]
+    }
+
+    let groups: [Group]
+    let upcoming: [Row]
+    var usesCompactCards: Bool { groups.count > 6 }
+
+    init(tasks: [PhoneTask], completed: Bool, query: String = "", now: Date = .now, calendar: Calendar = .autoupdatingCurrent) {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rows = tasks.lazy.filter { task in
+            task.done == completed && (query.isEmpty ||
+                [task.title, task.notes, task.listName].contains { $0.localizedStandardContains(query) })
+        }.map { task -> Row in
+            let due = task.due.flatMap { calendar.date(from: $0) }
+            let deadline = due.flatMap { date in
+                task.due?.hour == nil && task.due?.minute == nil ? calendar.dateInterval(of: .day, for: date)?.end : date
+            }
+            return Row(task: task, dueDate: due, deadline: deadline)
+        }
+        func alphabetical(_ a: String, _ b: String, lhsID: String, rhsID: String) -> Bool {
+            let order = a.localizedStandardCompare(b)
+            return order == .orderedSame ? lhsID < rhsID : order == .orderedAscending
+        }
+        func taskOrder(_ a: Row, _ b: Row) -> Bool {
+            let first = a.deadline ?? .distantFuture, second = b.deadline ?? .distantFuture
+            if first != second { return first < second }
+            return alphabetical(a.task.title, b.task.title, lhsID: a.id, rhsID: b.id)
+        }
+        groups = Dictionary(grouping: rows, by: { $0.task.listID }).compactMap { id, rows in
+            guard let task = rows.first?.task else { return nil }
+            let name = task.listName.isEmpty ? String(localized: "Unassigned") : task.listName
+            return Group(id: id, name: name, color: task.listColor, rows: rows.sorted(by: taskOrder))
+        }.sorted { alphabetical($0.name, $1.name, lhsID: $0.id, rhsID: $1.id) }
+
+        if !completed, query.isEmpty, groups.count <= 4,
+           let end = calendar.date(byAdding: .day, value: 8, to: calendar.startOfDay(for: now)) {
+            let previewIDs = Set(groups.flatMap { $0.rows.prefix(2).map(\.id) })
+            upcoming = Array(groups.flatMap(\.rows).filter { row in
+                guard !previewIDs.contains(row.id), let deadline = row.deadline, let due = row.dueDate else { return false }
+                return deadline > now && due < end
+            }.sorted(by: taskOrder).prefix(3))
+        } else {
+            upcoming = []
         }
     }
 }

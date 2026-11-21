@@ -4,11 +4,14 @@ import SwiftUI
 struct PhoneDayView: View {
     @ObservedObject var store: PhoneStore
     let openPermissionSetup: () -> Void
+    @Binding var taskToSchedule: String?
     @State private var date = Date()
     @State private var drawer = false
     @State private var precise: LocalPhonePlan?
     @State private var settings = false
     @State private var selectedTask: PhoneTask?
+    @State private var pinnedTaskID: String?
+    @State private var leadingDrawerTaskID: String?
     @State private var canvas: CGRect = .zero
     @State private var viewport: CGRect = .zero
     @GestureState private var drag: DragPreview?
@@ -82,7 +85,7 @@ struct PhoneDayView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(drawer ? "Hide tasks" : "Schedule") {
                         drawer.toggle()
-                        if !drawer { selectedTask = nil }
+                        if !drawer { selectedTask = nil; pinnedTaskID = nil }
                     }
                     .disabled(!store.remindersAccess)
                 }
@@ -91,6 +94,18 @@ struct PhoneDayView: View {
                 PhonePlanEditor(store: store, plan: item) { day in date = day }
             }
             .sheet(isPresented: $settings) { PhoneSettingsView(store: store) }
+            .onChange(of: taskToSchedule, initial: true) { _, id in
+                guard let id else { return }
+                taskToSchedule = nil
+                guard let task = store.rootTasks.first(where: { $0.id == id && !$0.done }) else {
+                    store.errorMessage = "This task is no longer available to schedule."
+                    return
+                }
+                drawer = true
+                pinnedTaskID = task.id
+                leadingDrawerTaskID = task.id
+                selectedTask = task
+            }
         }
     }
 
@@ -298,15 +313,19 @@ struct PhoneDayView: View {
     }
 
     private var taskDrawer: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        let all = store.rootTasks.filter { !$0.done }
+        let tasks = all.first(where: { $0.id == pinnedTaskID }).map { pinned in
+            [pinned] + all.filter { $0.id != pinned.id }
+        } ?? all
+        return VStack(alignment: .leading, spacing: 2) {
             HStack {
                 Text("Tasks to schedule").font(.subheadline.weight(.medium))
                 Spacer()
                 Text("Drag to the timeline").font(.caption).foregroundStyle(.secondary)
             }.padding(.horizontal, 14).padding(.top, 8)
             ScrollView(.horizontal) {
-                HStack(spacing: 6) {
-                    ForEach(store.rootTasks.filter { !$0.done }) { task in
+                LazyHStack(spacing: 6) {
+                    ForEach(tasks) { task in
                         Button {
                             selectedTask = selectedTask?.id == task.id ? nil : task
                         } label: {
@@ -321,14 +340,22 @@ struct PhoneDayView: View {
                             .frame(maxWidth: 190, minHeight: 44, alignment: .leading)
                             .padding(.horizontal, 9)
                             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 10)
+                                    .strokeBorder(selectedTask?.id == task.id ? Color.accentColor : .clear)
+                                    .allowsHitTesting(false)
+                            }
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(selectedTask?.id == task.id ? .isSelected : [])
                         .simultaneousGesture(gesture(.task(task)))
                         .accessibilityHint("Drag to schedule. Activate to choose an hour from the timeline.")
                     }
                 }
+                .scrollTargetLayout()
                 .padding(.horizontal, 12).padding(.vertical, 5)
             }
+            .scrollPosition(id: $leadingDrawerTaskID, anchor: .leading)
             .scrollIndicators(.hidden)
         }
         .background(.bar)
