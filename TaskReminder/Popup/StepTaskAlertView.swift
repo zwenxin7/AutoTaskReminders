@@ -12,8 +12,8 @@ struct StepTaskAlertView: View {
     var requestedStepID: String? = nil
     @ObservedObject private var sync = ReminderSyncEngine.shared
     @State private var selectedID: String?
-    @State private var draft: TaskItem?
-    @State private var parentDraft: TaskItem?
+    @State private var draft: TaskFieldDraft?
+    @State private var parentDraft: TaskFieldDraft?
     @State private var showSteps = false
     @State private var snoozeMinutes = SettingsManager.shared.settings.snoozeDelayMinutes
     @State private var error: String?
@@ -25,9 +25,19 @@ struct StepTaskAlertView: View {
     }
     private func current(in parent: TaskItem) -> TaskItem {
         let selected = next(in: parent) ?? parent
-        if selected.id == parent.id { return parentDraft ?? parent }
-        let edited = draft?.id == selected.id ? draft! : selected
-        return TaskHierarchyRules.inheriting(task: edited, from: parentDraft ?? self.parent ?? parent)
+        if selected.id == parent.id { return editedParent(parent) }
+        let edited = draft?.original.id == selected.id ? draft?.merging(into: selected) ?? selected : selected
+        return TaskHierarchyRules.inheriting(task: edited, from: editedParent(parent))
+    }
+
+    private func editedParent(_ parent: TaskItem) -> TaskItem {
+        parentDraft?.merging(into: parent) ?? parent
+    }
+
+    private func editParent(_ value: TaskItem, from parent: TaskItem) {
+        var edits = TaskFieldDraft(self.parent ?? parent)
+        edits.edited = value
+        parentDraft = edits
     }
 
     private func context(for parent: TaskItem) -> String {
@@ -41,10 +51,17 @@ struct StepTaskAlertView: View {
     var body: some View {
         Group {
             if let parent {
-                ReminderAlertContent(task: Binding(get: { current(in: parent) }, set: {
-                    if next(in: parent) == nil { parentDraft = $0 } else { draft = $0 }
+                ReminderAlertContent(task: Binding(get: { current(in: self.parent ?? parent) }, set: { value in
+                    let latest = self.parent ?? parent
+                    if let step = next(in: latest) {
+                        var edits = TaskFieldDraft(step)
+                        edits.edited = value
+                        draft = edits
+                    } else {
+                        editParent(value, from: latest)
+                    }
                 }),
-                    classificationTask: Binding(get: { parentDraft ?? parent }, set: { parentDraft = $0 }),
+                    classificationTask: Binding(get: { editedParent(self.parent ?? parent) }, set: { editParent($0, from: parent) }),
                     context: context(for: parent),
                     progressTitle: next(in: parent) == nil ? "Overall progress" : "Step progress",
                     plannedBlock: plannedBlock, now: now, message: error,
@@ -106,14 +123,14 @@ struct StepTaskAlertView: View {
             if next(in: parent) != nil {
                 Button("Step done") {
                     guard saveParentEdits() else { return }
-                    let value = current(in: parent)
+                    let value = current(in: self.parent ?? parent)
                     let accepted = plannedBlock?.taskID == value.id ? onComplete(value) : TaskScheduler.shared.completeTask(value)
                     accept(accepted)
                     if accepted { selectedID = nil; draft = nil }
                 }.buttonStyle(ReminderAlertButtonStyle())
                 Button("Start step") {
                     guard saveParentEdits() else { return }
-                    accept(onStart(current(in: parent)))
+                    accept(onStart(current(in: self.parent ?? parent)))
                 }.buttonStyle(ReminderAlertButtonStyle(primary: true))
                     .disabled(plannedBlock.map { now >= $0.endDate } ?? false)
             } else {
@@ -126,8 +143,8 @@ struct StepTaskAlertView: View {
     /// Switching steps or snoozing must not throw away edits to the current step or its parent classification.
     private func saveEdits(in parent: TaskItem) -> Bool {
         guard saveParentEdits() else { return false }
-        guard let draft, draft.id == current(in: parent).id else { return true }
-        let value = current(in: parent)
+        let value = current(in: self.parent ?? parent)
+        guard draft?.original.id == value.id else { return true }
         guard value != sync.task(withID: value.id) else { self.draft = nil; return true }
         guard accept(TaskScheduler.shared.updateTask(value, status: value.status)) else { return false }
         self.draft = nil
@@ -135,8 +152,10 @@ struct StepTaskAlertView: View {
     }
 
     private func saveParentEdits() -> Bool {
-        guard let parentDraft else { return true }
-        guard accept(sync.updateTask(parentDraft, status: parentDraft.status)) else { return false }
+        guard parentDraft != nil else { return true }
+        guard let parent else { return accept(false) }
+        let value = editedParent(parent)
+        guard value == parent || accept(sync.updateTask(value, status: parent.status)) else { return false }
         self.parentDraft = nil
         return true
     }

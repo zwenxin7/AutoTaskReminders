@@ -2,7 +2,7 @@ import SwiftUI
 
 struct TaskAlertView: View {
     @ObservedObject private var sync = ReminderSyncEngine.shared
-    @State private var task: TaskItem
+    @State private var draft: TaskFieldDraft
     let onStart: (TaskItem) -> Bool
     let onUpdate: (TaskItem) -> Bool
     let onSnooze: (TaskItem, Int) -> Bool
@@ -17,9 +17,7 @@ struct TaskAlertView: View {
     init(task: TaskItem, onStart: @escaping (TaskItem) -> Bool, onUpdate: @escaping (TaskItem) -> Bool,
          onSnooze: @escaping (TaskItem, Int) -> Bool, onComplete: @escaping (TaskItem) -> Bool,
          onShuffle: ((String) -> TaskItem?)? = nil, plannedBlock: DailyPlanBlock? = nil, onReplan: (() -> Void)? = nil) {
-        var initial = task
-        if initial.priorityAssessment == nil, initial.category == .mustDo, initial.priority == .low { initial.priority = .medium }
-        _task = State(initialValue: initial)
+        _draft = State(initialValue: TaskFieldDraft(TaskRanker.shared.normalizedTask(task)))
         self.onStart = onStart; self.onUpdate = onUpdate; self.onSnooze = onSnooze
         self.onComplete = onComplete; self.onShuffle = onShuffle
         self.plannedBlock = plannedBlock; self.onReplan = onReplan
@@ -31,8 +29,12 @@ struct TaskAlertView: View {
                 StepTaskAlertView(parentID: parent.id, onStart: onStart, onSnooze: onSnooze,
                     onComplete: onComplete, onShuffle: onShuffle, plannedBlock: plannedBlock, onReplan: onReplan,
                     onSelectStandalone: receive, requestedStepID: task.id == parent.id ? nil : task.id)
-            } else {
-                ReminderAlertContent(task: $task, plannedBlock: plannedBlock, now: now, message: message) {
+            } else if let latest {
+                ReminderAlertContent(task: Binding(get: { task }, set: { value in
+                    draft = TaskFieldDraft(self.latest ?? latest)
+                    draft.edited = value
+                }),
+                    plannedBlock: plannedBlock, now: now, message: message) {
                     ReminderAlertActions {
                         HStack(spacing: 6) {
                             if let onShuffle {
@@ -61,6 +63,8 @@ struct TaskAlertView: View {
                         }
                     }
                 }
+            } else {
+                Text("This task is no longer available.").font(.system(size: 13)).foregroundColor(.textSecondary)
             }
         }
         .onReceive(Timer.publish(every: 15, on: .main, in: .common).autoconnect()) { now = $0 }
@@ -70,6 +74,14 @@ struct TaskAlertView: View {
         sync.topLevelTasks.first { !$0.steps.isEmpty && ($0.id == task.id || $0.steps.contains { $0.id == task.id }) }
     }
 
+    private var latest: TaskItem? {
+        sync.task(withID: draft.original.id).map(TaskRanker.shared.normalizedTask)
+    }
+
+    private var task: TaskItem {
+        latest.map(draft.merging(into:)) ?? draft.edited
+    }
+
     private func accept(_ accepted: Bool) {
         message = accepted ? nil : plannedBlock == nil
             ? "The change could not be saved. Retry; your edits are still here."
@@ -77,9 +89,8 @@ struct TaskAlertView: View {
     }
 
     private func receive(_ next: TaskItem) {
-        var value = next
-        if value.priorityAssessment == nil, value.category == .mustDo, value.priority == .low { value.priority = .medium }
-        task = value; message = nil
+        draft = TaskFieldDraft(TaskRanker.shared.normalizedTask(next))
+        message = nil
         snoozeMinutes = SettingsManager.shared.settings.snoozeDelayMinutes
     }
 }

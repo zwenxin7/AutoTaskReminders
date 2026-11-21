@@ -1585,22 +1585,10 @@ struct DashboardTaskEdit {
 
     mutating func receive(_ latest: TaskItem) {
         // Merge live updates into untouched fields without replacing an unsaved edit.
-        var updated = TaskRanker.shared.normalizedTask(latest)
-        if task.priority != savedTask.priority { updated.priority = task.priority }
-        if task.category != savedTask.category { updated.category = task.category }
-        if task.priorityAssessment != savedTask.priorityAssessment { updated.priorityAssessment = task.priorityAssessment }
-        if task.durationMinutes != savedTask.durationMinutes { updated.durationMinutes = task.durationMinutes }
-        if task.difficulty != savedTask.difficulty { updated.difficulty = task.difficulty }
-        if task.progress != savedTask.progress { updated.progress = task.progress }
-        if task.dueDate != savedTask.dueDate || task.dueDateHasTime != savedTask.dueDateHasTime {
-            updated.dueDate = task.dueDate
-            updated.dueDateHasTime = task.dueDateHasTime
-        }
-        if task.reminderMinutesPrior != savedTask.reminderMinutesPrior {
-            updated.reminderMinutesPrior = task.reminderMinutesPrior
-        }
-        task = updated
+        var draft = TaskFieldDraft(savedTask)
+        draft.edited = task
         savedTask = TaskRanker.shared.normalizedTask(latest)
+        task = draft.merging(into: savedTask)
         if !hasChanges { saveError = nil }
     }
 
