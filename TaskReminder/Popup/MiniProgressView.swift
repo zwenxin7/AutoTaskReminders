@@ -23,6 +23,7 @@ struct MiniProgressView: View {
     @State private var historyShown = false
     @State private var choosingNext = false
     @State private var selectedNextID: String?
+    @State private var customBreakMinutes: Int?
     @State private var preciseEditing = false
     @State private var exactWork = 25
     @State private var exactBreak = 5
@@ -48,6 +49,9 @@ struct MiniProgressView: View {
             else { fullSession }
         }
         .onExitCommand(perform: onCollapseRequested)
+        .onChange(of: clock?.phase) { phase in
+            if phase != .restComplete { customBreakMinutes = nil }
+        }
     }
 
     private var fullSession: some View {
@@ -68,7 +72,11 @@ struct MiniProgressView: View {
         .padding(12)
         .frame(width: MiniProgressLayout.expandedSize.width, height: MiniProgressLayout.expandedSize.height)
         .solidPanelStyle(cornerRadius: CornerRadius.card, borderWidth: 0.5)
-        .overlay(alignment: .bottom) { errorNotice.padding(.horizontal, 12).padding(.bottom, 46) }
+        .overlay(alignment: .bottom) {
+            if clock?.phase.isRunning != false || historyShown || settingsShown || choosingNext {
+                errorNotice.padding(.horizontal, 12).padding(.bottom, 46)
+            }
+        }
     }
 
     private var taskMarker: some View {
@@ -187,7 +195,8 @@ struct MiniProgressView: View {
             Spacer(minLength: 4)
             Text("Break").foregroundColor(.textSecondary)
             CompactHoverDurationWheel(totalMinutes: settingBinding(\.breakMinutes), minimumMinutes: 1,
-                                      maximumMinutes: 60, compactWidth: 80, labelStyle: .duration,
+                                      maximumMinutes: FocusTimerSettings.breakMinutesRange.upperBound,
+                                      compactWidth: 80, labelStyle: .duration,
                                       accessibilityLabel: "Break duration", panelAlignment: .trailing)
         }
         .font(.system(size: 11))
@@ -205,7 +214,7 @@ struct MiniProgressView: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundColor(item.isPaused || clock?.phase == .rest ? phaseColor : .textSecondary)
                     if let clock {
-                        Text("Cycle \(clock.completedCycles + 1)" +
+                        Text("Cycle \(clock.currentCycle)" +
                              (clock.settings.cyclesBeforeSwitch.map { " / \($0)" } ?? ""))
                             .font(.system(size: 11)).foregroundColor(.textSecondary)
                     }
@@ -256,7 +265,13 @@ struct MiniProgressView: View {
                 Text(clock.phase.title)
             }
             .font(.system(size: 16, weight: .semibold)).foregroundColor(.primaryRed)
-            Text("00:00").font(.system(size: 36, design: .monospaced)).frame(maxHeight: .infinity)
+            Group {
+                if model.saveError == nil {
+                    Text("00:00").font(.system(size: 36, design: .monospaced))
+                } else {
+                    errorNotice
+                }
+            }.frame(maxHeight: .infinity)
             if clock.phase == .workComplete {
                 Text("Take a break when you are ready.").font(.caption).foregroundColor(.textSecondary)
                 compactButton("Start \(clock.settings.breakMinutes)-min Break", primary: true) {
@@ -270,6 +285,7 @@ struct MiniProgressView: View {
                 }
             } else {
                 Text("\(clock.completedCycles) cycle(s) completed").font(.caption).foregroundColor(.textSecondary)
+                continueBreakControl
                 compactButton(clock.shouldChooseNextTask ? "Choose next task" : "Start next focus", primary: true) {
                     if clock.shouldChooseNextTask { selectedNextID = nil; choosingNext = true }
                     else { _ = onTimerAction(.continueTask) }
@@ -280,6 +296,34 @@ struct MiniProgressView: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder private var continueBreakControl: some View {
+        if let minutes = customBreakMinutes {
+            HStack(spacing: 6) {
+                CompactHoverWheelPicker(
+                    selection: Binding(get: { customBreakMinutes ?? minutes }, set: { customBreakMinutes = $0 }),
+                    options: FocusTimerSettings.breakMinutesRange.map { HoverWheelOption(value: $0, title: "\($0) min") },
+                    compactWidth: 65, showsAdjustmentPanel: false, accessibilityLabel: "Extra break duration"
+                )
+                compactButton("Continue break") { continueBreak(minutes: minutes) }
+                    .accessibilityIdentifier("focus-start-custom-break")
+                Button("Cancel") { customBreakMinutes = nil }.controlSize(.small)
+            }
+        } else {
+            Menu("Continue break") {
+                Button("5 minutes") { continueBreak(minutes: 5) }
+                Button("10 minutes") { continueBreak(minutes: 10) }
+                Button("Custom…") { customBreakMinutes = 5 }
+            }
+            .controlSize(.small)
+            .fixedSize()
+            .accessibilityIdentifier("focus-continue-break")
+        }
+    }
+
+    private func continueBreak(minutes: Int) {
+        _ = onTimerAction(.continueBreak(minutes: minutes))
     }
 
     private var settings: some View {
@@ -324,7 +368,8 @@ struct MiniProgressView: View {
             Spacer(minLength: 0)
             compactButton(preciseEditing ? "Apply" : "Back", primary: true) {
                 if preciseEditing {
-                    guard (1...FocusTimerSettings.maximumWorkMinutes).contains(exactWork), (1...60).contains(exactBreak),
+                    guard (1...FocusTimerSettings.maximumWorkMinutes).contains(exactWork),
+                          FocusTimerSettings.breakMinutesRange.contains(exactBreak),
                           (1...99).contains(exactCycles) else { exactError = "Enter valid whole minutes and cycles."; return }
                     var value = model.timerSettings
                     value.workMinutes = exactWork; value.breakMinutes = exactBreak

@@ -48,6 +48,48 @@ final class FocusTimerTests: XCTestCase {
         XCTAssertEqual(timer.remaining, 1_500)
     }
 
+    func testContinuedBreakSurvivesRestoreAndCanBeRepeatedWithoutAddingCycles() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let settings = FocusTimerSettings(mode: .pomodoro, workMinutes: 1, breakMinutes: 5, cyclesBeforeSwitch: 1)
+        var timer = FocusTimerState(settings: settings, at: start)
+        XCTAssertFalse(timer.continueBreak(minutes: 5, at: start))
+        let workEnd = start.addingTimeInterval(60)
+        XCTAssertEqual(timer.advance(to: workEnd, paused: false), 60)
+        timer.startBreak(at: workEnd)
+        let breakEnd = workEnd.addingTimeInterval(300)
+        XCTAssertEqual(timer.advance(to: breakEnd, paused: false), 0)
+        XCTAssertTrue(timer.shouldChooseNextTask)
+        let firstAlert = timer.alertID
+        XCTAssertFalse(timer.continueBreak(minutes: 0, at: breakEnd))
+        XCTAssertFalse(timer.continueBreak(minutes: 61, at: breakEnd))
+        XCTAssertEqual(timer.alertID, firstAlert)
+
+        // A saved timer with no extension flag still supports the new action.
+        timer = try JSONDecoder().decode(FocusTimerState.self, from: JSONEncoder().encode(timer))
+        XCTAssertTrue(timer.continueBreak(minutes: 10, at: breakEnd))
+        XCTAssertFalse(timer.continueBreak(minutes: 5, at: breakEnd))
+        XCTAssertEqual(timer.remaining, 600)
+        XCTAssertEqual(timer.currentCycle, 1)
+        XCTAssertNil(timer.alertID)
+        timer = try JSONDecoder().decode(FocusTimerState.self, from: JSONEncoder().encode(timer))
+        let extensionEnd = breakEnd.addingTimeInterval(600)
+        timer.recover(at: extensionEnd, wasPaused: false)
+        XCTAssertTrue(timer.shouldChooseNextTask)
+        XCTAssertEqual(timer.completedCycles, 1)
+        XCTAssertNotNil(timer.alertID)
+        XCTAssertNotEqual(timer.alertID, firstAlert)
+
+        XCTAssertTrue(timer.continueBreak(minutes: 7, at: extensionEnd))
+        XCTAssertEqual(timer.remaining, 420)
+        timer.skipBreak(at: extensionEnd.addingTimeInterval(30))
+        XCTAssertEqual(timer.completedCycles, 1)
+        XCTAssertTrue(timer.shouldChooseNextTask)
+        XCTAssertEqual(timer.settings, settings)
+        timer.startWork(at: extensionEnd.addingTimeInterval(30))
+        XCTAssertEqual(timer.completedCycles, 0)
+        XCTAssertEqual(timer.currentCycle, 1)
+    }
+
     func testPauseDurationEditAndSleepDoNotEarnUnworkedTime() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         var settings = FocusTimerSettings(); settings.mode = .pomodoro
@@ -194,6 +236,45 @@ final class FocusTimerControllerTests: XCTestCase {
         XCTAssertEqual(controller.activeItem(for: "current")?.focusTimer?.shouldChooseNextTask, true)
         XCTAssertEqual(controller.activeItem(for: "current")?.elapsedTime ?? -1, 60, accuracy: 0.2)
         return now
+    }
+
+    func testContinueBreakRestartsCountdownAndPreservesTaskDraftAndWorkedTime() throws {
+        try withController { controller, defaults in
+            let start = readyToRotate(controller)
+            let completed = try XCTUnwrap(controller.activeItem(for: "current"))
+            let model = try XCTUnwrap(controller.viewModelForTesting(id: "current"))
+            model.draftNote = "Keep this draft"
+            model.draftProgress = 0.65
+            var alerts = 0
+            controller.onTimerAlert = { alerts += 1 }
+            let extensionStart = start.addingTimeInterval(130)
+
+            controller.onItemUpdated = { _, _ in false }
+            XCTAssertFalse(controller.performTimerAction(id: "current", action: .continueBreak(minutes: 5), at: extensionStart))
+            XCTAssertEqual(controller.activeItem(for: "current")?.focusTimer, completed.focusTimer)
+            XCTAssertNotNil(model.saveError)
+
+            controller.onItemUpdated = { _, _ in true }
+            XCTAssertTrue(controller.performTimerAction(id: "current", action: .continueBreak(minutes: 5), at: extensionStart))
+            XCTAssertEqual(model.item.focusTimer?.phase, .rest)
+            XCTAssertEqual(model.item.focusTimer?.remaining, 300)
+            XCTAssertFalse(model.item.isPaused)
+            XCTAssertNil(model.saveError)
+            XCTAssertEqual(alerts, 0)
+            let preferences = try XCTUnwrap(defaults.data(forKey: "focusTimerSettings"))
+            XCTAssertEqual(try JSONDecoder().decode(FocusTimerSettings.self, from: preferences).breakMinutes, 1)
+
+            controller.updateTimer(id: "current", at: extensionStart.addingTimeInterval(300))
+            controller.updateTimer(id: "current", at: extensionStart.addingTimeInterval(301))
+            XCTAssertEqual(alerts, 1)
+            XCTAssertEqual(model.item.focusTimer?.phase, .restComplete)
+            XCTAssertEqual(model.item.focusTimer?.completedCycles, 1)
+            XCTAssertTrue(model.item.focusTimer?.shouldChooseNextTask == true)
+            XCTAssertEqual(model.item.elapsedTime, completed.elapsedTime)
+            XCTAssertEqual(model.item.sessions.map(\.startTime), completed.sessions.map(\.startTime))
+            XCTAssertEqual(model.draftNote, "Keep this draft")
+            XCTAssertEqual(model.draftProgress, 0.65)
+        }
     }
 
     func testRotatingFromScheduledTaskUsesUnscheduledWorkDefault() {

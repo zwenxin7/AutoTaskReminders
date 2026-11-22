@@ -7,6 +7,7 @@ enum FocusTimerMode: String, Codable, CaseIterable {
 
 struct FocusTimerSettings: Codable, Equatable {
     static let maximumWorkMinutes = 240
+    static let breakMinutesRange = 1...60
     var mode: FocusTimerMode = .simple
     var workMinutes = 25
     var breakMinutes = 5
@@ -16,7 +17,7 @@ struct FocusTimerSettings: Codable, Equatable {
     var normalized: Self {
         var value = self
         value.workMinutes = min(max(workMinutes, 1), Self.maximumWorkMinutes)
-        value.breakMinutes = min(max(breakMinutes, 1), 60)
+        value.breakMinutes = min(max(breakMinutes, Self.breakMinutesRange.lowerBound), Self.breakMinutesRange.upperBound)
         value.cyclesBeforeSwitch = cyclesBeforeSwitch.map { min(max($0, 1), 99) }
         return value
     }
@@ -35,7 +36,10 @@ enum FocusTimerPhase: String, Codable {
     }
 }
 
-enum FocusTimerAction { case startBreak, continueTask, skipBreak, keepWorking }
+enum FocusTimerAction {
+    case startBreak, continueTask, skipBreak, keepWorking
+    case continueBreak(minutes: Int)
+}
 
 /// One phase at a time: an unattended clock never starts another work session.
 struct FocusTimerState: Codable, Equatable {
@@ -46,6 +50,8 @@ struct FocusTimerState: Codable, Equatable {
     private(set) var completedCycles = 0
     private(set) var lastTick: Date
     private(set) var alertID: UUID?
+    // Saved timers from before break extensions decode this as nil.
+    private var isContinuedBreak: Bool?
 
     init(settings: FocusTimerSettings, at now: Date = Date()) {
         self.settings = settings.normalized
@@ -57,6 +63,8 @@ struct FocusTimerState: Codable, Equatable {
     var shouldChooseNextTask: Bool {
         phase == .restComplete && settings.cyclesBeforeSwitch.map { completedCycles >= $0 } == true
     }
+
+    var currentCycle: Int { completedCycles + (isContinuedBreak == true ? 0 : 1) }
 
     var phaseProgress: Double {
         guard phaseDuration.isFinite, phaseDuration > 0 else { return 0 }
@@ -79,6 +87,13 @@ struct FocusTimerState: Codable, Equatable {
     mutating func startBreak(at now: Date = Date()) {
         guard phase == .workComplete else { return }
         start(.rest, seconds: settings.normalized.breakMinutes * 60, at: now)
+    }
+
+    mutating func continueBreak(minutes: Int, at now: Date = Date()) -> Bool {
+        guard phase == .restComplete, FocusTimerSettings.breakMinutesRange.contains(minutes) else { return false }
+        start(.rest, seconds: minutes * 60, at: now)
+        isContinuedBreak = true
+        return true
     }
 
     mutating func startWork(at now: Date = Date()) {
@@ -105,7 +120,7 @@ struct FocusTimerState: Codable, Equatable {
 
     private mutating func finishPhase() {
         guard phase.isRunning else { return }
-        if phase == .rest { completedCycles += 1 }
+        if phase == .rest, isContinuedBreak != true { completedCycles += 1 }
         phase = phase == .work ? .workComplete : .restComplete
         alertID = UUID()
     }
@@ -117,6 +132,7 @@ struct FocusTimerState: Codable, Equatable {
         remaining = phaseDuration
         lastTick = now
         alertID = nil
+        isContinuedBreak = nil
     }
 }
 

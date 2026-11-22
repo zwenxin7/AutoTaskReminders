@@ -370,7 +370,7 @@ class MiniProgressController: NSObject, ObservableObject {
     @discardableResult
     func performTimerAction(id: String, action: FocusTimerAction, at now: Date = Date()) -> Bool {
         guard let current = miniItems[id], current.focusTimer != nil else { return false }
-        if action == .keepWorking {
+        if case .keepWorking = action {
             var settings = current.focusTimer!.settings
             settings.mode = .simple
             return configureTimer(id: id, settings: settings, at: now)
@@ -381,6 +381,9 @@ class MiniProgressController: NSObject, ObservableObject {
             guard item.focusTimer?.phase == .workComplete else { return false }
             if !pauseOtherFocusTimers(except: id) { return false }
             item.focusTimer?.startBreak(at: now)
+        case .continueBreak(let minutes):
+            guard item.focusTimer?.continueBreak(minutes: minutes, at: now) == true,
+                  pauseOtherFocusTimers(except: id) else { return false }
         case .continueTask:
             guard item.focusTimer?.phase.isRunning == false else { return false }
             if !pauseOtherFocusTimers(except: id) { return false }
