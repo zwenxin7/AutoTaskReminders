@@ -247,6 +247,51 @@ final class AppLifecycleCoordinatorTests: XCTestCase {
         XCTAssertTrue(health.canPresentAutomatically)
     }
 
+    func testWakeNotificationDoesNotRepeatRecoveryStartedByUnlock() async {
+        let recorder = LifecycleEventRecorder()
+        let health = AppHealthState()
+        var releaseWake: CheckedContinuation<Void, Never>?
+        let coordinator = AppLifecycleCoordinator(
+            dependencies: AppLifecycleDependencies(
+                reconcileReminders: { reason in
+                    if reason == .wake {
+                        recorder.events.append("reminders-wake")
+                        if releaseWake == nil {
+                            await withCheckedContinuation { releaseWake = $0 }
+                        }
+                    }
+                    return .succeeded
+                },
+                restorePendingPopups: { recorder.events.append("restore-popups") },
+                resumeMiniProgressAfterWake: { recorder.events.append("mini-resume") }
+            ), health: health
+        )
+        await coordinator.launch()
+        coordinator.userSessionDidResignActive()
+        coordinator.prepareForSleep()
+
+        let unlock = Task { await coordinator.userSessionDidBecomeActive() }
+        while releaseWake == nil { await Task.yield() }
+
+        // The system wake notification can arrive during or after the unlock's recovery.
+        await coordinator.resumeAfterWake()
+        XCTAssertEqual(health.lifecycle, .launching)
+        XCTAssertEqual(recorder.events, ["reminders-wake"])
+
+        releaseWake?.resume()
+        await unlock.value
+        await coordinator.resumeAfterWake()
+
+        XCTAssertEqual(health.lifecycle, .running)
+        XCTAssertEqual(recorder.events, ["reminders-wake", "mini-resume", "restore-popups"])
+
+        // A new sleep still gets its own recovery.
+        recorder.events.removeAll()
+        coordinator.prepareForSleep()
+        await coordinator.resumeAfterWake()
+        XCTAssertEqual(recorder.events, ["reminders-wake", "mini-resume"])
+    }
+
     private func makeDependencies(
         recorder: LifecycleEventRecorder,
         reminderOutcome: ReminderSyncOutcome = .succeeded,

@@ -455,7 +455,8 @@ final class AppLifecycleCoordinator {
     }
 
     func resumeAfterWake() async {
-        guard health.lifecycle != .terminating else { return }
+        // Unlock can start recovery before the system wake notification arrives.
+        guard health.lifecycle == .sleeping else { return }
         let generation = beginTransition(.launching)
         guard await prepareStorageIfNeeded(),
               await prepareExternalSyncForTransition(),
