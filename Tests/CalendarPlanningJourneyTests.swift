@@ -207,7 +207,7 @@ final class CalendarPlanningJourneyTests: XCTestCase {
         }
     }
 
-    func testSearchingRevealsOverdueUndatedAndBeyondFiveResults() throws {
+    func testUpcomingListShowsEveryTaskBeforeAndAfterSearching() throws {
         let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Date())!
         let tasks = [TaskItem(id: "search-overdue", title: "Needle overdue", dueDate: yesterday),
                      TaskItem(id: "search-undated", title: "Needle undated")]
@@ -218,6 +218,12 @@ final class CalendarPlanningJourneyTests: XCTestCase {
         let window = host(SearchHarness(tasks: tasks))
         defer { window.close() }
         let search = try find("deadline-task-search", in: window)
+        let upcoming = tasks.dropFirst(2)
+        for task in upcoming { _ = try find("calendar-schedule-\(task.id)", in: window) }
+        XCTAssertFalse(elements(window).contains {
+            let label = $0.accessibilityLabel?() ?? ""
+            return label.hasPrefix("Show all") || label == "Show fewer"
+        })
         func fields(_ view: NSView) -> [NSTextField] {
             (view as? NSTextField).map { [$0] } ?? view.subviews.flatMap(fields)
         }
@@ -230,8 +236,8 @@ final class CalendarPlanningJourneyTests: XCTestCase {
         for task in tasks { _ = try find("calendar-schedule-\(task.id)", in: window) }
         editor.insertText("", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
         settle()
-        XCTAssertEqual(elements(window).filter { ($0.accessibilityIdentifier?() ?? "").hasPrefix("calendar-schedule-search-") }.count, 5,
-            "Clearing search restores the compact list without changing the saved range")
+        XCTAssertEqual(elements(window).filter { ($0.accessibilityIdentifier?() ?? "").hasPrefix("calendar-schedule-search-") }.count,
+            upcoming.count, "Clearing search restores every upcoming task")
     }
 
     func testLaterTasksRemainSchedulableWhenBrowsingAFutureWeek() throws {

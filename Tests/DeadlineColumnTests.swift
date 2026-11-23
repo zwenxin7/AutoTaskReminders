@@ -110,12 +110,12 @@ final class DeadlineColumnTests: XCTestCase {
         XCTAssertTrue(DashboardWindowController().isDeadlineColumnVisible)
     }
 
-    func testUpcomingPaginationShowsFiveUntilShowAll() {
-        let tasks = (1...7).map { TaskItem(id: "task-\($0)", dueDate: date(13)) }
-        XCTAssertEqual(DeadlineColumnRules.visible(tasks, showAll: false).map(\.id),
-                       ["task-1", "task-2", "task-3", "task-4", "task-5"])
-        XCTAssertEqual(DeadlineColumnRules.visible(tasks, showAll: true).count, 7)
-        XCTAssertEqual(DeadlineColumnRules.visible(Array(tasks.prefix(2)), showAll: false).count, 2)
+    func testUpcomingDayGroupsIncludeEveryTaskInTheSelectedRange() {
+        let tasks = (1...8).map { TaskItem(id: "task-\($0)", dueDate: date($0 <= 5 ? 13 : 14)) }
+        let outsideRange = TaskItem(id: "outside-range", dueDate: date(16))
+        let groups = snapshot(tasks + [outsideRange]).dayGroups(calendar: calendar)
+        XCTAssertEqual(groups.map(\.day), [date(13), date(14)])
+        XCTAssertEqual(groups.flatMap { $0.tasks.map(\.id) }, tasks.map(\.id))
     }
 
     /// An undated parent is scheduled by its dated child, and the day heading follows
@@ -128,8 +128,8 @@ final class DeadlineColumnTests: XCTestCase {
         XCTAssertEqual(sections.upcoming.map(\.id), ["family"])
         XCTAssertEqual(sections.upcomingEntries.map(\.deadline),
                        [try XCTUnwrap(DeadlineColumnRules.deadline(for: family.steps[0], calendar: calendar))])
-        XCTAssertEqual(sections.dayGroups(showAll: false, calendar: calendar).map(\.day), [date(14)])
-        XCTAssertEqual(sections.dayGroups(showAll: false, calendar: calendar).first?.tasks.map(\.id), ["family"])
+        XCTAssertEqual(sections.dayGroups(calendar: calendar).map(\.day), [date(14)])
+        XCTAssertEqual(sections.dayGroups(calendar: calendar).first?.tasks.map(\.id), ["family"])
     }
 
     /// A parent whose own date is later than its earliest unfinished child groups under the child.
@@ -139,8 +139,8 @@ final class DeadlineColumnTests: XCTestCase {
                         TaskItem(id: "done", title: "Done", dueDate: date(12), isCompleted: true)]
         let sections = DeadlinePanelSections(tasks: [family], through: cutoffDays(5), now: date(12, hour: 10),
             includesStepDeadlines: true, includesUndated: true, calendar: calendar)
-        XCTAssertEqual(sections.dayGroups(showAll: false, calendar: calendar).map(\.day), [date(13)])
-        XCTAssertEqual(sections.dayGroups(showAll: false, calendar: calendar).first?.tasks.map(\.id), ["family"])
+        XCTAssertEqual(sections.dayGroups(calendar: calendar).map(\.day), [date(13)])
+        XCTAssertEqual(sections.dayGroups(calendar: calendar).first?.tasks.map(\.id), ["family"])
         XCTAssertEqual(sections.upcomingEntries.first?.deadline,
                        DeadlineColumnRules.deadline(for: family.steps[0], calendar: calendar))
         XCTAssertEqual(family.dueDate, date(16))

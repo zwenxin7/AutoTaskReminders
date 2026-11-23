@@ -7,9 +7,6 @@ enum DeadlineDisplayRange {
 }
 
 enum DeadlineColumnRules {
-    /// Keeps the shared column short; "Show all" reveals the remaining deadlines.
-    static let collapsedLimit = 5
-
     static func cutoff(for range: DeadlineDisplayRange, now: Date, calendar: Calendar = .autoupdatingCurrent) -> Date {
         switch range {
         case .nextDays(let days):
@@ -32,10 +29,6 @@ enum DeadlineColumnRules {
         guard let date = task.dueDate else { return false }
         return task.dueDateHasTime ? date < now
             : calendar.startOfDay(for: date) < calendar.startOfDay(for: now)
-    }
-
-    static func visible<T>(_ values: [T], showAll: Bool) -> [T] {
-        showAll ? values : Array(values.prefix(collapsedLimit))
     }
 
     /// Dashboard column and deadline-first ranking both classify through the shared snapshot.
@@ -99,9 +92,9 @@ struct DeadlinePanelSections {
         }
     }
 
-    /// Groups paginated upcoming entries by the deadline they were classified with.
-    func dayGroups(showAll: Bool, calendar: Calendar = .autoupdatingCurrent) -> [(day: Date, tasks: [TaskItem])] {
-        Dictionary(grouping: DeadlineColumnRules.visible(upcomingEntries, showAll: showAll)) {
+    /// Groups upcoming entries by the deadline they were classified with.
+    func dayGroups(calendar: Calendar = .autoupdatingCurrent) -> [(day: Date, tasks: [TaskItem])] {
+        Dictionary(grouping: upcomingEntries) {
             calendar.startOfDay(for: $0.deadline)
         }
         .sorted { $0.key < $1.key }
@@ -110,7 +103,7 @@ struct DeadlinePanelSections {
 }
 
 /// The single "Upcoming Deadlines" template. The Dashboard column and the Calendar
-/// task sidebar both render it, so ranges, overdue handling, pagination and task
+/// task sidebar both render it, so ranges, overdue handling and task
 /// cards stay identical instead of drifting apart.
 struct DeadlinePanel<Footer: View>: View {
     private let onClose: (() -> Void)?
@@ -133,7 +126,6 @@ struct DeadlinePanel<Footer: View>: View {
 
     @State private var now = Date()
     @State private var showOverdue = false
-    @State private var showAll = false
     @State private var showLater = false
     @State private var editingCustom = false
     @State private var hoveredRange: String?
@@ -245,7 +237,7 @@ struct DeadlinePanel<Footer: View>: View {
             tasks: tasks, search: search?.wrappedValue ?? "", through: cutoff, now: now,
             includesStepDeadlines: includesStepDeadlines, includesUndated: showsLater
         )
-        let groups = snapshot.dayGroups(showAll: showAll || isSearching)
+        let groups = snapshot.dayGroups()
         return VStack(alignment: .leading, spacing: Spacing.md) {
             Text(cutoffText).captionStyle()
             Button("Through a date…", action: editCustomDate)
@@ -279,7 +271,7 @@ struct DeadlinePanel<Footer: View>: View {
                 .cornerRadius(8)
             }
 
-            if snapshot.upcoming.isEmpty {
+            if groups.isEmpty {
                 Text("No upcoming deadlines through \(cutoff.formatted(date: .abbreviated, time: .omitted)).")
                     .captionStyle()
                     .padding(.vertical, Spacing.lg)
@@ -292,16 +284,7 @@ struct DeadlinePanel<Footer: View>: View {
                 }
             }
 
-            HStack {
-                Text("\(snapshot.upcoming.count) upcoming").captionStyle()
-                Spacer()
-                if snapshot.upcoming.count > DeadlineColumnRules.collapsedLimit && !isSearching {
-                    Button(showAll ? "Show fewer" : "Show all \(snapshot.upcoming.count)") { showAll.toggle() }
-                        .buttonStyle(.plain)
-                        .foregroundColor(.primaryBlue)
-                        .font(.system(size: 12))
-                }
-            }
+            Text("\(snapshot.upcomingEntries.count) upcoming").captionStyle()
             if showsLater {
                 if !snapshot.later.isEmpty { laterSection(snapshot.later) }
             } else if let message = health.reminders.message {
@@ -393,7 +376,6 @@ struct DeadlinePanel<Footer: View>: View {
             useCustomDate = false
         }
         savedRange = value
-        showAll = false
     }
 
     private func editCustomDate() {
@@ -490,7 +472,6 @@ struct DeadlinePanel<Footer: View>: View {
                     customHasTime = draftHasTime
                     savedRange = "custom"
                     editingCustom = false
-                    showAll = false
                 }
                 .disabled(!validCustomRange)
             }
