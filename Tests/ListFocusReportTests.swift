@@ -36,19 +36,40 @@ final class ListFocusReportTests: XCTestCase {
         ], now: date(10, 14, 18), calendar: calendar)
         XCTAssertEqual(report.start, date(10, 7))
         XCTAssertEqual(report.end, date(10, 14))
-        XCTAssertEqual(report.days.count, 7)
-        XCTAssertEqual(report.days.last?.date, date(10, 13))
-        XCTAssertEqual(report.days.map(\.seconds), [600, 0, 0, 0, 0, 0, 1200])
+        XCTAssertEqual(report.periods.count, 7)
+        XCTAssertEqual(report.periods.last?.date, date(10, 13))
+        XCTAssertEqual(report.periods.map(\.seconds), [600, 0, 0, 0, 0, 0, 1200])
         XCTAssertEqual(report.totalSeconds, 1800)
-        XCTAssertEqual(report.dailyAverageSeconds, 1800 / 7.0)
+        XCTAssertEqual(report.averageSeconds, 1800 / 7.0)
+    }
+
+    func testWeeklyReportUsesCompleteCalendarWeeksAndKeepsZeroWeeks() {
+        var mondayCalendar = calendar
+        mondayCalendar.firstWeekday = 2
+        let report = ListFocusReport.make(events: [
+            event(date(9, 28).addingTimeInterval(-1)),
+            event(date(9, 28), seconds: 300),
+            event(date(11, 8).addingTimeInterval(-1), seconds: 600),
+            event(date(11, 8), seconds: 900),
+            event(date(11, 9), seconds: 1_200),
+            event(date(11, 16), seconds: 2_400)
+        ], granularity: .week, now: date(11, 17, 12), calendar: mondayCalendar)
+
+        XCTAssertEqual(report.start, date(9, 28))
+        XCTAssertEqual(report.end, date(11, 16))
+        XCTAssertEqual(report.periods.map(\.seconds), [300, 0, 0, 0, 0, 1_500, 1_200])
+        XCTAssertEqual(report.periods.last?.date, date(11, 9))
+        XCTAssertEqual(report.periods.last?.lastDate, date(11, 15))
+        XCTAssertEqual(report.totalSeconds, 3_000)
+        XCTAssertEqual(report.averageSeconds, 3_000 / 7.0)
     }
 
     func testCalendarWindowSurvivesSpringAndAutumnDaylightSavingChanges() {
         for (month, day, expectedHours) in [(3, 11, 167.0), (11, 4, 169.0)] {
             let report = ListFocusReport.make(events: [], now: date(month, day, 12), calendar: calendar)
-            XCTAssertEqual(report.days.count, 7)
+            XCTAssertEqual(report.periods.count, 7)
             XCTAssertEqual(report.end.timeIntervalSince(report.start) / 3600, expectedHours)
-            XCTAssertTrue(report.days.allSatisfy { calendar.component(.hour, from: $0.date) == 0 })
+            XCTAssertTrue(report.periods.allSatisfy { calendar.component(.hour, from: $0.date) == 0 })
         }
     }
 
@@ -68,7 +89,7 @@ final class ListFocusReportTests: XCTestCase {
         XCTAssertEqual(report.lists.map(\.seconds), [900, 300])
         XCTAssertEqual(report.share(for: "list:work"), 0.75)
         XCTAssertEqual(report.share(for: "list:study"), 0.25)
-        let day = report.days.first { $0.date == date(10, 12) }!
+        let day = report.periods.first { $0.date == date(10, 12) }!
         XCTAssertEqual(day.tasks.count, 2)
         XCTAssertEqual(day.tasks.first?.seconds, 900)
         XCTAssertEqual(day.seconds(for: "list:work"), 900)
@@ -122,8 +143,8 @@ final class ListFocusReportTests: XCTestCase {
 
     func testEmptyReportHasSevenZeroDaysAndSafeDurations() {
         let report = ListFocusReport.make(events: [], now: date(10, 14), calendar: calendar)
-        XCTAssertEqual(report.days.count, 7)
-        XCTAssertTrue(report.days.allSatisfy { $0.tasks.isEmpty && $0.seconds == 0 })
+        XCTAssertEqual(report.periods.count, 7)
+        XCTAssertTrue(report.periods.allSatisfy { $0.tasks.isEmpty && $0.seconds == 0 })
         XCTAssertEqual(report.totalSeconds, 0)
         XCTAssertEqual(report.share(for: "missing"), 0)
         XCTAssertEqual(ListFocusReport.duration(0), "0m")

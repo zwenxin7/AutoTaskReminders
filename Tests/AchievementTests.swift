@@ -2,6 +2,55 @@ import XCTest
 @testable import TaskReminder
 
 final class AchievementTests: XCTestCase {
+    func testCurrentFocusUsesLocalDayAndCalendarWeekWithoutLosingLifetimeFocus() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York")!
+        calendar.firstWeekday = 2
+        func date(_ day: Int, hour: Int = 0) -> Date {
+            calendar.date(from: DateComponents(year: 2026, month: 11, day: day, hour: hour))!
+        }
+        func event(_ timestamp: Date, seconds: TimeInterval?, type: BehaviorEventType = .progress) -> BehaviorEvent {
+            BehaviorEvent(
+                id: UUID(), type: type, occurredAt: timestamp, itemID: "task", itemKind: .task,
+                title: "Task", difficulty: nil, priority: nil, category: nil, estimatedMinutes: 120,
+                progressBefore: 0, progressAfter: 1, creditedProgress: 1, activeSeconds: seconds,
+                source: .app, dedupeKey: nil
+            )
+        }
+
+        let monday = date(23)
+        let now = date(24, hour: 12)
+        let events = [
+            event(monday.addingTimeInterval(-1), seconds: 1_800),
+            event(monday, seconds: 600),
+            event(date(24).addingTimeInterval(-1), seconds: 300),
+            event(date(24), seconds: 900),
+            event(now, seconds: 1_200),
+            event(now.addingTimeInterval(1), seconds: 2_400),
+            event(now, seconds: nil),
+            event(now, seconds: .infinity),
+            event(now, seconds: -100),
+            event(now, seconds: nil, type: .taskCompleted)
+        ]
+
+        let metrics = AchievementMetrics.make(events: events, completedLongTermTasks: 4, now: now, calendar: calendar)
+        XCTAssertEqual(metrics.todayFocusSeconds, 2_100)
+        XCTAssertEqual(metrics.weekFocusSeconds, 3_000)
+        XCTAssertEqual(metrics.focusedHours, 2)
+        XCTAssertEqual(metrics.completedTasks, 1)
+        XCTAssertEqual(metrics.completedLongTermTasks, 4)
+
+        let nextDay = AchievementMetrics.make(events: events, completedLongTermTasks: 4, now: date(25), calendar: calendar)
+        XCTAssertEqual(nextDay.todayFocusSeconds, 0)
+        XCTAssertEqual(nextDay.weekFocusSeconds, 5_400)
+        XCTAssertEqual(nextDay.focusedHours, 2)
+
+        let nextWeek = AchievementMetrics.make(events: events, completedLongTermTasks: 4, now: date(30), calendar: calendar)
+        XCTAssertEqual(nextWeek.todayFocusSeconds, 0)
+        XCTAssertEqual(nextWeek.weekFocusSeconds, 0)
+        XCTAssertEqual(nextWeek.focusedHours, 2)
+    }
+
     func testTaskAndFocusMilestonesRepeatEveryFiftyAfterOneHundred() {
         XCTAssertEqual(
             AchievementRules.milestonesReached(

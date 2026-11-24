@@ -1,4 +1,5 @@
 import XCTest
+import CoreData
 import SwiftUI
 @testable import TaskReminder
 
@@ -88,6 +89,86 @@ final class WorkspaceAppearanceTests: XCTestCase {
             await settle()
             _ = try find("dashboard-task-details-style-read", in: window)
         }
+    }
+
+    func testDashboardAndAchievementsShowFocusTotalsAndSwitchHistoryIntervals() async throws {
+        let health = AppHealthState.shared
+        let storage = health.storage
+        let reminders = health.reminders
+        defer { health.setStorage(storage); health.setReminders(reminders) }
+        health.setStorage(.ready(lastSuccess: Date()))
+        health.setReminders(.ready(lastSuccess: Date()))
+
+        let stack = CoreDataStack.shared
+        try await stack.prepare()
+        let context = stack.viewContext
+        let now = Date()
+        let calendar = Calendar.current
+        let dayStart = calendar.startOfDay(for: now)
+        let weekStart = try XCTUnwrap(calendar.dateInterval(of: .weekOfYear, for: now)).start
+        let existing = AchievementMetrics.make(
+            events: BehaviorAnalyticsStore.shared.fetchAllEvents(), completedLongTermTasks: 0, now: now
+        )
+        let fixtures: [(Date, TimeInterval)] = [
+            (dayStart, 4_500), (dayStart.addingTimeInterval(-1), 1_800),
+            (weekStart.addingTimeInterval(-1), 2_700)
+        ]
+        let records = fixtures.map { date, seconds in
+            let object = NSEntityDescription.insertNewObject(forEntityName: "BehaviorEventEntity", into: context)
+            object.setValue(UUID(), forKey: "id")
+            object.setValue("progress", forKey: "typeRaw")
+            object.setValue(date, forKey: "occurredAt")
+            object.setValue("focus-ui-test", forKey: "itemID")
+            object.setValue("task", forKey: "itemKindRaw")
+            object.setValue("Read course notes", forKey: "title")
+            object.setValue("app", forKey: "sourceRaw")
+            object.setValue(seconds, forKey: "activeSeconds")
+            object.setValue("Study", forKey: "reminderListName")
+            return object
+        }
+        defer {
+            records.forEach(context.delete)
+            try? context.save()
+            AchievementStore.shared.refreshMetrics()
+        }
+        try context.save()
+
+        let window = await host(DashboardView(), size: CGSize(width: 1291, height: 760), scheme: .light)
+        defer { window.close() }
+
+        func element(labeled label: String) throws -> AnyObject {
+            try XCTUnwrap(elements(window).first { $0.accessibilityLabel?() == label }, label)
+        }
+
+        let todayLabel = "Focus today, " + ListFocusReport.duration(existing.todayFocusSeconds + 4_500)
+        let currentWeekSeconds = fixtures.filter { $0.0 >= weekStart }.reduce(existing.weekFocusSeconds) { $0 + $1.1 }
+        let weekLabel = "Focus this week, " + ListFocusReport.duration(currentWeekSeconds)
+        let totalLabel = "Total focus, " + ListFocusReport.duration(existing.focusedSeconds + 9_000)
+        let today = try element(labeled: todayLabel)
+        let week = try element(labeled: weekLabel)
+        XCTAssertLessThan(try XCTUnwrap(today.accessibilityFrame?()).minX,
+                          try XCTUnwrap(week.accessibilityFrame?()).minX)
+        XCTAssertFalse(elements(window).contains { $0.accessibilityLabel?() == totalLabel })
+
+        let achievements = try find("dashboard-navigation-achievements", in: window)
+        XCTAssertTrue(achievements.accessibilityPerformPress?() ?? false)
+        await settle()
+        _ = try element(labeled: todayLabel)
+        _ = try element(labeled: weekLabel)
+        _ = try element(labeled: totalLabel)
+        _ = try element(labeled: "Daily recorded focus by List, in hours")
+        _ = try find("achievement-focus-history-interval", in: window)
+
+        let weeks = try element(labeled: "Weeks")
+        _ = weeks.accessibilityPerformPress?()
+        await settle()
+        _ = try element(labeled: "Weekly recorded focus by List, in hours")
+        try await capture(window, name: "achievement-focus-weekly")
+
+        let days = try element(labeled: "Days")
+        _ = days.accessibilityPerformPress?()
+        await settle()
+        _ = try element(labeled: "Daily recorded focus by List, in hours")
     }
 
     func testSmallTodoNativeControlsStillAddCompleteAndDelete() async throws {

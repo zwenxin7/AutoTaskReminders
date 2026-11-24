@@ -343,13 +343,22 @@ struct DashboardView: View {
 
     @ViewBuilder
     private var selectedDashboardContent: some View {
-        switch selectedSection {
-        case .main:
-            reminderAwareDashboardContent
-        case .achievements:
-            AchievementsDashboardView()
-        case .settings:
-            ScrollView { DashboardSettingsView().padding(Spacing.lg) }
+        Group {
+            switch selectedSection {
+            case .main:
+                reminderAwareDashboardContent
+            case .achievements:
+                AchievementsDashboardView()
+            case .settings:
+                ScrollView { DashboardSettingsView().padding(Spacing.lg) }
+            }
+        }
+        .onChange(of: presentation.presentationID) { _ in AchievementStore.shared.refreshMetrics() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            AchievementStore.shared.refreshMetrics()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
+            AchievementStore.shared.refreshMetrics()
         }
     }
 
@@ -933,25 +942,9 @@ private struct MainDashboardView: View {
                 }
 
                 HStack(alignment: .top, spacing: Spacing.md) {
-                    AchievementStatCard(
-                        title: "Tasks + Small To-Dos",
-                        value: "\(achievements.metrics.completedTasks)",
-                        nextText: "Next celebration at \(achievements.nextTaskMilestone)"
-                    )
-                    .dashboardEntrance(order: 1)
-                    AchievementStatCard(
-                        title: "Focused work",
-                        value: String(format: "%.1f h", achievements.metrics.focusedHours),
-                        nextText: "Next celebration at \(achievements.nextFocusedHourMilestone) hours"
-                    )
-                    .dashboardEntrance(order: 1)
-                    AchievementStatCard(
-                        title: "Long-term tasks",
-                        value: "\(achievements.metrics.completedLongTermTasks)",
-                        nextText: "Next celebration at \(achievements.nextLongTermMilestone)"
-                    )
-                    .dashboardEntrance(order: 1)
+                    CurrentFocusStatCards(metrics: achievements.metrics)
                 }
+                .dashboardEntrance(order: 1)
 
                 HStack {
                     Text("All Tasks by Task Type")
@@ -1029,10 +1022,19 @@ private struct DashboardInformationCard: View {
     }
 }
 
+private struct CurrentFocusStatCards: View {
+    let metrics: AchievementMetrics
+
+    var body: some View {
+        AchievementStatCard(title: "Focus today", value: ListFocusReport.duration(metrics.todayFocusSeconds))
+        AchievementStatCard(title: "Focus this week", value: ListFocusReport.duration(metrics.weekFocusSeconds))
+    }
+}
+
 private struct AchievementStatCard: View {
     let title: String
     let value: String
-    let nextText: String
+    var detail = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
@@ -1041,15 +1043,17 @@ private struct AchievementStatCard: View {
                 .foregroundColor(.textSecondary)
             Text(value)
                 .font(.system(size: 26, weight: .light))
-            Text(nextText)
-                .font(.system(size: 12))
-                .foregroundColor(.textSecondary)
+                .monospacedDigit()
         }
         .padding(Spacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(WorkspaceSurface())
         .cornerRadius(12)
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title), \(value)")
+        .accessibilityHint(detail)
+        .help(detail)
     }
 }
 
@@ -1169,6 +1173,26 @@ private struct AchievementsDashboardView: View {
                 }
                 .dashboardEntrance(order: 0, pop: false)
 
+                HStack(alignment: .top, spacing: Spacing.md) {
+                    CurrentFocusStatCards(metrics: store.metrics)
+                    AchievementStatCard(
+                        title: "Total focus",
+                        value: ListFocusReport.duration(store.metrics.focusedSeconds),
+                        detail: "Next celebration at \(store.nextFocusedHourMilestone) hours"
+                    )
+                    AchievementStatCard(
+                        title: "Tasks + Small To-Dos",
+                        value: "\(store.metrics.completedTasks)",
+                        detail: "Next celebration at \(store.nextTaskMilestone)"
+                    )
+                    AchievementStatCard(
+                        title: "Long-term tasks",
+                        value: "\(store.metrics.completedLongTermTasks)",
+                        detail: "Next celebration at \(store.nextLongTermMilestone)"
+                    )
+                }
+                .dashboardEntrance(order: 1, pop: false)
+
                 overview
 
                 if store.records.isEmpty {
@@ -1211,6 +1235,7 @@ private struct AchievementsDashboardView: View {
             .padding(Spacing.xl)
         }
         .background(Color.clear)
+        .onAppear { store.refreshMetrics() }
     }
 }
 

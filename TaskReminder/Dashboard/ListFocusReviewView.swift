@@ -5,58 +5,72 @@ struct ListFocusReviewView: View {
     @ObservedObject private var reminders = ReminderSyncEngine.shared
     @ObservedObject private var themes = ListThemeStore.shared
     @ObservedObject private var settings = SettingsManager.shared
+    @State private var granularity: ListFocusReport.Granularity = .day
     @State private var report = ListFocusReport.make(events: [])
     @State private var selectedDate: Date?
     @State private var selectedListID: String?
     @State private var detailsExpanded = false
-    @FocusState private var focusedDay: Date?
+    @FocusState private var focusedPeriod: Date?
 
     private let plotHeight: CGFloat = 130
 
-    private var selectedDay: ListFocusReport.Day? {
-        report.days.first { $0.date == selectedDate } ?? report.days.last
+    private var selectedPeriod: ListFocusReport.Period? {
+        report.periods.first { $0.date == selectedDate } ?? report.periods.last
     }
 
     private var selectedTasks: [ListFocusReport.TaskFocus] {
-        (selectedDay?.tasks ?? []).filter { selectedListID == nil || $0.id.listID == selectedListID }
+        (selectedPeriod?.tasks ?? []).filter { selectedListID == nil || $0.id.listID == selectedListID }
     }
 
     private var chartMaximum: TimeInterval {
-        max(3600, ceil((report.days.map(\.seconds).max() ?? 0) / 3600) * 3600)
+        max(3600, ceil((report.periods.map(\.seconds).max() ?? 0) / 3600) * 3600)
     }
+
+    private var showsWeeks: Bool { report.granularity == .week }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Past 7 days")
+                Text(showsWeeks ? "Past 7 weeks" : "Past 7 days")
                     .font(.system(size: 14, weight: .semibold))
                 Spacer(minLength: 12)
-                if let last = report.days.last {
-                    Text("\(report.start.formatted(.dateTime.month(.defaultDigits).day()))–\(last.date.formatted(.dateTime.month(.defaultDigits).day())) · Through yesterday")
-                        .font(.system(size: 11))
-                        .foregroundColor(.textSecondary)
+                Picker("Focus history interval", selection: $granularity) {
+                    ForEach(ListFocusReport.Granularity.allCases, id: \.self) { interval in
+                        Text(interval.rawValue).tag(interval)
+                    }
                 }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .controlSize(.small)
+                .fixedSize()
+                .accessibilityIdentifier("achievement-focus-history-interval")
             }
 
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(ListFocusReport.duration(report.totalSeconds))
                     .font(.system(size: 27, weight: .light))
-                Text("Focus · \(ListFocusReport.duration(report.dailyAverageSeconds))/day")
+                Text("Focus · \(ListFocusReport.duration(report.averageSeconds))/\(showsWeeks ? "week" : "day")")
                     .font(.system(size: 12))
                     .foregroundColor(.textSecondary)
+                Spacer(minLength: 8)
+                if let last = report.periods.last {
+                    Text(dateRange(from: report.start, through: last.lastDate))
+                        .font(.system(size: 11))
+                        .foregroundColor(.textSecondary)
+                }
             }
             .monospacedDigit()
             .help(report.usesLegacyListAttribution
                   ? "Recorded focus only. Older records use each reminder’s current Task Type, including completed reminders. Deleted or unavailable reminders appear as Unassigned."
-                  : "Recorded focus during the seven complete local calendar days before today. Pauses and estimated durations are excluded.")
+                  : "Recorded focus during seven complete local calendar \(showsWeeks ? "weeks" : "days"). Pauses and estimated durations are excluded.")
 
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: 16) {
-                    dailyChart.frame(minWidth: 180)
+                    focusChart.frame(minWidth: showsWeeks ? 310 : 180)
                     listTotals.frame(minWidth: 200, maxWidth: 300)
                 }
                 VStack(spacing: 12) {
-                    dailyChart
+                    focusChart
                     listTotals
                 }
             }
@@ -73,8 +87,8 @@ struct ListFocusReviewView: View {
                     .padding(.top, 8)
             } label: {
                 HStack {
-                    if let day = selectedDay {
-                        Text("\(day.date.formatted(.dateTime.month(.defaultDigits).day().weekday(.abbreviated))) · \(ListFocusReport.duration(selectedTasks.reduce(0) { $0 + $1.seconds }))")
+                    if let period = selectedPeriod {
+                        Text("\(periodLabel(period)) · \(ListFocusReport.duration(selectedTasks.reduce(0) { $0 + $1.seconds }))")
                             .foregroundColor(.textSecondary)
                     }
                     Spacer(minLength: 8)
@@ -89,23 +103,29 @@ struct ListFocusReviewView: View {
         .cornerRadius(14)
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5))
         .onAppear { reload() }
+        .onChange(of: granularity) { _ in
+            focusedPeriod = nil
+            selectedDate = nil
+            reload()
+        }
         .onChange(of: analytics.revision) { _ in reload() }
         .onReceive(reminders.$allTasks) { tasks in reload(tasks: tasks) }
         .onReceive(reminders.$recentlyCompletedTasks) { tasks in reload(completedTasks: tasks) }
         .onReceive(themes.$lists) { lists in reload(listNames: lists.mapValues(\.title)) }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in reload() }
         .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in reload() }
-        .onChange(of: focusedDay) { date in
+        .onChange(of: focusedPeriod) { date in
             if let date { selectedDate = date }
         }
     }
 
-    private var dailyChart: some View {
-        HStack(alignment: .top, spacing: 9) {
+    private var focusChart: some View {
+        let maximum = chartMaximum
+        return HStack(alignment: .top, spacing: 9) {
             VStack {
-                Text("\((chartMaximum / 3600).formatted(.number.precision(.fractionLength(0...1))))h")
+                Text("\((maximum / 3600).formatted(.number.precision(.fractionLength(0...1))))h")
                 Spacer()
-                Text("\((chartMaximum / 7200).formatted(.number.precision(.fractionLength(0...1))))h")
+                Text("\((maximum / 7200).formatted(.number.precision(.fractionLength(0...1))))h")
                 Spacer()
                 Text("0")
             }
@@ -129,20 +149,21 @@ struct ListFocusReviewView: View {
                 .allowsHitTesting(false)
 
                 HStack(alignment: .top, spacing: 6) {
-                    ForEach(report.days) { day in
-                        dayColumn(day)
+                    ForEach(report.periods) { period in
+                        periodColumn(period, chartMaximum: maximum)
                     }
                 }
             }
         }
         .padding(.top, 6)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Daily recorded focus by List, in hours")
+        .accessibilityLabel(showsWeeks ? "Weekly recorded focus by List, in hours" : "Daily recorded focus by List, in hours")
     }
 
-    private func dayColumn(_ day: ListFocusReport.Day) -> some View {
-        Button {
-            selectedDate = day.date
+    private func periodColumn(_ period: ListFocusReport.Period, chartMaximum: TimeInterval) -> some View {
+        let isSelected = selectedPeriod?.date == period.date
+        return Button {
+            selectedDate = period.date
         } label: {
             VStack(spacing: 6) {
                 ZStack(alignment: .bottom) {
@@ -151,7 +172,7 @@ struct ListFocusReviewView: View {
                         ForEach(report.lists.reversed()) { list in
                             Rectangle()
                                 .fill(color(for: list))
-                                .frame(height: plotHeight * day.seconds(for: list.id) / chartMaximum)
+                                .frame(height: plotHeight * period.seconds(for: list.id) / chartMaximum)
                                 .opacity(selectedListID == nil || selectedListID == list.id ? 1 : 0.16)
                         }
                     }
@@ -159,12 +180,13 @@ struct ListFocusReviewView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 2))
                 }
                 .frame(height: plotHeight)
-                .background(selectedDay?.date == day.date ? Color.primary.opacity(0.035) : .clear)
+                .background(isSelected ? Color.primary.opacity(0.035) : .clear)
 
-                Text(day.date.formatted(.dateTime.day()))
-                    .font(.system(size: 11, weight: selectedDay?.date == day.date ? .semibold : .regular))
+                Text(period.date.formatted(showsWeeks ? .dateTime.month(.defaultDigits).day() : .dateTime.day()))
+                    .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
+                    .lineLimit(1)
                     .frame(maxWidth: .infinity, minHeight: 22)
-                    .background(selectedDay?.date == day.date ? Color.primary.opacity(0.06) : .clear)
+                    .background(isSelected ? Color.primary.opacity(0.06) : .clear)
                     .cornerRadius(4)
             }
             .frame(maxWidth: .infinity)
@@ -173,15 +195,24 @@ struct ListFocusReviewView: View {
         .buttonStyle(.plain)
         .onHover { inside in
             // Keep the last preview when leaving a column so its details remain available.
-            if inside { selectedDate = day.date }
+            if inside { selectedDate = period.date }
         }
-        .focused($focusedDay, equals: day.date)
-        .accessibilityLabel("\(day.date.formatted(date: .complete, time: .omitted)), \(ListFocusReport.duration(day.seconds)) focus")
-        .accessibilityAddTraits(selectedDay?.date == day.date ? .isSelected : [])
-        .help((["\(day.date.formatted(date: .abbreviated, time: .omitted)) · \(ListFocusReport.duration(day.seconds))"]
-            + report.lists.filter { day.seconds(for: $0.id) > 0 }.map {
-                "\($0.name): \(ListFocusReport.duration(day.seconds(for: $0.id)))"
+        .focused($focusedPeriod, equals: period.date)
+        .accessibilityLabel("\(periodLabel(period)), \(ListFocusReport.duration(period.seconds)) focus")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .help((["\(periodLabel(period)) · \(ListFocusReport.duration(period.seconds))"]
+            + report.lists.filter { period.seconds(for: $0.id) > 0 }.map {
+                "\($0.name): \(ListFocusReport.duration(period.seconds(for: $0.id)))"
             }).joined(separator: "\n"))
+    }
+
+    private func periodLabel(_ period: ListFocusReport.Period) -> String {
+        showsWeeks ? dateRange(from: period.date, through: period.lastDate)
+            : period.date.formatted(.dateTime.month(.abbreviated).day().weekday(.abbreviated))
+    }
+
+    private func dateRange(from start: Date, through end: Date) -> String {
+        (start..<end).formatted(.interval.month(.abbreviated).day())
     }
 
     private var listTotals: some View {
@@ -195,7 +226,7 @@ struct ListFocusReviewView: View {
             .foregroundColor(.textSecondary)
 
             if report.lists.isEmpty {
-                Text("No recorded focus in these 7 days.")
+                Text(showsWeeks ? "No recorded focus in these 7 weeks." : "No recorded focus in these 7 days.")
                     .font(.system(size: 12))
                     .foregroundColor(.textSecondary)
                     .frame(maxWidth: .infinity, minHeight: 120)
@@ -268,10 +299,11 @@ struct ListFocusReviewView: View {
         report = ListFocusReport.make(
             events: analytics.fetchAllEvents(),
             tasks: (completedTasks ?? reminders.recentlyCompletedTasks) + (tasks ?? reminders.allTasks),
-            listNames: listNames ?? themes.lists.mapValues(\.title)
+            listNames: listNames ?? themes.lists.mapValues(\.title),
+            granularity: granularity
         )
-        if !report.days.contains(where: { $0.date == selectedDate }) {
-            selectedDate = report.days.last?.date
+        if !report.periods.contains(where: { $0.date == selectedDate }) {
+            selectedDate = report.periods.last?.date
         }
         if !report.lists.contains(where: { $0.id == selectedListID }) {
             selectedListID = nil

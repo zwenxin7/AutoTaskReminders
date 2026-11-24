@@ -39,4 +39,10 @@ struct BehaviorEvent: Identifiable, Equatable {
     var completionCorrelationID: UUID? = nil
     var reminderListIdentifier: String? = nil
     var reminderListName: String? = nil
+
+    var recordedFocusSeconds: TimeInterval? {
+        guard itemKind == .task, type == .progress,
+              let activeSeconds, activeSeconds.isFinite, activeSeconds > 0 else { return nil }
+        return activeSeconds
+    }
 }

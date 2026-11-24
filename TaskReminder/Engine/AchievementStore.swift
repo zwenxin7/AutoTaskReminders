@@ -39,8 +39,32 @@ struct AchievementMetrics: Equatable, Sendable {
     var completedTasks: Int = 0
     var focusedSeconds: TimeInterval = 0
     var completedLongTermTasks: Int = 0
+    var todayFocusSeconds: TimeInterval = 0
+    var weekFocusSeconds: TimeInterval = 0
 
     var focusedHours: Double { focusedSeconds / 3600 }
+
+    static func make(
+        events: [BehaviorEvent],
+        completedLongTermTasks: Int,
+        now: Date,
+        calendar: Calendar = .current
+    ) -> AchievementMetrics {
+        var metrics = AchievementMetrics(completedLongTermTasks: completedLongTermTasks)
+        let dayStart = calendar.startOfDay(for: now)
+        let weekStart = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? dayStart
+        for event in events {
+            if event.type == .taskCompleted || event.type == .quickTodoCompleted {
+                metrics.completedTasks += 1
+            }
+            guard let seconds = event.recordedFocusSeconds else { continue }
+            metrics.focusedSeconds += seconds
+            guard event.occurredAt <= now else { continue }
+            if event.occurredAt >= dayStart { metrics.todayFocusSeconds += seconds }
+            if event.occurredAt >= weekStart { metrics.weekFocusSeconds += seconds }
+        }
+        return metrics
+    }
 }
 
 enum AchievementRules {
@@ -119,7 +143,7 @@ final class AchievementStore: ObservableObject {
     }
 
     func prepare(now: Date = Date()) {
-        metrics = currentMetrics()
+        metrics = currentMetrics(now: now)
         if !defaults.bool(forKey: baselineKey) {
             claimed.formUnion(AchievementRules.majorMilestoneKeys(for: metrics))
             defaults.set(true, forKey: baselineKey)
@@ -137,7 +161,7 @@ final class AchievementStore: ObservableObject {
         smallTodosCleared: Bool = false
     ) -> Bool {
         guard isPrepared else { return false }
-        metrics = currentMetrics()
+        metrics = currentMetrics(now: now)
         var earned = majorRecords(now: now)
 
         if let completingTaskID {
@@ -231,20 +255,18 @@ final class AchievementStore: ObservableObject {
         )
     }
 
-    func refreshMetrics() {
-        metrics = currentMetrics()
+    func refreshMetrics(now: Date = Date()) {
+        let updated = currentMetrics(now: now)
+        if updated != metrics { metrics = updated }
     }
 
-    private func currentMetrics() -> AchievementMetrics {
-        let events = BehaviorAnalyticsStore.shared.fetchAllEvents()
-        return AchievementMetrics(
-            completedTasks: events.filter {
-                $0.type == .taskCompleted || $0.type == .quickTodoCompleted
-            }.count,
-            focusedSeconds: events.compactMap(\.activeSeconds).reduce(0, +),
+    private func currentMetrics(now: Date) -> AchievementMetrics {
+        AchievementMetrics.make(
+            events: BehaviorAnalyticsStore.shared.fetchAllEvents(),
             completedLongTermTasks: LongTermStore.shared.plans.filter {
                 $0.state == .completed
-            }.count
+            }.count,
+            now: now
         )
     }
 
