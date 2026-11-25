@@ -174,6 +174,7 @@ struct DashboardView: View {
         .background(WorkspaceSurface(kind: .window))
         .environment(\.dashboardPresentationID, presentation.presentationID)
         .workspaceAppearance()
+        .onChange(of: presentation.homePresentationID) { _ in selectedSection = .main }
         .sheet(isPresented: $showsRecurringTasks) {
             RecurringTasksView(store: recurringTasks) { syncEngine.requestSync(reason: .taskMutation) }
         }

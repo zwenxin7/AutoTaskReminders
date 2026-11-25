@@ -10,6 +10,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         registerLoginItem()
         observeSystemEvents()
         EdgeDeadlinesWindowController.shared.start()
+        MiniProgressController.shared.startDesktopCompanion { screen in
+            DashboardWindowController.shared.showWindow(on: screen, showHome: true)
+        }
 
         Task { @MainActor in
             await AppLifecycleCoordinator.shared.launch { [weak self] in
@@ -48,6 +51,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
     
     func applicationWillTerminate(_ notification: Notification) {
+        MiniProgressController.shared.stopDesktopCompanion()
         EdgeDeadlinesWindowController.shared.stop()
         AppLifecycleCoordinator.shared.terminate()
     }

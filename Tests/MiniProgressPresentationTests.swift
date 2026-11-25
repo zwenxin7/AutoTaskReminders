@@ -4,6 +4,64 @@ import SwiftUI
 
 @MainActor
 final class MiniProgressPresentationTests: XCTestCase {
+    func testDesktopCompanionOpensDashboardWhileIdleAndKeepsSessionDrafts() async throws {
+        _ = NSApplication.shared
+        for attribute in ["AXManualAccessibility", "AXEnhancedUserInterface"] {
+            NSApp.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: NSNumber(value: true), with: attribute)
+        }
+        let suite = "DesktopCompanion.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let controller = MiniProgressController(defaults: defaults)
+        defer {
+            controller.stopDesktopCompanion()
+            controller.closeAll()
+            defaults.removePersistentDomain(forName: suite)
+        }
+        var launches = 0
+        controller.startDesktopCompanion { _ in launches += 1 }
+        let companion = try petPanel()
+        let idleFrame = companion.frame
+        let dashboardID = "focus-open-dashboard"
+        let dashboardFrame = try XCTUnwrap(nativeControl(dashboardID, in: companion).accessibilityFrame?())
+        XCTAssertGreaterThan(dashboardFrame.width, 0)
+        XCTAssertFalse(companion.isKeyWindow)
+        XCTAssertEqual(controller.activeTimerCountForTesting, 0)
+        try await press(dashboardID, in: companion)
+        XCTAssertEqual(launches, 1)
+
+        XCTAssertTrue(controller.show(title: "Focus", id: "desktop-companion", progress: 0.2,
+                                      estimatedMinutes: 25, type: .task))
+        let details = try panel(controller, id: "desktop-companion")
+        let model = try XCTUnwrap(controller.viewModelForTesting(id: "desktop-companion"))
+        model.draftNote = "Keep the draft"
+        model.draftProgress = 0.6
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(details.frame.maxX, idleFrame.maxX, accuracy: 1)
+        XCTAssertEqual(details.frame.minY, idleFrame.minY, accuracy: 1)
+        XCTAssertEqual(try nativeControl(dashboardID, in: details).accessibilityFrame?(), dashboardFrame)
+        try await press("focus-collapse-strip", in: details)
+        XCTAssertEqual(details.frame.maxX, idleFrame.maxX, accuracy: 1)
+        XCTAssertEqual(details.frame.minY, idleFrame.minY, accuracy: 1)
+        XCTAssertEqual(try nativeControl(dashboardID, in: details).accessibilityFrame?(), dashboardFrame)
+        try await press("focus-compact-pause", in: details)
+        try await press(dashboardID, in: details)
+        XCTAssertEqual(launches, 2)
+        XCTAssertTrue(companion.isVisible)
+        XCTAssertEqual(companion.frame.maxX, idleFrame.maxX, accuracy: 1)
+        XCTAssertEqual(companion.frame.minY, idleFrame.minY, accuracy: 1)
+        XCTAssertEqual(try nativeControl(dashboardID, in: companion).accessibilityFrame?(), dashboardFrame)
+        XCTAssertEqual(controller.activeTimerCountForTesting, 1)
+        XCTAssertTrue(model.item.isPaused)
+        XCTAssertEqual(model.draftNote, "Keep the draft")
+        XCTAssertEqual(model.draftProgress, 0.6)
+        try await press("focus-open-ring", in: companion)
+        XCTAssertEqual(controller.visibleTaskIDForTesting, "desktop-companion")
+        controller.closeWindow(id: "desktop-companion")
+        XCTAssertEqual(companion.frame, idleFrame)
+        XCTAssertTrue(companion.isVisible)
+        XCTAssertEqual(controller.activeTimerCountForTesting, 0)
+    }
+
     private func panel(_ controller: MiniProgressController, id: String) throws -> NSPanel {
         try XCTUnwrap(NSApp.windows.compactMap { $0 as? NSPanel }.first {
             ($0.contentView as? NSHostingView<MiniProgressView>)?.rootView.model === controller.viewModelForTesting(id: id)
@@ -73,13 +131,17 @@ final class MiniProgressPresentationTests: XCTestCase {
         XCTAssertEqual(writes, 1, "Only pause should write to the session")
     }
 
-    private func press(_ id: String, in window: NSWindow) async throws {
+    private func nativeControl(_ id: String, in window: NSWindow) throws -> AnyObject {
         func find(_ element: Any) -> AnyObject? {
             let object = element as AnyObject
             if object.accessibilityIdentifier?() == id { return object }
             return (object.accessibilityChildren?() ?? []).lazy.compactMap { find($0) }.first
         }
-        let control = try XCTUnwrap(find(window), "Missing native control: \(id)")
+        return try XCTUnwrap(find(window), "Missing native control: \(id)")
+    }
+
+    private func press(_ id: String, in window: NSWindow) async throws {
+        let control = try nativeControl(id, in: window)
         XCTAssertTrue(control.accessibilityPerformPress?() ?? false, id)
         try await Task.sleep(nanoseconds: 300_000_000)
     }

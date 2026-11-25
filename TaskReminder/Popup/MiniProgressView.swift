@@ -16,6 +16,7 @@ struct MiniProgressView: View {
     let onTimerAction: (FocusTimerAction) -> Bool
     let nextTasks: () -> [TaskItem]
     let onNextTask: (String) -> Bool
+    var onOpenDashboard: (() -> Void)?
 
     private enum Action { case note, update, pauseResume, finish }
     @State private var failedAction: Action?
@@ -45,8 +46,18 @@ struct MiniProgressView: View {
 
     var body: some View {
         Group {
-            if model.isCompact { compactSession }
-            else { fullSession }
+            if let onOpenDashboard {
+                VStack(alignment: .trailing, spacing: MiniProgressLayout.companionPanelSpacing) {
+                    if !model.isCompact { fullSession }
+                    DesktopCompanionPill(onOpenDashboard: onOpenDashboard) { compactControls }
+                }
+                .padding(MiniProgressLayout.companionInset)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            } else if model.isCompact {
+                compactControls.solidPanelStyle(cornerRadius: 10, borderWidth: 0.5)
+            } else {
+                fullSession
+            }
         }
         .onExitCommand(perform: onCollapseRequested)
         .onChange(of: clock?.phase) { phase in
@@ -93,9 +104,9 @@ struct MiniProgressView: View {
         return nil
     }
 
-    private var compactSession: some View {
+    private var compactControls: some View {
         HStack(spacing: 6) {
-            Button(action: onExpandRequested) {
+            Button(action: model.isCompact ? onExpandRequested : onCollapseRequested) {
                 HStack(spacing: 6) {
                     taskMarker
                     Text(item.title).lineLimit(1).truncationMode(.tail)
@@ -112,8 +123,8 @@ struct MiniProgressView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help([item.title, compactStatus, "Open session details"].compactMap { $0 }.joined(separator: " · "))
-            .accessibilityLabel("Open session details for \(item.title)")
+            .help([item.title, compactStatus, model.isCompact ? "Open session details" : "Collapse to timer strip"].compactMap { $0 }.joined(separator: " · "))
+            .accessibilityLabel(model.isCompact ? "Open session details for \(item.title)" : "Collapse to timer strip")
             .accessibilityValue("\(compactStatus ?? (clock == nil ? "Elapsed" : "Focus")), \(formatTime(clock?.remaining ?? item.elapsedTime))")
             .accessibilityIdentifier("focus-expand-panel")
 
@@ -121,8 +132,10 @@ struct MiniProgressView: View {
                 iconButton(item.isPaused ? "play.fill" : "pause.fill", label: item.isPaused ? "Resume timer" : "Pause timer",
                            identifier: "focus-compact-pause") { perform(.pauseResume) }
             }
-            iconButton("arrow.down.right.and.arrow.up.left", label: "Collapse to timer ring",
-                       identifier: "focus-collapse-ring", action: onCollapseRequested)
+            if model.isCompact {
+                iconButton("arrow.down.right.and.arrow.up.left", label: "Collapse to timer ring",
+                           identifier: "focus-collapse-ring", action: onCollapseRequested)
+            }
         }
         .font(.system(size: 12))
         .padding(.horizontal, 10)
@@ -133,7 +146,6 @@ struct MiniProgressView: View {
                     .allowsHitTesting(false).accessibilityHidden(true)
             }
         }
-        .solidPanelStyle(cornerRadius: 10, borderWidth: 0.5)
     }
 
     private func iconButton(_ symbol: String, label: String, identifier: String, action: @escaping () -> Void) -> some View {

@@ -12,6 +12,7 @@ final class DashboardWindowController: NSObject, ObservableObject, NSWindowDeleg
 
     @Published private(set) var presentationID = UUID()
     @Published private(set) var isDeadlineColumnVisible = true
+    @Published private(set) var homePresentationID = UUID()
     private var window: NSWindow?
 
     override init() {
@@ -29,16 +30,18 @@ final class DashboardWindowController: NSObject, ObservableObject, NSWindowDeleg
         presentationID = UUID()
     }
 
-    func showWindow() {
+    func showWindow(on screen: NSScreen? = nil, showHome: Bool = false) {
         guard Thread.isMainThread else {
-            DispatchQueue.main.async { self.showWindow() }
+            DispatchQueue.main.async { self.showWindow(on: screen, showHome: showHome) }
             return
         }
+        if showHome { homePresentationID = UUID() }
+        let isNewWindow = window == nil
         if window == nil {
             let columnWidth = isDeadlineColumnVisible ? Self.deadlineColumnWidth + 1 : 0
             let minimumWidth = 980 + columnWidth
             let size = NSSize(
-                width: min(1180 + columnWidth, max(minimumWidth, NSScreen.main?.visibleFrame.width ?? 1491)),
+                width: min(1180 + columnWidth, max(minimumWidth, (screen ?? NSScreen.main)?.visibleFrame.width ?? 1491)),
                 height: 760
             )
             let hosting = NSHostingView(rootView: DashboardView())
@@ -65,6 +68,18 @@ final class DashboardWindowController: NSObject, ObservableObject, NSWindowDeleg
             window = newWindow
         }
         if let window {
+            if let screen, !window.styleMask.contains(.fullScreen) {
+                window.collectionBehavior.insert(.canJoinAllApplications)
+                if isNewWindow || window.screen != screen {
+                    let bounds = screen.visibleFrame
+                    let size = NSSize(width: min(window.frame.width, max(bounds.width, window.minSize.width)),
+                                      height: min(window.frame.height, max(bounds.height, window.minSize.height)))
+                    let frame = NSRect(x: max(bounds.minX, bounds.midX - size.width / 2),
+                                       y: max(bounds.minY, bounds.midY - size.height / 2),
+                                       width: size.width, height: size.height)
+                    window.setFrame(frame, display: false)
+                }
+            }
             WindowPresenter.bringToFront(window, level: .modalPanel, makeMain: true)
             presentationID = UUID()
         }

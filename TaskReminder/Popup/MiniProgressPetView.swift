@@ -98,6 +98,35 @@ final class MiniProgressPetViewModel: ObservableObject {
     }
 }
 
+struct DesktopCompanionPill<TimerContent: View>: View {
+    var showsTimer = true
+    let onOpenDashboard: () -> Void
+    @ViewBuilder let timerContent: () -> TimerContent
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if showsTimer {
+                timerContent()
+                Rectangle().fill(Color.borderColor)
+                    .frame(width: MiniProgressLayout.companionDivider, height: 26)
+                    .accessibilityHidden(true)
+            }
+            Button(action: onOpenDashboard) {
+                Label("Dashboard", systemImage: "rectangle.split.2x1")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(.primaryBlue)
+                    .frame(width: MiniProgressLayout.dashboardButtonWidth, height: MiniProgressLayout.companionHeight)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Open Dashboard")
+            .accessibilityLabel("Open Dashboard")
+            .accessibilityIdentifier("focus-open-dashboard")
+        }
+        .solidPanelStyle(cornerRadius: MiniProgressLayout.companionHeight / 2, borderWidth: 0.5)
+    }
+}
+
 struct MiniProgressPetView: View {
     @ObservedObject var model: MiniProgressPetViewModel
     @ObservedObject private var listThemes = ListThemeStore.shared
@@ -106,6 +135,7 @@ struct MiniProgressPetView: View {
     let onHideSelector: () -> Void
     let onSelectTask: (String) -> Void
     var onHoverChanged: (Bool) -> Void = { _ in }
+    var onOpenDashboard: (() -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var petScale: CGFloat = 1
@@ -115,7 +145,17 @@ struct MiniProgressPetView: View {
 
     var body: some View {
         Group {
-            if model.isSelectorVisible {
+            if let onOpenDashboard {
+                VStack(alignment: .trailing, spacing: MiniProgressLayout.companionPanelSpacing) {
+                    if model.isSelectorVisible { selector }
+                    else if model.isHoverVisible, model.state.taskCount > 0 { hoverSummary }
+                    DesktopCompanionPill(showsTimer: model.state.taskCount > 0, onOpenDashboard: onOpenDashboard) {
+                        petButton.padding(.horizontal, MiniProgressLayout.companionRingPadding)
+                            .onHover(perform: onHoverChanged)
+                    }
+                }
+                .padding(MiniProgressLayout.companionInset)
+            } else if model.isSelectorVisible {
                 selector
                     .transition(.scale(scale: reduceMotion ? 1 : 0.94, anchor: .bottomTrailing).combined(with: .opacity))
             } else {
@@ -127,7 +167,7 @@ struct MiniProgressPetView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-        .onHover(perform: onHoverChanged)
+        .onHover { if onOpenDashboard == nil { onHoverChanged($0) } }
         .onAppear {
             updateBreathing(
                 for: model.state.hasRunningTask,
@@ -156,7 +196,7 @@ struct MiniProgressPetView: View {
     }
 
     private var petButton: some View {
-        Button(action: onShowSelector) {
+        Button(action: model.isSelectorVisible ? onHideSelector : onShowSelector) {
             ZStack {
                 Circle().fill(Color.cardBackground)
                 segmentedProgressRing
@@ -195,12 +235,12 @@ struct MiniProgressPetView: View {
         .buttonStyle(PetPressButtonStyle(reduceMotion: reduceMotion))
         .accessibilityHint(model.state.timerAlertID != nil ? "Open timer alert" :
                            (model.state.taskCount == 1 ? "Open the timer strip" : "Choose an active task"))
-        .accessibilityLabel("TaskReminder active task companion")
+        .accessibilityLabel(model.isSelectorVisible ? "Collapse active task selector" : "TaskReminder active task companion")
         .accessibilityIdentifier("focus-open-ring")
         .accessibilityValue(model.state.accessibilitySummary)
         .scaleEffect(petScale)
         .opacity(petOpacity)
-        .shadow(color: .black.opacity(0.20), radius: 8, x: 0, y: 4)
+        .shadow(color: onOpenDashboard == nil ? .black.opacity(0.20) : .clear, radius: 8, x: 0, y: 4)
     }
 
     private var segmentedProgressRing: some View {

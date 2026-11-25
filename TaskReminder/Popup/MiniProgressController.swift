@@ -49,6 +49,19 @@ struct MiniProgressLayout {
     static let petSelectorWidth: CGFloat = 300
     static let petSelectorRowHeight: CGFloat = 54
     static let screenMargin: CGFloat = 20
+    static let dashboardButtonWidth: CGFloat = 102
+    static let companionHeight: CGFloat = 56
+    static let companionInset: CGFloat = 10
+    static let companionDivider: CGFloat = 1
+    static let companionRingPadding: CGFloat = 7
+    static let companionPanelSpacing: CGFloat = 8
+
+    static func companionSize(timerWidth: CGFloat, above: NSSize = .zero) -> NSSize {
+        let rowWidth = dashboardButtonWidth + (timerWidth > 0 ? timerWidth + companionDivider : 0)
+        return NSSize(width: max(rowWidth, above.width) + 2 * companionInset,
+                      height: companionHeight + 2 * companionInset
+                          + (above.height > 0 ? above.height + companionPanelSpacing : 0))
+    }
 
     static func petSelectorSize(taskCount: Int) -> NSSize {
         let count = min(max(taskCount, 1), 3)
@@ -127,6 +140,8 @@ class MiniProgressController: NSObject, ObservableObject {
     private var visibleTaskID: String?
     private var petPanel: NSPanel?
     private let petViewModel = MiniProgressPetViewModel()
+    private var openDashboard: ((NSScreen?) -> Void)?
+    private var isSleeping = false
     private var isRestoringState = false
     private var replacingSessionID: String?
     private var notifiedTimerAlerts: [String: UUID] = [:]
@@ -154,6 +169,27 @@ class MiniProgressController: NSObject, ObservableObject {
     var itemUpdateFailureMessage: ((String) -> String)?
     var onSessionReleased: (() -> Void)?
     var onRecoverySaved: ((MiniProgressItem) -> Bool)?
+
+    func startDesktopCompanion(onOpenDashboard: @escaping (NSScreen?) -> Void) {
+        guard openDashboard == nil else { return }
+        openDashboard = onOpenDashboard
+        showPet(animated: false)
+    }
+
+    func stopDesktopCompanion() {
+        openDashboard = nil
+        presentationGeneration &+= 1
+        hidePet()
+    }
+
+    private func openDashboardFromCompanion(on window: NSWindow?) {
+        guard let openDashboard else { return }
+        let screen = window?.screen ?? activeScreen()
+        hoverWorkItem?.cancel()
+        petViewModel.isHoverVisible = false
+        collapseAllToPet(animated: false)
+        openDashboard(screen)
+    }
     
     func show(
         title: String,
@@ -256,11 +292,14 @@ class MiniProgressController: NSObject, ObservableObject {
             nextTasks: { [weak self] in self?.nextFocusTasks(excluding: id) ?? [] },
             onNextTask: { [weak self] taskID in
                 self?.switchFocusTask(from: id, to: taskID) ?? false
+            },
+            onOpenDashboard: openDashboard == nil ? nil : { [weak self] in
+                self?.openDashboardFromCompanion(on: self?.miniWindows[id])
             }
         )
         let hosting = FirstClickHostingView(rootView: view)
         hosting.sizingOptions = []
-        let size = MiniProgressLayout.expandedSize
+        let size = progressSize(compact: false)
         hosting.frame = NSRect(origin: .zero, size: size)
         let panel = InteractivePanel(contentRect: NSRect(origin: .zero, size: size),
                             styleMask: [.borderless, .fullSizeContentView, .nonactivatingPanel],
@@ -271,7 +310,7 @@ class MiniProgressController: NSObject, ObservableObject {
         panel.collectionBehavior = MiniProgressWindowPolicy.collectionBehavior
         panel.titlebarAppearsTransparent = true
         panel.titleVisibility = .hidden
-        panel.isMovableByWindowBackground = true
+        panel.isMovableByWindowBackground = openDashboard == nil
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.contentView = hosting
@@ -307,9 +346,9 @@ class MiniProgressController: NSObject, ObservableObject {
         windowOrder.removeAll { $0 == id }
         if wasVisible { visibleTaskID = nil }
         refreshPetState()
-        if miniItems.isEmpty {
+        if miniItems.isEmpty, openDashboard == nil {
             hidePet()
-        } else if wasVisible || petPanel?.isVisible == true {
+        } else if miniItems.isEmpty || wasVisible || petPanel?.isVisible == true {
             showPet(animated: true)
         }
         saveAllState()
@@ -317,7 +356,7 @@ class MiniProgressController: NSObject, ObservableObject {
     
     func closeAll() {
         for id in Array(miniWindows.keys) { closeWindow(id: id) }
-        hidePet()
+        if openDashboard == nil { hidePet() }
     }
     
     func hasMiniWindow(for id: String) -> Bool { miniWindows[id] != nil }
@@ -492,6 +531,7 @@ class MiniProgressController: NSObject, ObservableObject {
     }
 
     func prepareForSleep() {
+        isSleeping = true
         checkpointElapsedTimes()
         collapseAllToPet(animated: false)
         timers.values.forEach { $0.invalidate() }
@@ -500,6 +540,7 @@ class MiniProgressController: NSObject, ObservableObject {
     }
 
     func resumeAfterWake(at now: Date = Date()) {
+        isSleeping = false
         for (id, original) in miniItems {
             var item = original
             if item.focusTimer != nil {
@@ -629,7 +670,12 @@ class MiniProgressController: NSObject, ObservableObject {
             return
         }
         guard !miniItems.isEmpty else {
-            hidePet()
+            if openDashboard != nil {
+                showPet(animated: false)
+                recoverCollapsedBell()
+            } else {
+                hidePet()
+            }
             return
         }
         presentationGeneration &+= 1
@@ -732,7 +778,7 @@ class MiniProgressController: NSObject, ObservableObject {
             return
         }
         guard let panel = miniWindows[id], let model = viewModels[id] else { return }
-        let size = compact ? MiniProgressLayout.compactSize : MiniProgressLayout.expandedSize
+        let size = progressSize(compact: compact)
         if visibleTaskID == id, panel.isVisible, panel.alphaValue == 1 {
             let frame = panel.frame
             let target = NSRect(x: frame.maxX - size.width, y: frame.minY, width: size.width, height: size.height)
@@ -781,16 +827,14 @@ class MiniProgressController: NSObject, ObservableObject {
     }
 
     private func recoverCollapsedBell() {
-        guard !miniItems.isEmpty, !timers.isEmpty, visibleTaskID == nil,
-              !petViewModel.isSelectorVisible else { return }
+        guard canRecoverCompanion else { return }
         let generation = presentationGeneration
         // App activation can hide the bell without a Space change. Window ordering may
         // also finish after either notification; restore only the passive presentation.
         for delay in [0.0, 0.15, 0.5, 1.0] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 guard let self, self.presentationGeneration == generation,
-                      !self.miniItems.isEmpty, !self.timers.isEmpty, self.visibleTaskID == nil,
-                      !self.petViewModel.isSelectorVisible,
+                      self.canRecoverCompanion,
                       let panel = self.petPanel else { return }
                 panel.collectionBehavior = MiniProgressWindowPolicy.collectionBehavior
                 panel.setFrame(self.petFrame(selectorVisible: false), display: true)
@@ -800,7 +844,17 @@ class MiniProgressController: NSObject, ObservableObject {
         }
     }
 
+    private var canRecoverCompanion: Bool {
+        guard !isSleeping, visibleTaskID == nil, !petViewModel.isSelectorVisible else { return false }
+        return miniItems.isEmpty ? openDashboard != nil : !timers.isEmpty
+    }
+
     private func showPet(animated: Bool) {
+        if miniItems.isEmpty {
+            hoverWorkItem?.cancel()
+            petViewModel.isHoverVisible = false
+            if isSleeping { return }
+        }
         ensurePetPanel()
         refreshPetState()
         withAnimation(accessibilityReduceMotion ? .linear(duration: 0.1) : .easeInOut(duration: 0.18)) {
@@ -834,9 +888,10 @@ class MiniProgressController: NSObject, ObservableObject {
 
     private func setPetHover(_ hovering: Bool) {
         hoverWorkItem?.cancel()
-        guard !petViewModel.isSelectorVisible else { return }
+        guard !miniItems.isEmpty, !petViewModel.isSelectorVisible else { return }
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.petPanel?.isVisible == true, self.visibleTaskID == nil else { return }
+            guard let self, self.petPanel?.isVisible == true, self.visibleTaskID == nil,
+                  !self.miniItems.isEmpty, !self.petViewModel.isSelectorVisible else { return }
             self.petViewModel.isHoverVisible = hovering
             self.petPanel?.setFrame(self.petFrame(selectorVisible: false), display: true)
         }
@@ -858,7 +913,10 @@ class MiniProgressController: NSObject, ObservableObject {
             onShowSelector: { [weak self] in self?.showPetSelector() },
             onHideSelector: { [weak self] in self?.hidePetSelector() },
             onSelectTask: { [weak self] id in self?.restoreTask(id: id) },
-            onHoverChanged: { [weak self] hovering in self?.setPetHover(hovering) }
+            onHoverChanged: { [weak self] hovering in self?.setPetHover(hovering) },
+            onOpenDashboard: openDashboard == nil ? nil : { [weak self] in
+                self?.openDashboardFromCompanion(on: self?.petPanel)
+            }
         )
         let hosting = FirstClickHostingView(rootView: view)
         let frame = petFrame(selectorVisible: false)
@@ -898,7 +956,15 @@ class MiniProgressController: NSObject, ObservableObject {
     }
 
     private func expandedFrame() -> NSRect {
-        progressFrame(size: MiniProgressLayout.expandedSize)
+        progressFrame(size: progressSize(compact: false))
+    }
+
+    private func progressSize(compact: Bool) -> NSSize {
+        if openDashboard == nil {
+            return compact ? MiniProgressLayout.compactSize : MiniProgressLayout.expandedSize
+        }
+        return MiniProgressLayout.companionSize(timerWidth: MiniProgressLayout.compactSize.width,
+                                               above: compact ? .zero : MiniProgressLayout.expandedSize)
     }
 
     private func progressFrame(size: NSSize) -> NSRect {
@@ -913,11 +979,17 @@ class MiniProgressController: NSObject, ObservableObject {
     private func petFrame(selectorVisible: Bool) -> NSRect {
         let visibleFrame = activeScreen()?.visibleFrame
             ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let size = selectorVisible
-            ? MiniProgressLayout.petSelectorSize(taskCount: miniItems.count)
-            : (petViewModel.isHoverVisible
-               ? NSSize(width: 280, height: 96 + CGFloat(miniItems.count) * 60)
-               : NSSize(width: 76, height: 76))
+        let selectorSize = MiniProgressLayout.petSelectorSize(taskCount: miniItems.count)
+        let hoverSize = NSSize(width: 280, height: 96 + CGFloat(miniItems.count) * 60)
+        let size: NSSize
+        if openDashboard != nil {
+            let ringWidth = MiniProgressLayout.petIconSize.width + 2 * MiniProgressLayout.companionRingPadding
+            let hoverSummarySize = NSSize(width: 280, height: 20 + CGFloat(miniItems.count) * 54)
+            let above = selectorVisible ? selectorSize : (petViewModel.isHoverVisible ? hoverSummarySize : .zero)
+            size = MiniProgressLayout.companionSize(timerWidth: miniItems.isEmpty ? 0 : ringWidth, above: above)
+        } else {
+            size = selectorVisible ? selectorSize : (petViewModel.isHoverVisible ? hoverSize : NSSize(width: 76, height: 76))
+        }
         return MiniProgressLayout.bottomRightFrame(in: visibleFrame, size: size)
     }
 
