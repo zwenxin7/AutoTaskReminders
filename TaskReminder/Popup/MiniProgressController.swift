@@ -313,6 +313,7 @@ class MiniProgressController: NSObject, ObservableObject {
         panel.isMovableByWindowBackground = openDashboard == nil
         panel.isOpaque = false
         panel.backgroundColor = .clear
+        if openDashboard != nil { panel.hasShadow = false }
         panel.contentView = hosting
         panel.isReleasedWhenClosed = false
         panel.setFrame(expandedFrame(), display: false)

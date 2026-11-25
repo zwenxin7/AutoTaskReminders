@@ -4,6 +4,35 @@ import SwiftUI
 
 @MainActor
 final class MiniProgressPresentationTests: XCTestCase {
+    func testDesktopCompanionPillLeavesItsWindowMarginTransparent() throws {
+        for scheme in [ColorScheme.light, .dark] {
+            for showsTimer in [false, true] {
+                let view = DesktopCompanionPill(showsTimer: showsTimer, onOpenDashboard: {}) {
+                    Color.clear.frame(width: MiniProgressLayout.petIconSize.width,
+                                      height: MiniProgressLayout.petIconSize.height)
+                }
+                .padding(MiniProgressLayout.companionInset)
+                .environment(\.colorScheme, scheme)
+                let renderer = ImageRenderer(content: view)
+                renderer.scale = 2
+                let image = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+                let points = [
+                    (2, image.pixelsHigh / 2),
+                    (image.pixelsWide / 2, 2),
+                    (image.pixelsWide / 2, image.pixelsHigh - 3),
+                    (image.pixelsWide - 3, image.pixelsHigh / 2)
+                ]
+                for (x, y) in points {
+                    let color = try XCTUnwrap(image.colorAt(x: x, y: y))
+                    XCTAssertEqual(color.alphaComponent, 0, accuracy: 1 / 255,
+                                   "Nontransparent window margin at (\(x), \(y)) in \(scheme), timer: \(showsTimer)")
+                }
+                let center = try XCTUnwrap(image.colorAt(x: image.pixelsWide / 2, y: image.pixelsHigh / 2))
+                XCTAssertGreaterThan(center.alphaComponent, 0.5)
+            }
+        }
+    }
+
     func testDesktopCompanionOpensDashboardWhileIdleAndKeepsSessionDrafts() async throws {
         _ = NSApplication.shared
         for attribute in ["AXManualAccessibility", "AXEnhancedUserInterface"] {
@@ -21,6 +50,7 @@ final class MiniProgressPresentationTests: XCTestCase {
         controller.startDesktopCompanion { _ in launches += 1 }
         let companion = try petPanel()
         let idleFrame = companion.frame
+        XCTAssertFalse(companion.hasShadow)
         let dashboardID = "focus-open-dashboard"
         let dashboardFrame = try XCTUnwrap(nativeControl(dashboardID, in: companion).accessibilityFrame?())
         XCTAssertGreaterThan(dashboardFrame.width, 0)
@@ -32,6 +62,7 @@ final class MiniProgressPresentationTests: XCTestCase {
         XCTAssertTrue(controller.show(title: "Focus", id: "desktop-companion", progress: 0.2,
                                       estimatedMinutes: 25, type: .task))
         let details = try panel(controller, id: "desktop-companion")
+        XCTAssertFalse(details.hasShadow)
         let model = try XCTUnwrap(controller.viewModelForTesting(id: "desktop-companion"))
         model.draftNote = "Keep the draft"
         model.draftProgress = 0.6

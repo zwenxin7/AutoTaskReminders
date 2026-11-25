@@ -132,8 +132,9 @@ extension View {
             .listThemeSurface(.inner, radius: CornerRadius.card, borderWidth: 0.5)
     }
     
-    func solidPanelStyle(cornerRadius: CGFloat = CornerRadius.window, borderWidth: CGFloat = 1.5) -> some View {
-        self.modifier(PanelSurface(cornerRadius: cornerRadius, borderWidth: borderWidth))
+    func solidPanelStyle(cornerRadius: CGFloat = CornerRadius.window, borderWidth: CGFloat = 1.5,
+                         castsShadow: Bool = true) -> some View {
+        self.modifier(PanelSurface(cornerRadius: cornerRadius, borderWidth: borderWidth, castsShadow: castsShadow))
     }
 }
 
@@ -162,6 +163,7 @@ struct VisualEffectView: NSViewRepresentable {
 private struct PanelSurface: ViewModifier {
     let cornerRadius: CGFloat
     let borderWidth: CGFloat
+    let castsShadow: Bool
     @Environment(\.usesWorkspaceAppearance) private var workspace
     func body(content: Content) -> some View {
         Group {
@@ -173,6 +175,7 @@ private struct PanelSurface: ViewModifier {
                 content.listThemeSurface(.outer, radius: cornerRadius, borderWidth: borderWidth)
             }
         }
-        .shadow(color: .black.opacity(workspace ? 0.09 : 0.22), radius: workspace ? 12 : 24, x: 0, y: workspace ? 5 : 12)
+        .shadow(color: castsShadow ? .black.opacity(workspace ? 0.09 : 0.22) : .clear,
+                radius: workspace ? 12 : 24, x: 0, y: workspace ? 5 : 12)
     }
 }

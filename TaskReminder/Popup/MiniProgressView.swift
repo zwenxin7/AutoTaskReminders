@@ -82,7 +82,7 @@ struct MiniProgressView: View {
         }
         .padding(12)
         .frame(width: MiniProgressLayout.expandedSize.width, height: MiniProgressLayout.expandedSize.height)
-        .solidPanelStyle(cornerRadius: CornerRadius.card, borderWidth: 0.5)
+        .solidPanelStyle(cornerRadius: CornerRadius.card, borderWidth: 0.5, castsShadow: onOpenDashboard == nil)
         .overlay(alignment: .bottom) {
             if clock?.phase.isRunning != false || historyShown || settingsShown || choosingNext {
                 errorNotice.padding(.horizontal, 12).padding(.bottom, 46)

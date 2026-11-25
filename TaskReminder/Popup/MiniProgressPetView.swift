@@ -123,7 +123,7 @@ struct DesktopCompanionPill<TimerContent: View>: View {
             .accessibilityLabel("Open Dashboard")
             .accessibilityIdentifier("focus-open-dashboard")
         }
-        .solidPanelStyle(cornerRadius: MiniProgressLayout.companionHeight / 2, borderWidth: 0.5)
+        .solidPanelStyle(cornerRadius: MiniProgressLayout.companionHeight / 2, borderWidth: 0.5, castsShadow: false)
     }
 }
 
@@ -311,7 +311,7 @@ struct MiniProgressPetView: View {
         }
         .padding(Spacing.md)
         .frame(width: MiniProgressLayout.petSelectorWidth)
-        .solidPanelStyle(cornerRadius: CornerRadius.card, borderWidth: 0.5)
+        .solidPanelStyle(cornerRadius: CornerRadius.card, borderWidth: 0.5, castsShadow: onOpenDashboard == nil)
     }
 
     private var hoverSummary: some View {
@@ -327,7 +327,7 @@ struct MiniProgressPetView: View {
             }
         }
         .padding(8).frame(width: 280, alignment: .leading)
-        .solidPanelStyle(cornerRadius: 10, borderWidth: 1)
+        .solidPanelStyle(cornerRadius: 10, borderWidth: 1, castsShadow: onOpenDashboard == nil)
         .accessibilityElement(children: .combine)
     }
 
