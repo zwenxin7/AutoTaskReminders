@@ -21,7 +21,7 @@ final class SmartLaterJourneyTests: XCTestCase {
         events = []
         let defaults = UserDefaults.standard
         for key in ["taskReminderSettings", "dailyPlan.globalSnoozeUntil", "dailyPlan.calendarPlans.v1",
-                    "dailyPlan.todayTaskIDs", "dailyPlan.recentlyProgressedTaskID", "dailyPlan.taskReminderDelays.v1"] {
+                    "miniProgressItems", "miniProgressStartTimes", "dailyPlan.todayTaskIDs", "dailyPlan.recentlyProgressedTaskID", "dailyPlan.taskReminderDelays.v1"] {
             let value = defaults.object(forKey: key)
             restore.append { if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) } }
             if key.hasPrefix("dailyPlan.") { defaults.removeObject(forKey: key) }
@@ -42,6 +42,7 @@ final class SmartLaterJourneyTests: XCTestCase {
         health.setLifecycle(.running); health.setUserSessionAvailable(true)
         alerts.closeAllPopups()
         confirmation.close()
+        MiniProgressController.shared.closeAll()
 
         later = SmartLaterCoordinator(loadEvents: { [unowned self] _ in events }, nowProvider: { [unowned self] in now })
         let block = AvailabilityBlock(startDate: Calendar.current.startOfDay(for: noon),
@@ -56,6 +57,7 @@ final class SmartLaterJourneyTests: XCTestCase {
         scheduler.stop()
         alerts.closeAllPopups()
         confirmation.close()
+        MiniProgressController.shared.closeAll()
         restore.reversed().forEach { $0() }
         restore = []
         scheduler = nil; later = nil
@@ -147,6 +149,105 @@ final class SmartLaterJourneyTests: XCTestCase {
         scheduler.evaluateNow()
         try await Task.sleep(nanoseconds: 100_000_000)
         XCTAssertFalse(isReminding(item), "The follow-up appears only once")
+    }
+
+    private func startTimer(_ task: TaskItem, blockID: String? = nil, minutes: Int = 30) {
+        XCTAssertTrue(MiniProgressController.shared.show(title: task.title, id: task.id, progress: 0,
+            estimatedMinutes: minutes, type: .task, plannedBlockID: blockID))
+    }
+
+    func testLateStartDoesNotDelayLaterPlannedReminders() {
+        let late = task("late"), next = task("next"), third = task("third")
+        ReminderSyncEngine.shared.allTasks = [late, next, third]
+        let first = DailyPlanBlock(task: late, startDate: now, durationMinutes: 30)
+        let second = DailyPlanBlock(task: next, startDate: now.addingTimeInterval(30 * 60), durationMinutes: 30)
+        let last = DailyPlanBlock(task: third, startDate: now.addingTimeInterval(60 * 60), durationMinutes: 30)
+        XCTAssertTrue(plan.applyPhonePlanChanges(replacements: [first, second, last], deletions: []))
+        scheduler.evaluateNow()
+        XCTAssertTrue(isReminding(late))
+
+        advance(20)
+        startTimer(late, blockID: first.id)
+        plan.markScheduledState(blockID: first.id, state: .started)
+        alerts.closePopup(for: late.id)
+        advance(9)
+        scheduler.evaluateNow()
+        XCTAssertFalse(isReminding(next), "The next reminder must not appear early")
+        advance(1)
+        scheduler.evaluateNow()
+        XCTAssertTrue(MiniProgressController.shared.hasActiveTaskWindow(), "The late task is still running")
+        XCTAssertTrue(isReminding(next), "The next reminder appears at its planned time")
+        XCTAssertFalse(isReminding(late))
+
+        advance(30)
+        scheduler.evaluateNow()
+        XCTAssertFalse(isReminding(next), "An unanswered reminder closes when its session ends")
+        XCTAssertTrue(isReminding(third), "Later reminders also keep their planned times")
+    }
+
+    func testLaterDuringAnotherTaskMovesOnlyTheRemindedSession() throws {
+        let late = task("late"), next = task("next")
+        ReminderSyncEngine.shared.allTasks = [late, next]
+        var first = DailyPlanBlock(task: late, startDate: now.addingTimeInterval(-30 * 60), durationMinutes: 30)
+        first.state = .started
+        let second = DailyPlanBlock(task: next, startDate: now, durationMinutes: 30)
+        XCTAssertTrue(plan.applyPhonePlanChanges(replacements: [first, second], deletions: []))
+        startTimer(late, blockID: first.id)
+        scheduler.evaluateNow()
+        XCTAssertTrue(isReminding(next))
+
+        let moving = try XCTUnwrap(plan.scheduledBlock(id: second.id))
+        let tomorrow = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: 1, to: now))
+        XCTAssertNil(scheduler.scheduleLater(DateInterval(start: tomorrow, duration: 30 * 60),
+            request: later.request(for: next, moving: moving), edits: [], popupID: next.id, fromKeyboard: false))
+        XCTAssertEqual(plan.scheduledBlock(id: second.id)?.startDate, tomorrow)
+        XCTAssertEqual(plan.scheduledBlock(id: first.id), first)
+        XCTAssertTrue(MiniProgressController.shared.hasActiveTaskWindow(), "Moving the next task keeps the current timer running")
+    }
+
+    func testTheRunningTasksOwnSessionDoesNotHoldBackAnotherTask() {
+        let running = task("running"), next = task("next")
+        ReminderSyncEngine.shared.allTasks = [running, next]
+        // Starting from Dashboard leaves the task's own session pending.
+        let own = DailyPlanBlock(task: running, startDate: now, durationMinutes: 60)
+        let other = DailyPlanBlock(task: next, startDate: now.addingTimeInterval(30 * 60), durationMinutes: 30)
+        XCTAssertTrue(plan.applyPhonePlanChanges(replacements: [own, other], deletions: []))
+        startTimer(running, minutes: 60)
+        scheduler.evaluateNow()
+        XCTAssertFalse(isReminding(running), "Don't remind about a task already in progress")
+        advance(30)
+        scheduler.evaluateNow()
+        XCTAssertTrue(isReminding(next))
+        XCTAssertFalse(isReminding(running))
+    }
+
+    func testARunningStepCountsAsWorkOnItsBigTask() {
+        var step = task("step"), parent = task("parent")
+        let identity = UUID()
+        parent.hierarchy = .init(id: identity)
+        step.hierarchy = .init(parentID: identity, parentTitle: parent.title)
+        let next = task("next")
+        ReminderSyncEngine.shared.allTasks = [parent, step, next]
+        XCTAssertTrue(plan.applyPhonePlanChanges(replacements: [
+            DailyPlanBlock(task: parent, startDate: now, durationMinutes: 60),
+            DailyPlanBlock(task: next, startDate: now.addingTimeInterval(30 * 60), durationMinutes: 30)
+        ], deletions: []))
+        startTimer(step)
+        scheduler.evaluateNow()
+        XCTAssertFalse(isReminding(parent))
+        advance(30)
+        scheduler.evaluateNow()
+        XCTAssertTrue(isReminding(next))
+        XCTAssertFalse(isReminding(parent))
+    }
+
+    func testUnplannedRemindersStillWaitForTheRunningTimer() {
+        let running = task("running"), other = task("other")
+        ReminderSyncEngine.shared.allTasks = [running, other]
+        startTimer(running)
+        scheduler.evaluateNow()
+        XCTAssertFalse(isReminding(other))
+        XCTAssertFalse(isReminding(running))
     }
 
     func testConfirmationStaysOpenWhileInUseAndSitsAboveTheCompanion() async throws {

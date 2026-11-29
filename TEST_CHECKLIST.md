@@ -251,6 +251,7 @@
 - [ ] In Other times, use the mouse wheel, precise entry and keyboard. Check that hover panels aren't clipped and that Escape closes the menu.
 - [ ] Choose "Remind me" in 1 minute, then restart the app. The reminder returns, and other tasks are not paused for the full delay.
 - [ ] Let a planned session pass during a calendar event. One missed reminder appears after the event. Starting and stopping a session does not show it as missed.
+- [ ] Start a planned task late and keep its timer running. The next planned reminder appears at its own time, names the running task, and suggests a time after it should finish. Later moves only the next session. Pausing the timer removes the running-task lines.
 - [ ] Turn off Calendar access. No time is suggested, but custom times and short delays still work.
 - [ ] Add an arrival alert in Apple Reminders, then change the deadline in TaskReminder. The arrival alert remains.
 - [ ] Check VoiceOver, light and dark mode, multiple displays, full-screen Spaces, an open timer and a long task title.

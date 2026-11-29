@@ -493,6 +493,13 @@ class TaskScheduler: ObservableObject {
             task.steps.contains { MiniProgressController.shared.hasMiniWindow(for: $0.id) }
     }
 
+    /// A task with an open session, or a big task with a running step, doesn't need a planned reminder.
+    private func isWorking(on taskID: String) -> Bool {
+        let sessions = MiniProgressController.shared
+        return sessions.hasMiniWindow(for: taskID) ||
+            currentTask(for: taskID)?.steps.contains { sessions.activeItem(for: $0.id)?.isPaused == false } == true
+    }
+
     /// Waits one normal interval after work on a task instead of reminding again immediately.
     func restartReminderInterval(for taskID: String) {
         lastPopupTimes[ReminderSyncEngine.shared.groupID(for: taskID)] = nowProvider()
@@ -724,7 +731,9 @@ class TaskScheduler: ObservableObject {
             from: ReminderSyncEngine.shared.allTasks,
             pruneMissing: false
         )
-        let plannedBlock = DailyPlanManager.shared.nextScheduledBlock(at: now)
+        // Work that runs late must not delay the next plan. Skip only tasks already in progress,
+        // so their own sessions can't hold back another task's reminder.
+        let plannedBlock = DailyPlanManager.shared.nextScheduledBlock(at: now) { !isWorking(on: $0.taskID) }
         let action = TaskSchedulerTickPolicy.action(
             hasPendingClassification: hasEligibleClassification(at: now),
             hasBlockingPopup: AlertWindowController.shared.hasBlockingPopup(),
@@ -736,8 +745,6 @@ class TaskScheduler: ObservableObject {
         case .presentPlannedReminder:
             if let block = plannedBlock,
                let task = ReminderSyncEngine.shared.task(withID: block.taskID),
-               !MiniProgressController.shared.hasActiveTaskWindow(),
-               !MiniProgressController.shared.hasMiniWindow(for: task.id),
                showTaskPopup(task: task, plannedBlock: block) {
                 presentedPlanBlocks[task.id] = block
                 DailyPlanManager.shared.markScheduledNotification(block, at: now)

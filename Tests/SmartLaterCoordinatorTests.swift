@@ -25,6 +25,7 @@ final class SmartLaterCoordinatorTests: XCTestCase {
         var now: Date
         var events: [CalendarEventSnapshot] = []
         var loadError: Error?
+        var running: [MiniProgressItem] = []
         private(set) var loads = 0
         lazy var later = SmartLaterCoordinator(
             plan: plan, sync: sync, store: LongTermStore(coreDataStack: stack),
@@ -32,7 +33,7 @@ final class SmartLaterCoordinatorTests: XCTestCase {
                 loads += 1
                 if let loadError { throw loadError }
                 return events
-            }, nowProvider: { [unowned self] in now }, calendar: calendar)
+            }, runningTasks: { [unowned self] in running }, nowProvider: { [unowned self] in now }, calendar: calendar)
         private let calendar: Calendar
 
         init(now: Date, calendar: Calendar) async throws {
@@ -109,6 +110,33 @@ final class SmartLaterCoordinatorTests: XCTestCase {
             XCTAssertNil(f.later.undo(change))
             XCTAssertEqual(f.plan.plannedCalendarBlocks, [])
             XCTAssertEqual(f.sync.allTasks.first?.progress, 0.6)
+        }
+    }
+
+    func testSuggestionsWaitForALateTaskToFinish() async throws {
+        try await withFixture { f in
+            let late = task("late", minutes: 60), next = task("next", minutes: 30)
+            f.sync.allTasks = [late, next]
+            f.now = at(16)
+            let block = DailyPlanBlock(task: next, startDate: at(17), durationMinutes: 30)
+            XCTAssertNil(f.plan.saveCalendarPlan([block], on: f.now, tasks: [late, next]))
+            // Planned for 4:30 to 5:30, but started at 4:50.
+            f.now = at(17)
+            let request = f.later.request(for: next, moving: block)
+            XCTAssertEqual(f.later.suggestions(for: request, events: []).slots.first?.start, at(17, 30))
+            f.running = [MiniProgressItem(id: late.id, title: late.title, progress: 0, elapsedTime: 10 * 60 + 1,
+                                          isPaused: false, estimatedMinutes: 60, notes: "", sessions: [], type: .task)]
+            let slot = try XCTUnwrap(f.later.suggestions(for: request, events: []).slots.first)
+            XCTAssertEqual(slot.start, at(18), "The late task should end at 5:50, followed by the usual buffer")
+            XCTAssertTrue(f.later.isStillFree(slot, for: request, events: []))
+            let early = DateInterval(start: at(17, 30), duration: 30 * 60)
+            XCTAssertFalse(f.later.isStillFree(early, for: request, events: []))
+            let review = f.later.review(early, for: request, events: [])
+            XCTAssertNil(review.error, "You can still choose an overlapping time")
+            XCTAssertEqual(review.warning?.contains("Overlaps late."), true)
+
+            f.running[0].elapsedTime = 90 * 60
+            XCTAssertEqual(f.later.suggestions(for: request, events: []).slots.first?.start, at(17, 30))
         }
     }
 

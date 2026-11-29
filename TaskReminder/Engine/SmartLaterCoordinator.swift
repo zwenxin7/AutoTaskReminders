@@ -27,6 +27,7 @@ final class SmartLaterCoordinator {
     private let sync: ReminderSyncEngine
     private let store: LongTermStore
     private let loadEvents: EventLoader
+    private let runningTasks: @MainActor () -> [MiniProgressItem]
     private let nowProvider: () -> Date
     private let calendar: Calendar
     private var eventCheck: (checkedAt: Date, isBusy: Bool)?
@@ -34,11 +35,13 @@ final class SmartLaterCoordinator {
 
     init(plan: DailyPlanManager = .shared, sync: ReminderSyncEngine? = nil, store: LongTermStore? = nil,
          loadEvents: @escaping EventLoader = SmartLaterCoordinator.liveEvents,
+         runningTasks: @escaping @MainActor () -> [MiniProgressItem] = { MiniProgressController.shared.runningTasks },
          nowProvider: @escaping () -> Date = { Date() }, calendar: Calendar = .autoupdatingCurrent) {
         self.plan = plan
         self.sync = sync ?? .shared
         self.store = store ?? .shared
         self.loadEvents = loadEvents
+        self.runningTasks = runningTasks
         self.nowProvider = nowProvider
         self.calendar = calendar
     }
@@ -141,6 +144,13 @@ final class SmartLaterCoordinator {
             .compactMap { entry($0.startDate, $0.endDate, $0.title) }
         busy += store.anchors.filter { [.planned, .started].contains($0.state) }
             .compactMap { entry($0.startDate, $0.endDate, $0.title) }
+        // A session that started late can run past its planned end. Whole minutes keep the estimate
+        // steady as the timer ticks.
+        busy += runningTasks().compactMap { item in
+            let end = now.addingTimeInterval(TimeInterval(item.estimatedMinutes * 60) - item.elapsedTime)
+            let minute = (end.timeIntervalSinceReferenceDate / 60).rounded() * 60
+            return entry(now, Date(timeIntervalSinceReferenceDate: minute), item.title)
+        }
         return busy.filter { $0.interval.end.addingTimeInterval(SmartLaterRules.buffer) > now }
     }
 

@@ -169,6 +169,7 @@ struct ReminderAlertContent<Actions: View>: View {
             if let block = plannedBlock {
                 Text("Planned · \(block.startDate.formatted(date: .omitted, time: .shortened))–\(block.endDate.formatted(date: .omitted, time: .shortened)) · \(block.durationMinutes) min")
                     .font(.system(size: 12)).foregroundColor(.primaryBlue)
+                RunningTaskNotice(plannedTaskID: block.taskID)
             } else if let block = missedBlock {
                 Text("Missed · \(LaterText.day(block.startDate, now: now)), \(LaterText.range(block.interval))")
                     .font(.system(size: 12)).foregroundColor(.textSecondary)
@@ -298,6 +299,26 @@ struct ReminderAlertContent<Actions: View>: View {
     private func progressButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: symbol).font(.system(size: 12)).frame(width: 23, height: 23) }
             .buttonStyle(.plain).background(Color.textSecondary.opacity(0.10), in: Circle()).accessibilityLabel(label)
+    }
+}
+
+/// Explains why a planned reminder appeared during other work. It goes away if that work stops.
+struct RunningTaskNotice: View {
+    let plannedTaskID: String
+    @ObservedObject var sessions = MiniProgressController.shared
+
+    var body: some View {
+        let titles = sessions.runningTasks.filter { $0.id != plannedTaskID }.map(\.title)
+        if !titles.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Still in progress: \(titles.joined(separator: ", "))")
+                    .lineLimit(1).help(titles.joined(separator: ", "))
+                Text("Start this task now, or use Later to move it.")
+            }
+            .font(.system(size: 12)).foregroundColor(.textSecondary)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("reminder-running-task")
+        }
     }
 }
 

@@ -280,9 +280,9 @@ class DailyPlanManager: ObservableObject {
         _ = persistCalendarPlans(plans)
     }
 
-    func nextScheduledBlock(at now: Date) -> DailyPlanBlock? {
+    func nextScheduledBlock(at now: Date, where isIncluded: (DailyPlanBlock) -> Bool = { _ in true }) -> DailyPlanBlock? {
         guard let plan = calendarPlan(on: now), plan.timeZoneIdentifier == calendar.timeZone.identifier else { return nil }
-        return plan.blocks.sorted { $0.startDate < $1.startDate }.first { $0.isDue(at: now) }
+        return plan.blocks.sorted { $0.startDate < $1.startDate }.first { $0.isDue(at: now) && isIncluded($0) }
     }
 
     func hasActiveCalendarBlock(at now: Date) -> Bool {

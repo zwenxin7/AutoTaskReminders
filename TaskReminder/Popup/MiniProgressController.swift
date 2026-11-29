@@ -369,6 +369,9 @@ class MiniProgressController: NSObject, ObservableObject {
         miniItems.values.contains { $0.type == .task && !$0.isPaused }
     }
     
+    /// Tasks whose timers are running, in the order they were opened.
+    var runningTasks: [MiniProgressItem] { activeItems.filter { $0.type == .task && !$0.isPaused } }
+
     func activeItem(for id: String) -> MiniProgressItem? { miniItems[id] }
 
     /// The visible companion or open timer, so other panels can stay clear of it.

@@ -54,7 +54,7 @@ final class SmartLaterLayoutTests: XCTestCase {
 
     func testEveryLaterStateFitsWithoutScrolling() async throws {
         let engine = ReminderSyncEngine.shared, previous = engine.allTasks
-        defer { engine.allTasks = previous; UserDefaults.standard.removePersistentDomain(forName: "SmartLaterLayoutTests") }
+        defer { MiniProgressController.shared.closeAll(); engine.allTasks = previous; UserDefaults.standard.removePersistentDomain(forName: "SmartLaterLayoutTests") }
         let identity = UUID()
         func item(_ id: String, _ title: String, due: Date, minutes: Int = 45) -> TaskItem {
             TaskItem(id: id, title: title, dueDate: due, dueDateHasTime: true,
@@ -89,6 +89,17 @@ final class SmartLaterLayoutTests: XCTestCase {
                 // A squeezed footer wraps button text letter by letter and makes the popup taller.
                 XCTAssertLessThanOrEqual(size.height, 402, name)
             }
+            let sessions = MiniProgressController.shared
+            XCTAssertTrue(sessions.show(title: "Submit project proposal and check that every required section is included",
+                                        id: tight.id, progress: 0.3, estimatedMinutes: 90, type: .task))
+            let plannedStep = DailyPlanBlock(task: step, startDate: at(14, 30), durationMinutes: 30)
+            for (name, task, block) in [("planned-running", report, planned), ("step-running", step, plannedStep)] {
+                let size = try await render(popup(task, context(block), planned: block), width: width,
+                                            name: "\(name)-\(suffix)", scheme: scheme)
+                XCTAssertEqual(size.width, width, accuracy: 1, name)
+                XCTAssertLessThanOrEqual(size.height, 402, name)
+            }
+            sessions.closeAll()
             fails = true
             _ = try await render(popup(report, context()), width: width, name: "calendar-failed-\(suffix)", scheme: scheme)
             fails = false
