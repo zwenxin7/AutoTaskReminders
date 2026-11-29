@@ -810,15 +810,24 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
         _ intent: ReminderAlarmIntent,
         to reminder: EKReminder
     ) {
+        let alarms = alarms(byApplying: intent, to: reminder.alarms ?? [])
+        reminder.alarms = alarms.isEmpty ? nil : alarms
+    }
+
+    /// Deadline edits replace time alerts only. Arrival and departure alerts belong to the user.
+    nonisolated static func alarms(byApplying intent: ReminderAlarmIntent, to existing: [EKAlarm]) -> [EKAlarm] {
+        let locationAlarms = existing.filter(isLocationAlarm)
         switch intent {
         case .clear:
-            reminder.alarms = nil
+            return locationAlarms
         case .set(let minutesPrior):
             let normalized = min(max(minutesPrior, 0), 10_080)
-            reminder.alarms = [
-                EKAlarm(relativeOffset: -TimeInterval(normalized * 60))
-            ]
+            return locationAlarms + [EKAlarm(relativeOffset: -TimeInterval(normalized * 60))]
         }
+    }
+
+    private nonisolated static func isLocationAlarm(_ alarm: EKAlarm) -> Bool {
+        alarm.structuredLocation != nil || alarm.proximity != .none
     }
 
     private nonisolated static func reminderMinutesPrior(
@@ -826,8 +835,12 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
         dueDate: Date?,
         hasTime: Bool
     ) -> Int? {
+        minutesPrior(from: reminder.alarms ?? [], dueDate: dueDate, hasTime: hasTime)
+    }
+
+    nonisolated static func minutesPrior(from alarms: [EKAlarm], dueDate: Date?, hasTime: Bool) -> Int? {
         guard hasTime, let dueDate else { return nil }
-        for alarm in reminder.alarms ?? [] {
+        for alarm in alarms where !isLocationAlarm(alarm) {
             let minutes: Int
             if let absoluteDate = alarm.absoluteDate {
                 minutes = Int((dueDate.timeIntervalSince(absoluteDate) / 60).rounded())
