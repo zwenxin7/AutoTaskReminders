@@ -394,6 +394,12 @@ class TaskScheduler: ObservableObject {
         return true
     }
     
+    /// Waits one normal interval after work on a task instead of reminding again immediately.
+    func restartReminderInterval(for taskID: String) {
+        lastPopupTimes[ReminderSyncEngine.shared.groupID(for: taskID)] = nowProvider()
+        persistTaskState()
+    }
+
     @discardableResult
     func startTask(_ task: TaskItem) -> Bool {
         startTask(task, longTermAnchorID: nil)
@@ -519,6 +525,7 @@ class TaskScheduler: ObservableObject {
             focusSessionSeconds: cumulativeActiveSeconds
         )
         DailyPlanManager.shared.recentlyProgressedTaskID = ReminderSyncEngine.shared.groupID(for: task.id)
+        restartReminderInterval(for: task.id)
         return true
     }
     

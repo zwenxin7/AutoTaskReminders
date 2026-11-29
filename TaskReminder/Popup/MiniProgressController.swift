@@ -168,6 +168,9 @@ class MiniProgressController: NSObject, ObservableObject {
     var onItemUpdated: ((String, MiniProgressItem) -> Bool)?
     var itemUpdateFailureMessage: ((String) -> String)?
     var onSessionReleased: (() -> Void)?
+    /// Called when a session is finished for now, force ended or switched, after it closes.
+    /// Pausing keeps the session open and does not call this.
+    var onSessionEnded: ((MiniProgressItem) -> Void)?
     var onRecoverySaved: ((MiniProgressItem) -> Bool)?
 
     func startDesktopCompanion(onOpenDashboard: @escaping (NSScreen?) -> Void) {
@@ -477,6 +480,7 @@ class MiniProgressController: NSObject, ObservableObject {
         }
         releasePlannedBlock(for: item)
         closeWindow(id: id)
+        onSessionEnded?(item)
         return true
     }
 
@@ -604,6 +608,7 @@ class MiniProgressController: NSObject, ObservableObject {
         guard accept(item, id: id) else { return false }
         releasePlannedBlock(for: item)
         closeWindow(id: id)
+        onSessionEnded?(item)
         onSessionReleased?()
         return true
     }
@@ -1094,6 +1099,7 @@ class MiniProgressController: NSObject, ObservableObject {
         guard storeRecoveryRecords(records) else { return false }
         releasePlannedBlock(for: item)
         closeWindow(id: id)
+        onSessionEnded?(item)
         onSessionReleased?()
         return true
     }

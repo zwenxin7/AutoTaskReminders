@@ -152,6 +152,10 @@ struct AppLifecycleDependencies {
                 ExternalSyncReconciler.shared.onReminderStateChanged = {
                     ReminderSyncEngine.shared.requestSync(reason: .taskMutation)
                 }
+                MiniProgressController.shared.onSessionEnded = { item in
+                    guard item.type == .task else { return }
+                    TaskScheduler.shared.restartReminderInterval(for: item.id)
+                }
                 MiniProgressController.shared.onSessionReleased = {
                     Task { @MainActor in TaskScheduler.shared.evaluateNow() }
                 }

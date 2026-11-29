@@ -33,7 +33,6 @@ class TaskRanker {
     func reminderTier(for task: TaskItem, at now: Date = Date()) -> ReminderTier {
         let task = TaskHierarchyRules.rankingTask(normalizedTask(task))
         guard !task.isCompleted else { return .passive }
-        if task.status == .inProgress { return .passive }
         
         if let assessment = task.priorityAssessment {
             if DeadlineColumnRules.isOverdue(task, now: now) { return .focus }

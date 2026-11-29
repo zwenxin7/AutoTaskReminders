@@ -327,7 +327,10 @@ final class FocusTimerControllerTests: XCTestCase {
             controller.startNextTask = { task in
                 controller.show(title: task.title, id: task.id, progress: task.progress, estimatedMinutes: task.durationMinutes, type: .task)
             }
+            var endedIDs: [String] = []
+            controller.onSessionEnded = { endedIDs.append($0.id) }
             XCTAssertTrue(controller.switchFocusTask(from: "current", to: "next"))
+            XCTAssertEqual(endedIDs, ["current"], "Switching ends only the previous task's session")
             XCTAssertFalse(controller.hasMiniWindow(for: "current"))
             XCTAssertTrue(controller.hasMiniWindow(for: "next"))
             XCTAssertEqual(controller.activeItems.count, 3)
@@ -345,6 +348,7 @@ final class FocusTimerControllerTests: XCTestCase {
             controller.taskSnapshot = { [TaskItem(id: "next", title: "Next", dueDate: Date().addingTimeInterval(3_600), dueDateHasTime: true)] }
             controller.viewModelForTesting(id: "current")?.draftNote = "Do not lose this"
             controller.startNextTask = { _ in false }
+            controller.onSessionEnded = { _ in XCTFail("A failed switch keeps the session open") }
             XCTAssertFalse(controller.switchFocusTask(from: "current", to: "next"))
             XCTAssertTrue(controller.hasMiniWindow(for: "current"))
             XCTAssertEqual(controller.activeItem(for: "current")?.noteHistory?.last?.note, "Do not lose this")
