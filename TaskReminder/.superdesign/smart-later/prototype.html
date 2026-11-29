@@ -1,0 +1,414 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>Smart Later</title>
+<style>
+/* Layout: a working Mac desktop on the left, the schedule the app reads on the right. */
+:root{
+  --bg:#f2f2f5;--desk:#d5d9e0;--panel:#fbfbfc;--inner:#eeeef1;--text:#242428;--muted:#62626a;--line:#d6d6dc;
+  --accent:#c42e36;--on-accent:#fff;--blue:#0062c8;--blue-soft:#dfecfb;--green:#24803f;--event:#dcdce3;--warn:#8f4b00;
+  --shadow:0 18px 50px rgba(25,28,40,.2);
+  --ui:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;
+  --num:ui-monospace,"SF Mono",Menlo,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#1b1b1e;--desk:#2b3038;--panel:#29292c;--inner:#353539;--text:#f3f3f5;--muted:#b2b2ba;--line:#47474e;
+  --accent:#ff6266;--on-accent:#260f11;--blue:#69adff;--blue-soft:#243b57;--green:#6bcc87;--event:#44444c;--warn:#ffb866;
+  --shadow:0 18px 50px rgba(0,0,0,.5);color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#1b1b1e;--desk:#2b3038;--panel:#29292c;--inner:#353539;--text:#f3f3f5;--muted:#b2b2ba;--line:#47474e;
+  --accent:#ff6266;--on-accent:#260f11;--blue:#69adff;--blue-soft:#243b57;--green:#6bcc87;--event:#44444c;--warn:#ffb866;
+  --shadow:0 18px 50px rgba(0,0,0,.5);color-scheme:dark}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font:13px/1.45 var(--ui);padding-block:24px 40px;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+main{max-width:1160px;margin:auto;display:grid;gap:16px}
+h1{font-size:24px;line-height:1.2;margin:0 0 4px}h2,h3,p,dl,dd{margin:0}
+.lead{color:var(--muted);font-size:14px;max-width:65ch}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--panel);border-radius:7px;padding:6px 10px;min-height:30px}
+button:hover{background:var(--inner)}button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.bar{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center}
+.group{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.group>span{color:var(--muted);font-size:12px}
+.bar button[aria-pressed="true"]{background:var(--text);color:var(--bg);border-color:var(--text)}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:20px;align-items:start}
+.layout>*{min-width:0}
+
+/* Product surface */
+.desk{background:var(--desk);border-radius:12px;display:flex;flex-direction:column;min-height:690px;position:relative}
+.menubar{display:flex;justify-content:space-between;padding:6px 14px;font-size:12px;font-weight:500;background:var(--panel);border-radius:12px 12px 0 0}
+.clock{font-variant-numeric:tabular-nums}
+.center{flex:1;display:flex;align-items:flex-start;justify-content:center;padding:32px 20px}
+.popup{width:min(620px,100%);background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);position:relative}
+.head{padding:16px 20px 12px;display:grid;gap:8px}
+.eyebrow{display:flex;gap:8px;align-items:center;color:var(--muted);font-size:11px}
+.eyebrow i{width:6px;height:6px;border-radius:50%;background:var(--muted)}.eyebrow .ctx{margin-left:auto;text-align:right}
+.title{display:flex;gap:16px;align-items:baseline;justify-content:space-between}
+.title h2{font-size:20px;line-height:1.25;font-weight:600;overflow-wrap:anywhere;min-width:0}
+.pill{font-size:11px;font-weight:600;color:var(--muted);background:var(--inner);border-radius:5px;padding:4px 7px;white-space:nowrap}
+.pill.over{color:var(--accent)}.plan{color:var(--blue);font-size:12px}.plan.missed{color:var(--warn)}
+.fields{display:grid;grid-template-columns:minmax(0,1fr) 195px;gap:16px;padding:0 20px 14px}
+.left{display:grid;gap:10px;align-content:start}.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
+.label{color:var(--muted);font-size:12px;min-width:52px}.value{font-weight:500}
+.pair{display:flex;gap:8px;align-items:center}
+.wheel{display:inline-flex;align-items:center;gap:4px;border:1px solid transparent;border-radius:6px;padding:3px 6px;background:var(--inner)}
+.wheel:hover,.wheel:focus-within{border-color:var(--blue)}
+.wheel input{border:0;background:transparent;outline:0;padding:0;width:34px;text-align:right;font-weight:500;appearance:textfield;-moz-appearance:textfield}
+.wheel input::-webkit-inner-spin-button{appearance:none}.wheel small{color:var(--muted);font-size:11px}
+.wheel input.time{width:68px;text-align:left}
+.pct{display:flex;justify-content:space-between;align-items:baseline}.pct strong{font-size:18px;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--green)}
+.right{border-left:1px solid var(--line);padding-left:14px;display:grid;gap:7px;align-content:start;font-size:12px}
+.right div:first-child{display:flex;justify-content:space-between}
+.map{height:82px;position:relative;border-radius:6px;background:
+  linear-gradient(var(--line),var(--line)) 50% 0/1px 100% no-repeat,linear-gradient(var(--line),var(--line)) 0 50%/100% 1px no-repeat,var(--inner)}
+.map i{position:absolute;width:9px;height:9px;border-radius:50%;background:var(--accent);left:72%;top:26%}
+.message{padding:0 20px 10px;font-size:12px;color:var(--warn)}
+.foot{border-top:1px solid var(--line);padding:10px 16px;display:flex;flex-wrap:wrap;gap:8px 12px;justify-content:space-between;align-items:center}
+.foot>div{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.quiet{border-color:transparent;background:transparent;padding-inline:8px}
+.primary{background:var(--accent);color:var(--on-accent);border-color:transparent;font-weight:600}.primary:hover{background:var(--accent);filter:brightness(.94)}
+.split{display:flex}.split button{border-color:var(--blue);background:var(--blue-soft);font-weight:500;font-variant-numeric:tabular-nums}
+.split button:first-child{border-radius:7px 0 0 7px}.split button:last-child{border-radius:0 7px 7px 0;border-left:0;padding-inline:9px}
+.split.single button:first-child{border-radius:7px}
+.pop{position:absolute;left:16px;top:calc(100% - 6px);width:min(330px,calc(100% - 32px));background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:12px;z-index:3}
+.picker{display:grid;gap:8px}.picker h3{font-size:12px;font-weight:600}
+.slots{display:grid;gap:4px}.slots button{display:flex;justify-content:space-between;gap:12px;text-align:left;font-variant-numeric:tabular-nums}
+.slots button span:last-child{color:var(--muted)}
+.custom{display:flex;flex-wrap:wrap;gap:6px;align-items:center;border-top:1px solid var(--line);padding-top:8px}
+.custom .label{min-width:100%}.custom select{border:1px solid var(--line);border-radius:6px;background:var(--panel);padding:4px;min-height:30px}
+.hint{font-size:12px;color:var(--warn);flex-basis:100%}
+.away{margin-top:120px;text-align:center;max-width:34ch;display:grid;gap:10px;justify-items:center}.away p{font-size:14px}
+.away.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px}
+.corner{display:flex;flex-direction:column;align-items:flex-end;gap:8px;padding:0 16px 16px}
+.toast{width:min(350px,100%);background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:12px 14px;display:grid;gap:8px;animation:rise .22s ease-out}
+.toast strong{display:block;font-size:14px;font-variant-numeric:tabular-nums}.toast .name{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.toast .acts{display:flex;gap:6px}
+@keyframes rise{from{transform:translateY(8px);opacity:.3}}
+.companion{display:flex;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:28px;min-height:52px;padding:0 16px;gap:12px;font-size:12px}
+.companion b{font:500 14px var(--num)}.companion svg{width:18px;height:18px;display:block}.companion span+span{border-left:1px solid var(--line);padding-left:12px}
+
+/* Outside the product */
+.side{display:grid;gap:16px}.side h2{font-size:14px}.side .sub{font-size:12px;color:var(--muted)}
+.demo{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding-top:10px}.demo label{display:flex;gap:6px;align-items:center}
+.demo .go{border-color:var(--text);font-weight:600}
+.day{position:relative;height:456px;margin-top:8px}
+.hour{position:absolute;left:0;right:0;border-top:1px solid var(--line);font-size:10px;color:var(--muted);height:0}
+.hour span{position:absolute;top:2px}
+.item{position:absolute;left:48px;right:0;border-radius:5px;padding:0 7px;font-size:11px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;background:var(--event);display:flex;align-items:center;border:1px solid transparent}
+.item.mine{background:var(--panel);border-color:var(--line)}.item.next{border:1.5px dashed var(--blue);background:transparent;color:var(--blue)}
+.item.set{background:var(--blue);color:var(--panel);font-weight:600}
+.item.gone{background:transparent;border-color:var(--line);color:var(--muted);text-decoration:line-through}
+.nowline{position:absolute;left:40px;right:0;border-top:2px solid var(--accent);z-index:2}
+dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 12px;font-size:12px}dt{color:var(--muted)}dd{font-weight:500}
+@media (max-width:980px){.layout{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:600px){.desk{min-height:560px}.center{padding:16px 10px}.fields{grid-template-columns:minmax(0,1fr)}
+  .right{border-left:0;border-top:1px solid var(--line);padding:10px 0 0}.eyebrow{flex-wrap:wrap}.pop{position:static;width:auto;margin:0 10px 10px;box-shadow:none}.corner{padding:0 10px 12px}}
+@media (prefers-reduced-motion:reduce){.toast{animation:none}}
+</style>
+
+<main>
+  <header>
+    <h1>Smart Later</h1>
+    <p class="lead">One button finds your next free time, so you can put a task off without opening Calendar. Try it in the popup, then move time forward to see what happens next.</p>
+  </header>
+
+  <div class="bar">
+    <div class="group" role="group" aria-label="Version"><span>Version</span>
+      <button id="mode-new" data-mode="new">Smart Later</button><button id="mode-old" data-mode="old">Current app</button></div>
+    <div class="group" role="group" aria-label="Situation"><span>Situation</span>
+      <button id="scene-regular" data-scene="regular">Regular</button><button id="scene-planned" data-scene="planned">Already planned</button>
+      <button id="scene-step" data-scene="step">Task with steps</button><button id="scene-tight" data-scene="tight">Only part fits</button>
+      <button id="scene-none" data-scene="none">No free time</button></div>
+  </div>
+
+  <div class="layout">
+    <div>
+      <section class="desk" aria-label="Sample Mac desktop">
+        <div class="menubar"><span>TaskReminder</span><span class="clock" id="clock"></span></div>
+        <div class="center">
+          <section class="popup" id="popup" aria-labelledby="task-title">
+            <div class="head">
+              <div class="eyebrow"><i></i><span>TaskReminder</span><span class="ctx" id="context"></span></div>
+              <div class="title"><h2 id="task-title"></h2><span class="pill" id="due"></span></div>
+              <div class="plan" id="plan-line"></div>
+            </div>
+            <div class="fields">
+              <div class="left">
+                <div class="row"><span class="pair"><span class="label">Deadline</span><span class="value" id="deadline"></span></span></div>
+                <div class="row">
+                  <span class="pair"><label class="label" for="duration">Duration</label>
+                    <span class="wheel" id="duration-wheel" title="Scroll to adjust, or click to type"><input id="duration" type="number" min="15" max="240" step="15"><small>min ↕</small></span></span>
+                  <span class="pair"><span class="label" style="min-width:0">Difficulty</span><span class="value">6 / 10</span></span>
+                </div>
+                <div><div class="pct"><label class="label" for="progress" id="progress-label">Progress</label><strong id="percent"></strong></div>
+                  <input id="progress" type="range" min="0" max="100" step="5"></div>
+              </div>
+              <div class="right"><div><span class="label">Priority</span><strong>High</strong></div>
+                <div class="map" role="img" aria-label="Priority map: important and urgent"><i></i></div><span>Important · Urgent</span></div>
+            </div>
+            <p class="message" id="message" role="status"></p>
+            <div class="foot">
+              <div>
+                <button class="quiet" id="shuffle">Shuffle</button>
+                <div class="split" id="later-split"><button id="later"></button><button id="more" aria-label="Other times" aria-expanded="false" aria-controls="pop">⌄</button></div>
+                <div id="old-actions" class="group"><button class="quiet" id="snooze">Snooze</button>
+                  <span class="wheel" id="snooze-wheel" title="Scroll to adjust, or click to type"><input id="snooze-min" aria-label="Snooze minutes" type="number" min="1" max="1440" step="5" value="15"><small>min ↕</small></span>
+                  <button class="quiet" id="replan">Replan</button></div>
+              </div>
+              <div><button id="save"></button><button class="primary" id="start"></button></div>
+            </div>
+            <div class="pop" id="pop" role="dialog" aria-label="Other times" hidden></div>
+          </section>
+          <div class="away" id="away" hidden></div>
+        </div>
+        <div class="corner">
+          <section class="toast" id="toast" tabindex="-1" aria-label="New time" hidden>
+            <div role="status"><strong id="toast-time"></strong><span class="name" id="toast-name"></span></div>
+            <div class="acts"><button id="undo">Undo</button><button id="change" aria-expanded="false" aria-controls="toast-picker">Change</button></div>
+            <div id="toast-picker" hidden></div>
+          </section>
+          <div class="companion" aria-label="Desktop companion"><span id="companion"></span><span>Dashboard</span></div>
+        </div>
+      </section>
+      <div class="demo" role="group" aria-label="Prototype controls">
+        <button class="go" id="jump"></button><button class="go" id="miss">Ignore this reminder</button>
+        <button id="busy">Add a meeting at 4:00 PM</button>
+        <label for="fail"><input type="checkbox" id="fail"> Make saving fail</label>
+        <button id="reset">Start over</button>
+      </div>
+    </div>
+
+    <aside class="side">
+      <section><h2>What the app checks</h2><p class="sub"><span id="day-name"></span>. This is here to explain the choice. You won't see it in the popup.</p>
+        <div class="day" id="day"></div></section>
+      <section><h2 style="margin-bottom:8px">What happens</h2><dl id="facts" aria-live="polite"></dl></section>
+    </aside>
+  </div>
+  <p class="lead" style="font-size:12px">Sample data. Nothing here changes your real tasks or calendar. Duration, progress and time choices work. Deadline, difficulty and priority are only shown here, but stay editable in the app.</p>
+</main>
+
+<script>
+const $=id=>document.getElementById(id), DAY=1440, OPEN=480, CLOSE=1320, NOW=880, TOAST_MS=8000;
+/* ---- Finding a time (pure functions; minutes count from midnight on Tue, Dec 1) ---- */
+const EVENTS=[{s:900,e:960,t:'Team sync',k:'event'},{s:1035,e:1080,t:'Read chapter 6',k:'mine'},{s:DAY+540,e:DAY+630,t:'Statistics lecture',k:'event'}];
+const up15=n=>Math.ceil(n/15)*15;
+function freeGaps(now,busy,limit){
+  const gaps=[];
+  for(let d=Math.floor(now/DAY);d*DAY<limit;d++){
+    let at=Math.max(d*DAY+OPEN,now+30);const close=Math.min(d*DAY+CLOSE,limit);
+    for(const b of busy.filter(b=>b.e+5>at&&b.s-5<close).sort((a,b)=>a.s-b.s)){
+      if(b.s-5>at)gaps.push({s:up15(at),e:Math.min(b.s-5,close)});
+      at=Math.max(at,b.e+5);
+    }
+    if(close>at)gaps.push({s:up15(at),e:close});
+  }
+  return gaps;
+}
+function findTimes({now,duration,deadline,busy}){
+  const limit=deadline>now?Math.min(deadline,now+7*DAY):now+7*DAY, gaps=freeGaps(now,busy,limit);
+  const full=gaps.filter(g=>g.e-g.s>=duration).slice(0,3).map(g=>({s:g.s,e:g.s+duration}));
+  if(full.length)return {slots:full,partial:false};
+  const part=gaps.map(g=>({s:g.s,e:g.s+Math.floor((g.e-g.s)/15)*15})).filter(g=>g.e-g.s>=15).slice(0,3);
+  return {slots:part,partial:part.length>0};
+}
+/* ---- Words ---- */
+const DAYS=['Tue, Dec 1','Wed, Dec 2','Thu, Dec 3','Fri, Dec 4','Sat, Dec 5','Sun, Dec 6','Mon, Dec 7','Tue, Dec 8','Wed, Dec 9'];
+const dayOf=m=>Math.floor(m/DAY);
+function clock(m){m=((m%DAY)+DAY)%DAY;const h=Math.floor(m/60);return (h%12||12)+':'+String(m%60).padStart(2,'0')+(h<12?' AM':' PM')}
+function relDay(m){const n=dayOf(m)-dayOf(st.now);return n===0?'Today':n===1?'Tomorrow':DAYS[dayOf(m)]||'Later'}
+const when=m=>(dayOf(m)===dayOf(st.now)?'':relDay(m)+' ')+clock(m);
+function range(b){const a=clock(b.s),z=clock(b.e);return (a.slice(-2)===z.slice(-2)?a.slice(0,-3):a)+'–'+z}
+
+const SCENES={
+  regular:{title:'Finish lab report',deadline:2*DAY,due:'Wed, Dec 2',duration:45,progress:30},
+  planned:{title:'Econ practice test',deadline:3*DAY,due:'Thu, Dec 3',duration:30,progress:10,block:{s:870,e:900}},
+  step:{title:'Practice elasticity questions',context:'ECON 400 review · 2/5 steps',deadline:3*DAY,due:'Thu, Dec 3',duration:30,progress:0,step:true},
+  tight:{title:'Submit project proposal',deadline:1020,due:'Tue, Dec 1, 5:00 PM',duration:90,progress:20},
+  none:{title:'Send signed form',deadline:930,due:'Tue, Dec 1, 3:30 PM',duration:30,progress:0}
+};
+let st,timer,overToast=false,scene='regular',mode='new';
+const copy=b=>b&&{...b};
+function load(){
+  clearTimeout(timer);const t=SCENES[scene];
+  st={now:NOW,phase:'popup',block:copy(t.block),missed:null,before:null,duration:t.duration,progress:t.progress,extra:[],note:'',fail:false,soon:null};
+  $('fail').checked=false;closePop();render();
+}
+const task=()=>SCENES[scene];
+const busy=()=>EVENTS.concat(st.extra);
+const times=()=>findTimes({now:st.now,duration:st.duration,deadline:task().deadline,busy:busy()});
+const lengthOf=b=>b.e-b.s;
+
+/* ---- Actions ---- */
+function saveWorks(){if(!st.fail)return true;st.note="Couldn't save your changes. Nothing moved. Try again.";closePop();render();return false}
+function schedule(slot,viaKeyboard){
+  if(!saveWorks())return;
+  st.before={block:copy(st.block),missed:copy(st.missed),now:st.now};
+  st.block=copy(slot);st.missed=null;st.soon=null;st.note='';st.phase='toast';
+  overToast=false;closePop();$('toast-picker').hidden=true;$('change').setAttribute('aria-expanded','false');render();
+  if(viaKeyboard)$('toast').focus();
+  armToast();
+}
+function armToast(){
+  clearTimeout(timer);
+  timer=setTimeout(()=>{
+    if(st.phase!=='toast')return;
+    const t=$('toast');
+    if(!$('toast-picker').hidden||overToast||t.contains(document.activeElement)){armToast();return}
+    st.phase='idle';render();
+  },TOAST_MS);
+}
+function remindIn(min){
+  if(!Number.isFinite(min)||min<1)return 'Enter at least 1 minute.';
+  if(st.block&&st.now>=st.block.s&&st.now+min>=st.block.e)return 'This session ends at '+clock(st.block.e)+'. Choose less time, or pick a new time above.';
+  if(!saveWorks())return '';
+  st.soon=st.now+min;st.note='';st.phase='soon';closePop();render();return '';
+}
+/* The same choices appear in the popup and after "Change". */
+function picker(host,{inPopup,onPick}){
+  const found=times(),slots=inPopup?found.slots.slice(1):found.slots.filter(s=>!st.block||s.s!==st.block.s);
+  const first=Math.min(dayOf(st.now),6), pre=slots[0]||{s:up15(st.now+30)};
+  host.innerHTML=`<div class="picker"><h3>${slots.length?'Other free times':'No other free time'+(task().deadline>st.now?' before the deadline':'')}</h3>
+    <div class="slots">${slots.map((s,i)=>`<button data-i="${i}"><span>${relDay(s.s)}, ${range(s)}</span><span>${lengthOf(s)} min</span></button>`).join('')}</div>
+    <div class="custom"><label class="label" for="pick-day">Choose a time</label>
+      <select id="pick-day" aria-label="Day" title="Scroll to change the day">${DAYS.slice(first,first+7).map((d,i)=>`<option value="${first+i}" ${first+i===dayOf(pre.s)?'selected':''}>${d}</option>`).join('')}</select>
+      <span class="wheel" id="pick-wheel" title="Scroll to adjust, or click to type"><input class="time" id="pick-time" aria-label="Start time" value="${clock(pre.s)}" autocomplete="off"><small>↕</small></span>
+      <button id="pick-save">Use time</button><span class="hint" id="pick-hint" role="status"></span></div>
+    ${inPopup?`<div class="custom"><label class="label" for="soon-min">Remind me again soon</label>
+      <span class="wheel" id="soon-wheel" title="Scroll to adjust, or click to type"><small>In</small><input id="soon-min" type="number" min="1" max="1440" step="5" value="15"><small>min ↕</small></span>
+      <button id="soon-save">Remind me</button><span class="hint" id="soon-hint" role="status"></span></div>`:''}</div>`;
+  host.querySelectorAll('[data-i]').forEach(b=>b.onclick=e=>onPick(slots[+b.dataset.i],e.detail===0));
+  const input=$('pick-time'),day=$('pick-day'),hint=$('pick-hint');
+  const parse=()=>{const m=/^\s*(\d{1,2}):(\d{2})\s*([ap])m?\s*$/i.exec(input.value);if(!m||+m[1]<1||+m[1]>12||+m[2]>59)return null;return (+m[1]%12+(m[3].toLowerCase()==='p'?12:0))*60+ +m[2]};
+  const read=()=>{const p=parse();return p===null?null:{s:+day.value*DAY+p,e:+day.value*DAY+p+st.duration}};
+  const check=()=>{
+    const b=read();let text='',ok=true;
+    if(!b){text='Use a time like 4:30 PM.';ok=false}
+    else if(b.s<=st.now){text='Choose a time later than now.';ok=false}
+    else if(b.e>(dayOf(b.s)+1)*DAY){text='Choose a time that ends the same day.';ok=false}
+    else{const hit=busy().find(x=>x.s<b.e&&x.e>b.s);const notes=[];
+      if(hit)notes.push('Overlaps '+hit.t+'.');if(task().deadline>st.now&&b.e>task().deadline)notes.push('Ends after the deadline.');
+      const clockTime=b.s%DAY;if(clockTime<OPEN||b.e-dayOf(b.s)*DAY>CLOSE)notes.push('Falls in quiet hours, so the reminder would stay silent.');
+      text=notes.length?notes.join(' ')+' You can still use it.':''}
+    hint.textContent=text;$('pick-save').disabled=!ok;return ok?b:null};
+  const nudge=n=>{const p=parse();input.value=clock(((p===null?pre.s:p)+n+DAY)%DAY);check()};
+  $('pick-wheel').addEventListener('wheel',e=>{e.preventDefault();if(e.deltaY)nudge(e.deltaY<0?15:-15)},{passive:false});
+  day.addEventListener('wheel',e=>{e.preventDefault();if(!e.deltaY)return;day.selectedIndex=Math.max(0,Math.min(day.options.length-1,day.selectedIndex+(e.deltaY>0?1:-1)));check()},{passive:false});
+  input.oninput=check;day.onchange=check;
+  input.onkeydown=e=>{if(e.key==='ArrowUp'||e.key==='ArrowDown'){e.preventDefault();nudge(e.key==='ArrowUp'?15:-15)}if(e.key==='Enter'){const b=check();if(b)onPick(b,true)}};
+  $('pick-save').onclick=e=>{const b=check();if(b)onPick(b,e.detail===0)};check();
+  if(inPopup){wheel($('soon-wheel'),$('soon-min'));$('soon-save').onclick=()=>{$('soon-hint').textContent=remindIn($('soon-min').valueAsNumber)}}
+}
+function openPop(){$('toast-picker').innerHTML='';picker($('pop'),{inPopup:true,onPick:schedule});$('pop').hidden=false;$('more').setAttribute('aria-expanded','true');$('pop').querySelector('button,input').focus()}
+function closePop(){$('pop').hidden=true;$('pop').innerHTML='';$('more').setAttribute('aria-expanded','false')}
+function wheel(box,input,done){
+  const fix=()=>{const n=input.valueAsNumber;input.value=Math.max(+input.min,Math.min(+input.max,Number.isFinite(n)?n:+input.min));done&&done()};
+  box.addEventListener('wheel',e=>{e.preventDefault();if(!e.deltaY)return;input.value=(input.valueAsNumber||0)+(e.deltaY<0?1:-1)*+input.step;fix()},{passive:false});
+  input.addEventListener('change',fix);
+}
+/* A missed session waits for a free moment before it reminds you again. */
+function nextFreeMoment(m){for(const b of busy().slice().sort((a,b)=>a.s-b.s))if(m>=b.s&&m<b.e)m=b.e+5;return m}
+
+/* ---- Drawing ---- */
+function render(){
+  const t=task(),f=times(),slot=f.slots[0],isNew=mode==='new',open=st.phase==='popup';
+  const active=st.block&&st.now>=st.block.s&&st.now<st.block.e;
+  document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===mode));
+  document.querySelectorAll('[data-scene]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.scene===scene));
+  $('clock').textContent=(DAYS[dayOf(st.now)]||'')+'  '+clock(st.now);
+  $('popup').hidden=!open;$('toast').hidden=st.phase!=='toast';
+  $('task-title').textContent=t.title;$('context').textContent=t.context||'';$('deadline').textContent=t.due;
+  const over=t.deadline<=st.now,left=dayOf(t.deadline-1)-dayOf(st.now);
+  $('due').textContent=over?'Overdue':left===0?'Due today':left===1?'Due tomorrow':'Due in '+left+' days';$('due').classList.toggle('over',over);
+  $('plan-line').hidden=!active&&!st.missed;$('plan-line').classList.toggle('missed',!!st.missed);
+  $('plan-line').textContent=st.missed?'Missed · '+range(st.missed):active?`Planned · ${range(st.block)} · ${lengthOf(st.block)} min`:'';
+  if(document.activeElement!==$('duration'))$('duration').value=st.duration;
+  $('progress').value=st.progress;$('percent').textContent=st.progress+'%';$('progress-label').textContent=t.step?'Step progress':'Progress';
+  $('save').textContent=t.step?'Step done':st.progress===100?'Complete task':'Save progress';$('start').textContent=t.step?'Start step':'Start';
+  $('later-split').hidden=!isNew;$('old-actions').hidden=isNew;$('replan').hidden=!active;
+  $('later').textContent=!slot?'Later…':f.partial?`Later · ${lengthOf(slot)} min at ${when(slot.s)}`:`Later · ${when(slot.s)}`;
+  $('more').hidden=!slot;$('later-split').classList.toggle('single',!slot);
+  const auto=!isNew?'':!slot?`No free time before ${clock(t.deadline)}. Start now, or choose another option under Later.`:
+    f.partial?`Only ${lengthOf(slot)} of ${st.duration} minutes fits before the deadline.`:'';
+  $('message').textContent=st.note||auto;$('message').hidden=!$('message').textContent;
+
+  const away=$('away');away.hidden=open;away.className='away';
+  if(st.phase==='toast'||st.phase==='idle')away.innerHTML='<p>The popup closes, and you go back to what you were doing.</p>';
+  if(st.phase==='soon')away.innerHTML=`<p>The popup closes. This task reminds you again at ${clock(st.soon)}.</p>`;
+  if(st.phase==='focus')away.innerHTML='<p>Your focus session has started.</p>';
+  if(st.phase==='saved')away.innerHTML=`<p>${st.note}</p>`;
+  if(st.phase==='calendar'){away.className='away card';away.innerHTML='<p>The Calendar window opens. Drag the session to a new time, or set its date, start time and duration.</p>'}
+  if(st.phase==='toast'){$('toast-time').textContent=`${st.before.block||st.before.missed?'Moved to':'Planned for'} ${relDay(st.block.s).replace(/^To/,'to')}, ${range(st.block)}`;$('toast-name').textContent=t.title}
+  $('companion').innerHTML=st.phase==='focus'?`<b>${st.focus}:00</b>`:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-label="TaskReminder"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 2h-15zM10 21h4"/></svg>';
+
+  const waiting=['toast','idle'].includes(st.phase)&&st.block;
+  $('jump').hidden=!(waiting||st.phase==='soon');$('jump').textContent='Skip to '+(st.phase==='soon'?clock(st.soon):waiting?when(st.block.s):'');
+  $('miss').hidden=!(open&&active&&isNew);
+  $('busy').hidden=!(open&&isNew&&st.now===NOW&&!st.extra.length);
+  drawDay(slot,isNew,open);facts(slot,f,isNew);
+}
+function drawDay(slot,isNew,open){
+  const preview=isNew&&open&&slot, focus=['toast','idle'].includes(st.phase)&&st.block?st.block.s:preview?slot.s:st.now,d=dayOf(focus),px=.51,y=m=>(m-d*DAY-OPEN)*px;
+  $('day-name').textContent=DAYS[d]||'Later';let h='';
+  for(let m=OPEN;m<=CLOSE;m+=120)h+=`<div class="hour" style="top:${(m-OPEN)*px}px"><span>${clock(m).replace(':00','')}</span></div>`;
+  const add=(b,k,t)=>{if(b&&dayOf(b.s)===d&&b.e>d*DAY+OPEN&&b.s<d*DAY+CLOSE){const a=Math.max(b.s,d*DAY+OPEN),z=Math.min(b.e,d*DAY+CLOSE);h+=`<div class="item ${k}" style="top:${y(a)}px;height:${Math.max(15,(z-a)*px-1)}px" title="${t}, ${range(b)}">${t}</div>`}};
+  busy().forEach(b=>add(b,b.k,b.t));
+  if(st.missed)add(st.missed,'gone','Missed');
+  if(st.phase==='toast'&&st.before.block)add(st.before.block,'gone','Previous time');
+  if(st.block)add(st.block,'set',task().title);
+  if(preview)add(slot,'next','Next free time');
+  if(dayOf(st.now)===d&&st.now%DAY>=OPEN&&st.now%DAY<=CLOSE)h+=`<div class="nowline" style="top:${y(st.now)}px" title="Now"></div>`;
+  $('day').innerHTML=h;
+}
+function facts(slot,f,isNew){
+  const t=task(),rows=[],moved=['toast','idle'].includes(st.phase);
+  if(st.phase==='focus'){rows.push(['Timer',st.focus+' min'],['Reminders','Wait until you stop'],['Deadline','Unchanged'])}
+  else if(st.phase==='saved'){rows.push(['Result',st.note])}
+  else if(st.phase==='soon'){
+    rows.push(['This task','Quiet until '+clock(st.soon)],['Other reminders',!isNew&&!st.block?'Regular reminders pause too':'Continue as usual'],['Planned time',st.block?'Unchanged':'None added'],['Deadline','Unchanged'])}
+  else if(st.phase==='calendar'){rows.push(['Planned time','You choose it in Calendar'],['Deadline','Unchanged'])}
+  else if(moved){
+    rows.push([t.step?'This step':'This session',`${relDay(st.block.s)}, ${range(st.block)}`],['Until then','This task stays quiet'],['Other reminders','Continue as usual'],['Deadline','Unchanged'],['Calendar','Updated without opening'])}
+  else if(isNew){
+    rows.push(['Later will',slot?(st.block?'Move this session':'Add a session')+(t.step?' for this step':''):'Show your options'],
+      ['Time',slot?`${relDay(slot.s)}, ${range(slot)}`:'None free before the deadline'],
+      ['Avoids','Events, plans and quiet hours'],['Leaves','At least 30 min from now, and 5 min around events'],['Deadline','Stays '+t.due])}
+  else rows.push(['Snooze',st.block?'Pauses this session':'Pauses all regular task reminders'],['To pick a time',st.block?'Replan opens Calendar':'Open Calendar yourself'],['Free time','You find it'],['Deadline','Stays '+t.due]);
+  $('facts').innerHTML=rows.map(([a,b])=>`<dt>${a}</dt><dd>${b}</dd>`).join('');
+}
+
+/* ---- Wiring ---- */
+document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;load()});
+document.querySelectorAll('[data-scene]').forEach(b=>b.onclick=()=>{scene=b.dataset.scene;load()});
+wheel($('duration-wheel'),$('duration'),()=>{st.duration=Math.min(240,up15($('duration').valueAsNumber));$('duration').value=st.duration;st.note='';closePop();render()});
+wheel($('snooze-wheel'),$('snooze-min'));
+$('progress').oninput=e=>{st.progress=+e.target.value;st.note='';render()};
+$('later').onclick=e=>{const s=times().slots[0];s?schedule(s,e.detail===0):$('pop').hidden?openPop():closePop()};
+$('more').onclick=()=>$('pop').hidden?openPop():closePop();
+$('shuffle').onclick=()=>{st.note='Another available task would appear here.';closePop();render()};
+$('save').onclick=()=>{if(!saveWorks())return;st.phase='saved';st.note=task().step?'Step done. The next step is ready.':st.progress===100?'Task completed.':'Progress saved.';closePop();render()};
+$('start').onclick=()=>{if(!saveWorks())return;st.focus=st.block&&st.now>=st.block.s&&st.now<st.block.e?lengthOf(st.block):25;st.phase='focus';closePop();render()};
+$('snooze').onclick=()=>{const error=remindIn($('snooze-min').valueAsNumber);if(error){st.note=error.replace('pick a new time above','use Replan');render()}};
+$('replan').onclick=()=>{if(!saveWorks())return;st.phase='calendar';render()};
+$('undo').onclick=e=>{clearTimeout(timer);const b=st.before;st.block=b.block;st.missed=b.missed;st.now=b.now;st.phase='popup';st.note='';render();if(e.detail===0)$('later').focus()};
+$('change').onclick=()=>{
+  const host=$('toast-picker');if(!host.hidden){host.hidden=true;host.innerHTML='';$('change').setAttribute('aria-expanded','false');armToast();return}
+  clearTimeout(timer);picker(host,{inPopup:false,onPick:(slot,key)=>{
+    if(st.fail){$('pick-hint').textContent="Couldn't save. Your session is still at "+when(st.block.s)+'. Try again.';return}
+    st.block=copy(slot);host.hidden=true;host.innerHTML='';$('change').setAttribute('aria-expanded','false');render();if(key)$('change').focus();armToast()}});
+  host.hidden=false;$('change').setAttribute('aria-expanded','true');host.querySelector('button,input').focus();
+};
+$('jump').onclick=()=>{clearTimeout(timer);st.now=st.phase==='soon'?st.soon:st.block.s;st.soon=null;st.phase='popup';st.note='';render()};
+$('miss').onclick=()=>{st.missed=copy(st.block);st.now=nextFreeMoment(st.block.e);st.block=null;st.note='';closePop();render()};
+$('busy').onclick=()=>{st.extra.push({s:960,e:1020,t:'New meeting',k:'event'});st.note='';closePop();render()};
+$('fail').onchange=e=>{st.fail=e.target.checked;st.note='';render()};
+$('reset').onclick=load;
+$('toast').onpointerenter=()=>{overToast=true};$('toast').onpointerleave=()=>{overToast=false;if(st.phase==='toast')armToast()};
+document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;
+  if(!$('pop').hidden){closePop();($('more').hidden?$('later'):$('more')).focus()}
+  else if(st.phase==='toast'&&!$('toast-picker').hidden){$('change').click();$('change').focus()}});
+document.addEventListener('pointerdown',e=>{if(!$('pop').hidden&&!$('pop').contains(e.target)&&!$('later-split').contains(e.target))closePop()});
+load();
+</script>
