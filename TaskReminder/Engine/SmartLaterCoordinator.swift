@@ -77,6 +77,20 @@ final class SmartLaterCoordinator {
         )
     }
 
+    /// Uses the saved task. A step also respects its big task's deadline.
+    func request(forTaskID id: String, moving block: DailyPlanBlock? = nil) -> LaterRequest? {
+        guard let task = sync.task(withID: block?.taskID ?? id), !task.isCompleted else { return nil }
+        let group = sync.groupTask(for: task)
+        return request(for: task, parent: group.id == task.id ? nil : group, moving: block)
+    }
+
+    func session(id: String) -> DailyPlanBlock? { plan.scheduledBlock(id: id) }
+
+    /// A missed session that the app would still ask about.
+    func missedSession(for taskID: String) -> DailyPlanBlock? {
+        plan.missedBlocks(at: nowProvider()).last { $0.taskID == taskID }
+    }
+
     func suggestions(for request: LaterRequest, events: [CalendarEventSnapshot]) -> LaterSuggestions {
         let now = nowProvider()
         return SmartLaterRules.suggestions(minutes: request.minutes, now: now, limit: limit(for: request, now: now),
@@ -196,6 +210,17 @@ final class SmartLaterCoordinator {
     /// Restores the session as it was before Later, even after Change. Saved edits stay.
     func undo(_ change: LaterChange) -> String? {
         plan.revertCalendarBlock(change.saved, to: change.original)
+    }
+
+    func remove(_ block: DailyPlanBlock) -> String? {
+        plan.editCalendarBlock(nil, replacing: block, tasks: sync.allTasks)
+    }
+
+    func restore(_ removed: DailyPlanBlock) -> String? {
+        guard let task = sync.allTasks.first(where: { $0.id == removed.taskID }), !task.isCompleted else {
+            return "This task is no longer available."
+        }
+        return plan.restoreCalendarBlock(removed)
     }
 
     private func block(at slot: DateInterval, for request: LaterRequest, replacing original: DailyPlanBlock?) -> DailyPlanBlock? {

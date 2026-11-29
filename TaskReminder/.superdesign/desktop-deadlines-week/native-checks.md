@@ -36,7 +36,7 @@ The collapsed entry now uses a calendar glyph and blue grip on a 20 × 68 pt mat
 
 ## Today-centered layout
 
-The sections above record earlier checks. This section describes the current Deadlines tab.
+The sections above record earlier checks. This section describes the current Deadlines tab. For planning from its rows, see [Edge panel planning](../edge-planning/README.md#mac-app). Opened days now stay open until the panel closes or you collapse them from the date. This replaces the collapse-on-exit checks above.
 
 - **Finished tasks** appear on the day they were finished, whatever their deadline. The date comes from Apple Reminders, through `ReminderSyncEngine.recentlyCompletedTasks`. It isn't saved separately. Completions waiting to sync stay visible, and reopened tasks disappear right away.
 - **Late tasks** move to the top of Today at midnight after their due date, in the app's priority order. They stay there until they are finished or their deadline changes. Planned time includes daily plan sessions, long-term sessions and planned steps.
