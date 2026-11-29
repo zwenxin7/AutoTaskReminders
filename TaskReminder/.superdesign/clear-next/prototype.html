@@ -1,0 +1,555 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One Clear Next Task</title>
+<style>
+/* Layout: the reminder sits above the Dashboard, so both show the same task at a glance. */
+:root{
+  --bg:#f2f2f5;--desk:#d5d9e0;--panel:#fbfbfc;--inner:#eeeef1;--text:#242428;--muted:#62626a;--line:#d6d6dc;
+  --blue:#0062c8;--on-blue:#fff;--blue-soft:#e6f0fb;--red:#c42e36;--warn:#8f4b00;--shadow:0 12px 36px rgba(25,28,40,.16);
+  --ui:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#1b1b1e;--desk:#2b3038;--panel:#29292c;--inner:#37373b;--text:#f3f3f5;--muted:#b2b2ba;--line:#47474e;
+  --blue:#69adff;--on-blue:#0b1c30;--blue-soft:#243b57;--red:#ff7b7e;--warn:#ffb866;--shadow:0 12px 36px rgba(0,0,0,.45);color-scheme:dark}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font:13px/1.45 var(--ui);padding:24px 16px 40px}
+main{max-width:1120px;margin:auto;display:grid;gap:16px}
+h1{font-size:24px;line-height:1.2;margin:0 0 4px}h2,h3,p{margin:0}
+.lead{color:var(--muted);font-size:14px;max-width:68ch}
+button,select{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--panel);border-radius:7px;padding:5px 11px;min-height:30px}
+button:hover{background:var(--inner)}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}h2:focus{outline:none}
+.bar{display:flex;flex-wrap:wrap;gap:8px 20px}.group{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.group>span{color:var(--muted);font-size:12px}
+.bar [aria-pressed=true]{background:var(--text);color:var(--bg);border-color:var(--text)}
+.desk{background:var(--desk);border-radius:12px;padding:20px;display:grid;gap:20px}
+.caption{font-size:12px;font-weight:600;margin-bottom:6px;color:var(--text)}
+.demo{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12px;color:var(--muted)}
+
+/* Shared pieces */
+.surface{background:var(--panel);border:1px solid var(--line);box-shadow:var(--shadow)}
+.popup{border-radius:16px;width:min(620px,100%);margin:auto}
+.quiet-note{width:min(620px,100%);margin:auto;text-align:center;padding:14px;font-size:13px;display:grid;gap:8px;justify-items:center}
+.window{border-radius:12px}
+.focus{padding:18px 20px 16px;display:grid;gap:14px}
+.task{display:grid;grid-template-columns:24px minmax(0,1fr);gap:2px 10px;align-items:start}
+.task .kicker,.task .meta,.task h2{grid-column:2}
+.kicker{font-size:12px;color:var(--muted);display:flex;gap:6px;align-items:center}
+.task h2{font-size:20px;line-height:1.25;font-weight:600;overflow-wrap:anywhere;grid-row:2}
+.task .check{grid-row:2;grid-column:1;margin-top:1px}
+.meta{color:var(--muted);font-size:13px}.late{color:var(--red);font-weight:500}.planned{color:var(--blue)}
+.dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--c)}
+.check{width:24px;height:24px;min-height:0;padding:0;border:0;background:none;display:grid;place-items:center;border-radius:50%}
+.check::before{content:"";width:17px;height:17px;border:1.5px solid var(--muted);border-radius:50%}
+.check:hover{background:none}.check:hover::before{border-color:var(--blue);background:var(--blue-soft)}
+.acts{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between}.acts>div{display:flex;flex-wrap:wrap;gap:6px}
+.plain{border-color:transparent;background:none;color:var(--blue);padding-inline:8px}
+.primary{background:var(--blue);color:var(--on-blue);border-color:transparent;font-weight:600;padding-inline:18px}
+.primary:hover{background:var(--blue);filter:brightness(.93)}
+.split{display:flex}.split button:first-child:not(:last-child){border-radius:7px 0 0 7px}
+.split button+button{border-radius:0 7px 7px 0;border-left:0;padding-inline:9px}
+.menu{border-top:1px solid var(--line);padding-top:10px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.menu span{color:var(--muted);font-size:12px}
+.timer{font-size:28px;font-weight:300;font-variant-numeric:tabular-nums;line-height:1}
+.end{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}.end label{flex:1 1 220px;display:flex;gap:10px;align-items:center}
+input[type=range]{flex:1;min-width:100px;accent-color:var(--blue)}
+output{font-variant-numeric:tabular-nums;min-width:4ch;text-align:right}
+
+/* Editor */
+.editor{border-top:1px solid var(--line);padding-top:14px;display:grid;grid-template-columns:minmax(0,1fr) 190px;gap:14px 20px}
+.fields{display:grid;gap:10px;align-content:start}.fields>div{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center}
+.label{color:var(--muted);font-size:12px;width:60px}
+.wheel{background:var(--inner);border:1px solid transparent;border-radius:6px;padding:4px 9px;min-width:64px;text-align:center;font-weight:500;cursor:ns-resize;font-variant-numeric:tabular-nums}
+.wheel:hover,.wheel:focus{border-color:var(--blue)}
+.map{display:grid;grid-template-columns:1fr 1fr;height:104px;position:relative;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.map button{border:0;border-radius:0;background:none;font-size:12px;color:var(--muted);padding:4px;min-height:0}
+.map button:nth-child(odd){border-right:1px dashed var(--line)}.map button:nth-child(-n+2){border-bottom:1px dashed var(--line)}
+.map button:hover{background:var(--inner)}.map i{position:absolute;width:11px;height:11px;margin:-5px;border-radius:50%;background:var(--blue);pointer-events:none}
+.axis{display:flex;justify-content:space-between;color:var(--muted);font-size:12px}
+.save{grid-column:1/-1;display:flex;gap:6px;justify-content:flex-end}
+
+/* Dashboard */
+.toolbar{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;padding:10px 20px;border-bottom:1px solid var(--line)}
+.toolbar strong{font-size:15px;margin-right:auto}.tabs{display:flex;gap:16px;color:var(--muted)}.tabs b{color:var(--text);font-weight:600}
+.dash{padding:20px;display:grid;gap:22px;max-width:820px;margin:auto}
+.label-row{display:flex;flex-wrap:wrap;gap:4px 12px;justify-content:space-between;align-items:baseline;margin-bottom:8px}
+h3{font-size:13px;font-weight:600;color:var(--muted)}
+.now{border:1px solid var(--line);border-radius:12px;background:var(--blue-soft)}
+.now h2{font-size:26px}.now .check{margin-top:5px}.now .meta{font-size:14px}
+.now button:not(.plain,.primary,.check){background:var(--panel)}.now .wheel,.now .map{background:var(--panel)}
+.rows{border-block:1px solid var(--line)}.rows>div+div{border-top:1px solid var(--line)}
+.row{display:grid;grid-template-columns:24px minmax(0,1fr) auto 30px;gap:8px;align-items:center;min-height:40px}
+.name{border:0;background:none;text-align:left;padding:6px 0;display:flex;gap:8px;align-items:center;min-width:0}
+.name:hover{background:none;color:var(--blue)}.name span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .meta{white-space:nowrap}.play{border:0;background:none;padding:0;width:30px}
+.play svg{width:12px;display:block;margin:auto}.chevron{width:10px;height:6px;vertical-align:middle;flex:none}.old-row .chevron{align-self:center}.row-editor{padding:0 0 14px 32px}.row-editor .editor{border-top:0;padding-top:4px}
+.foot{display:flex;flex-wrap:wrap;gap:8px 16px;justify-content:space-between;align-items:center;color:var(--muted)}
+.foot .plain{padding-left:0}.list-head{padding:12px 0 4px;display:flex;gap:6px;align-items:center;font-weight:600}
+.caught{padding:40px 20px;text-align:center;display:grid;gap:4px}.caught h2{font-size:20px;font-weight:600}
+.seg{display:flex;gap:4px}.seg button{border-color:transparent;background:none;padding:2px 8px;min-height:26px}
+.seg [aria-pressed=true]{background:var(--inner);font-weight:500}
+.toast{position:fixed;right:20px;bottom:20px;width:min(340px,calc(100% - 40px));border-radius:12px;padding:12px 14px;display:flex;gap:12px;justify-content:space-between;align-items:center;z-index:5}
+.toast strong,.toast span{display:block}.toast span{color:var(--muted);font-size:12px}
+
+/* Simplified version of today's screens */
+.old-title{display:flex;gap:12px;justify-content:space-between;align-items:baseline}.old-title h2{font-size:20px}
+.pill{background:var(--inner);border-radius:5px;padding:3px 7px;font-size:12px;white-space:nowrap}
+.cards{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}
+.card{border:1px solid var(--line);border-radius:12px;padding:12px;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;align-content:start;min-width:0}
+.big{font-size:22px;font-weight:300}.old{display:grid;grid-template-columns:minmax(0,1fr) 270px}
+.old>div{padding:16px;display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-content:start;min-width:0}.old>div+div{border-left:1px solid var(--line)}
+.card>*,.old>div>*,.old-row>*,.old-row>button{min-width:0;max-width:100%}
+.old-row{border:1px solid var(--line);border-radius:8px;padding:8px 10px;display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+.old-row>button{border:0;background:none;padding:0;text-align:left;display:flex;gap:8px;justify-content:space-between}
+.old-row .t{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.old-row span{min-width:0}
+@media (max-width:760px){.editor,.old,.cards{grid-template-columns:minmax(0,1fr)}.old>div+div{border-left:0;border-top:1px solid var(--line)}
+  .desk{padding:12px}.row{grid-template-columns:24px minmax(0,1fr) 30px;padding-block:4px}.row .meta{grid-column:2;grid-row:2;white-space:normal}
+  .row .play{grid-column:3;grid-row:1/3}.name span{white-space:normal}.row-editor{padding-left:0}}
+</style>
+
+<main>
+  <header>
+    <h1>One clear next task</h1>
+    <p class="lead">The reminder and Dashboard always agree on what’s next. Start a task, put one off or finish one, and watch both update. Switch to the current app to compare the same tasks.</p>
+  </header>
+  <div class="bar">
+    <div class="group" role="group" aria-label="Version"><span>Version</span>
+      <button id="mode-new" data-act="mode" data-v="new">Redesign</button><button id="mode-old" data-act="mode" data-v="old">Current app</button></div>
+    <div class="group" role="group" aria-label="Situation" id="scenes"><span>Situation</span></div>
+  </div>
+  <section class="desk" aria-label="Sample Mac desktop">
+    <div><p class="caption">Reminder · <span id="clock"></span></p><div id="reminder"></div></div>
+    <div><p class="caption">Dashboard</p><div class="window surface" id="dashboard"></div></div>
+  </section>
+  <p class="lead" id="about"></p>
+</main>
+<div class="toast surface" id="toast" role="status" hidden></div>
+
+<script>
+const DAY = 1440, TODAY = new Date(2026, 10, 29);
+const at = (day, h, m = 0) => day * DAY + h * 60 + m;
+const LISTS = {Chemistry:'#c26a1d', Statistics:'#2f7fc1', English:'#8a5bb5', Research:'#2b8a68', Personal:'#7b7b85'};
+const clone = value => JSON.parse(JSON.stringify(value));
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+const task = (id, title, list, day, time, dur, progress, imp, urg, extra = {}) =>
+  ({id, title, list, day, time, dur, progress, imp, urg, diff: 5, steps: [], plan: null, snooze: null, done: false, ...extra});
+const ordinary = () => [
+  task('lab', 'Finish lab report', 'Chemistry', 0, 18 * 60, 45, 30, .9, .6),
+  task('notes', 'Read course notes and prepare discussion questions', 'English', 0, 20 * 60, 30, 50, .5, .5),
+  task('stats', 'Statistics practice', 'Statistics', 1, null, 60, 0, .7, .5),
+  task('essay', 'Revise the essay introduction and check every citation against the style guide before peer review', 'English', 2, 17 * 60, 60, 10, .8, .3),
+  task('advisor', 'Email transfer advisor', 'Personal', 1, 12 * 60, 15, 0, .6, .4),
+  task('data', 'Clean survey data', 'Research', 4, null, 90, 20, .7, .2),
+  task('gym', 'Renew gym membership', 'Personal', 5, null, 15, 0, .2, .2),
+  task('books', 'Return library books', 'Personal', -1, null, 15, 0, .2, .3),
+  task('read', 'Find background reading', 'Research', null, null, 30, 0, .4, .1)
+];
+const SCENES = {
+  busy: {name: 'Busy day', tasks: ordinary, about: 'Several tasks are due today. The most pressing one stands out, and the rest stay quiet. A task due in a few hours can rank above a late one, as it does in the app.'},
+  late: {name: 'Falling behind', tasks: () => {
+    const late = {lab: [-3, null], notes: [-1, 1200], essay: [-12, 1020], books: [-6, null]};
+    return ordinary().map(t => late[t.id] ? {...t, day: late[t.id][0], time: late[t.id][1]} : t);
+  }, about: 'Several tasks are late. You still start with one, and the late total stays visible beside All tasks.'},
+  planned: {name: 'Planned session', tasks: () => ordinary().map(t => t.id === 'stats' ? {...t, plan: {start: at(0, 15), len: 60}} : t),
+    about: 'Statistics practice is planned for now, so it comes before the higher-ranked lab report. This follows what you chose, as the app’s planned reminders do.'},
+  steps: {name: 'Task with steps', tasks: () => [task('proposal', 'Submit research proposal', 'Research', 0, 19 * 60, 90, 0, 1, .9, {steps: [
+    {id: 'p1', title: 'Read submission requirements', dur: 15}, {id: 'p2', title: 'Draft the outline', dur: 30}, {id: 'p3', title: 'Write the proposal', dur: 45}
+  ].map(s => ({day: null, time: null, progress: 0, diff: 5, done: false, ...s}))}), ...ordinary()],
+    about: 'For a big task, only the next step stands out. Finish it and the following step takes its place.'},
+  quiet: {name: 'Quiet hours', tasks: ordinary, quiet: at(0, 16), about: 'Quiet hours stop reminders from interrupting you. If you open the Dashboard yourself, it still shows your next task.'},
+  unset: {name: 'No reminder times', tasks: ordinary, unset: true, about: 'Today, the app shows no regular reminders if you have no Availability set. The Dashboard only says “No Availability blocks today.” The redesign says what that means and where to fix it. Planned reminders still appear.'},
+  clear: {name: 'All done', tasks: () => [], about: 'There is nothing to do, so there are no empty cards or zero totals asking for attention.'}
+};
+
+let s, mode = 'new', toastTimer, tick;
+function reset(scene) {
+  clearTimeout(toastTimer); clearInterval(tick);
+  const {tasks, quiet = null, unset = false} = SCENES[scene];
+  s = {scene, tasks: tasks(), now: at(0, 15), quiet, unset, popup: true, shown: null, session: null, ending: null,
+    edit: {popup: false, dash: null}, drafts: {}, menu: null, all: false, by: 'list', focused: 80, oldOpen: null, oldOverdue: false, returning: null};
+  s.popup = canInterrupt(next());
+  toast(); render();
+}
+
+/* Shared rules */
+const find = id => s.tasks.find(t => t.id === id);
+const open = () => s.tasks.filter(t => !t.done);
+const step = t => t.steps.find(x => !x.done);
+const target = t => step(t) || t;
+const deadline = x => x.day == null ? Infinity : x.day * DAY + (x.time ?? DAY - 1);
+const due = t => [t, ...t.steps.filter(x => !x.done)].reduce((a, b) => deadline(b) < deadline(a) ? b : a);
+const isLate = t => deadline(due(t)) < s.now;
+// Mirrors TaskRanker: deadline urgency, reminder tier, then importance and urgency.
+function urgency(t) {
+  const hours = (deadline(due(t)) - s.now) / 60;
+  if (hours === Infinity) return t.urg;
+  if (hours < 0) return Math.max(t.urg, .7);
+  const points = [[0, 1], [2, .95], [24, .7], [72, .4], [168, .1]];
+  const i = points.findIndex((p, n) => n && hours <= p[0]);
+  if (i < 0) return Math.max(t.urg, .1);
+  const [a, x] = points[i - 1], [b, y] = points[i];
+  return Math.max(t.urg, x + (y - x) * (hours - a) / (b - a));
+}
+const tier = t => isLate(t) ? 2 : urgency(t) >= .85 ? 3 : urgency(t) >= .6 ? 2 : t.imp >= 1 / 3 || urgency(t) >= 1 / 3 ? 1 : 0;
+const score = t => t.imp * 60 + urgency(t) * 40;
+const ranked = () => open().sort((a, b) => tier(b) - tier(a) || score(b) - score(a) || a.id.localeCompare(b.id));
+const planNow = t => t.plan && t.plan.start <= s.now && s.now < t.plan.start + t.plan.len && !(t.snooze > s.now);
+const planLater = t => t.plan && t.plan.start > s.now;
+const waiting = t => planLater(t) || t.snooze > s.now;
+const available = () => ranked().filter(t => !waiting(t));
+// Both screens use this one choice.
+function next() {
+  if (s.session) return find(s.session.id);
+  if (s.ending) return find(s.ending.id);
+  return open().find(planNow) || (s.popup && available().find(t => t.id === s.shown)) ||
+    available().find(t => t.id === s.returning) || available()[0];
+}
+// Reminder hours only decide when to interrupt. They never change the next task.
+const canInterrupt = t => !!t && !s.session && !s.ending && (!!planNow(t) || t.id === s.returning || (!s.unset && !(s.quiet > s.now) && tier(t) > 0));
+
+/* Formatting */
+const date = day => new Date(TODAY.getFullYear(), TODAY.getMonth(), TODAY.getDate() + day);
+const clock = m => new Date(2026, 0, 1, 0, ((m % DAY) + DAY) % DAY).toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit'});
+const shortDay = day => day === 0 ? 'today' : day === 1 ? 'tomorrow' : date(day).toLocaleDateString('en-US', day > 1 && day < 7 ? {weekday: 'short'} : {month: 'short', day: 'numeric'});
+const when = m => (m < DAY ? '' : shortDay(Math.floor(m / DAY)).replace(/^t/, 'T') + ' ') + clock(m);
+function dueText(x) {
+  if (x.day == null) return 'No deadline';
+  if (x.day < 0) return `<span class="late">${-x.day} day${x.day === -1 ? '' : 's'} late</span>`;
+  const text = `Due ${shortDay(x.day)}${x.time == null ? '' : ', ' + clock(x.time)}`;
+  return deadline(x) < s.now ? `<span class="late">${text}</span>` : text;
+}
+const minutes = m => m < 60 ? `${m} min` : `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}`;
+const mmss = n => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
+const dot = t => `<i class="dot" style="--c:${LISTS[t.list]}" title="${t.list}"></i>`;
+const draftOf = t => s.drafts[t.id];
+function shown(t) { // Show edits before they are saved. Ranking uses only saved values.
+  const d = draftOf(t), x = target(t);
+  return d && d.target === x.id ? {...x, ...d} : x;
+}
+
+/* Later: a smaller version of the Smart Later search. */
+const GAPS = [[at(0, 16, 15), at(0, 17, 15)], [at(0, 19), at(0, 21, 30)], [at(1, 9), at(1, 12)], [at(2, 13), at(2, 17)]];
+function slots(t) {
+  const len = Math.ceil(shown(t).dur / 15) * 15, late = deadline(due(t)) < s.now;
+  const busy = open().filter(x => x !== t && x.plan).map(x => x.plan);
+  return GAPS.flatMap(([a, b]) => {
+    for (let p = Math.max(a, Math.ceil((s.now + 30) / 15) * 15); p + len <= b; p += 15) {
+      if (!late && p + len > deadline(due(t))) return [];
+      if (!busy.some(x => p < x.start + x.len + 5 && x.start - 5 < p + len)) return [{start: p, len}];
+    }
+    return [];
+  }).slice(0, 3);
+}
+
+/* Shared pieces */
+const button = (act, label, t, cls = '', extra = '') =>
+  `<button class="${cls}" data-act="${act}" ${t ? `data-id="${t.id}"` : ''} ${extra}>${label}</button>`;
+const CHEVRON = '<svg class="chevron" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+const check = t => button('done', '', t, 'check', `aria-label="Mark ${step(t) ? 'step ' : ''}done: ${target(t).title}" title="Mark ${step(t) ? 'step ' : ''}done"`);
+function heading(t, label) {
+  const x = shown(t), st = step(t), n = t.steps.indexOf(st) + 1;
+  const context = st ? `${t.title} · Step ${n} of ${t.steps.length}` : t.list;
+  const dueItem = st && x.day == null ? due(t) : x;
+  const facts = [planNow(t) ? `<span class="planned">Planned ${clock(t.plan.start)}–${clock(t.plan.start + t.plan.len)}</span>` : '',
+    st && dueItem === t ? dueText(t).replace('Due', 'Big task due') : dueText(dueItem), minutes(x.dur), x.progress ? `${x.progress}% done` : '',
+    tier(t) < 3 && !isLate(t) && !planNow(t) && t.imp >= 2 / 3 ? 'Important' : ''].filter(Boolean);
+  return `<div class="task">${check(t)}<p class="kicker">${dot(t)}<span>${context}</span></p><h2 id="${label}-title" tabindex="-1">${x.title}</h2>
+    <p class="meta" id="${label}-meta">${facts.join(' · ')}</p></div>`;
+}
+function editor(t, where, inRow) {
+  const x = shown(t), d = draftOf(t) || {imp: t.imp, urg: t.urg};
+  const wheel = (f, label, text) => `<span class="wheel" tabindex="0" role="spinbutton" data-field="${f}" data-id="${t.id}" data-where="${where}" aria-label="${label}" aria-valuetext="${text}" aria-valuenow="${x[f] ?? -1}">${text}</span>`;
+  const quadrants = [['Handle soon', .25, .8], ['Prioritize', .8, .8], ['Can wait', .25, .2], ['Make time', .8, .2]];
+  return `<div class="editor" data-editor="${t.id}"><div class="fields">
+      <div><span class="label">Deadline</span>${wheel('day', 'Date', x.day == null ? 'No date' : date(x.day).toLocaleDateString('en-US', {month: 'short', day: 'numeric'}))}
+        ${x.day == null ? '' : wheel('time', 'Time', x.time == null ? 'All day' : clock(x.time))}</div>
+      <div><span class="label">Duration</span>${wheel('dur', 'Duration', minutes(x.dur))}</div>
+      <div><span class="label">Difficulty</span>${wheel('diff', 'Difficulty', `${x.diff} / 10`)}</div>
+      <div><span class="label">Progress</span><input type="range" min="0" max="100" step="5" value="${x.progress}" data-field="progress" data-id="${t.id}" data-where="${where}" aria-label="Progress"><output>${x.progress}%</output></div></div>
+    <div><div class="map" role="group" aria-label="Priority">${quadrants.map(([n, i, u]) => `<button data-act="map" data-id="${t.id}" data-where="${where}" data-i="${i}" data-u="${u}">${n}</button>`).join('')}
+      <i style="left:${d.imp * 100}%;top:${100 - d.urg * 100}%"></i></div><p class="axis"><span>Urgency ↑</span><span>Importance →</span></p></div>
+    ${inRow ? `<div class="save">${saveButtons(t, where)}</div>` : ''}</div>`;
+}
+// Save stays plain, so Start is the only highlighted action.
+const saveButtons = (t, where) => button('cancel', 'Cancel', t, 'plain', `data-where="${where}"`) + button('save', 'Save', t, '', `data-where="${where}"`);
+function later(t, where) {
+  const options = slots(t), first = options[0];
+  return `<span class="split">${first ? button('later', `Later · ${when(first.start)}`, t, '', `data-start="${first.start}"`) : ''}
+    ${button('menu', first ? CHEVRON : 'Later…', t, '', `data-where="${where}" aria-label="More times" aria-expanded="${s.menu === where}"`)}</span>`;
+}
+function laterMenu(t, where) {
+  if (s.menu !== where) return '';
+  const free = slots(t).map(o => button('later', when(o.start), t, '', `data-start="${o.start}"`)).join('');
+  return `<div class="menu" id="${where}-menu"><span>${free ? 'Free times' : 'No free time before the deadline.'}</span>${free}${button('snooze', 'In 15 min', t)}</div>`;
+}
+function working(where) {
+  const t = find((s.session || s.ending).id);
+  if (s.ending) return `<div class="end"><label>How much is done?<input type="range" min="0" max="100" step="5" value="${s.ending.progress}" data-end aria-label="Progress"><output>${s.ending.progress}%</output></label>
+    ${button('finish', 'Save', t, 'primary', `data-where="${where}"`)}</div>`;
+  return `<div class="acts"><div class="timer" data-timer>${mmss(s.session.left)}</div>
+    <div>${button('stop', 'Stop', t)}${button('pause', s.session.running ? 'Pause' : 'Resume', t, 'primary')}</div></div>`;
+}
+function decision(t, where) {
+  const editing = where === 'popup' ? s.edit.popup : s.edit.dash === t.id;
+  return `${editing ? editor(t, where) : ''}<div class="acts"><div>${editing ? saveButtons(t, where) : button('edit', 'Edit', t, 'plain', `data-where="${where}"`)}
+    ${where === 'popup' && !planNow(t) && !editing && available().length > 1 ? button('shuffle', 'Shuffle', t, 'plain') : ''}</div>
+    <div>${later(t, where)}${button('start', step(t) ? 'Start step' : 'Start', t, 'primary')}</div></div>${laterMenu(t, where)}`;
+}
+function row(t) {
+  const x = shown(t), editing = s.edit.dash === t.id;
+  const plan = planLater(t) ? `<span class="planned">Planned ${when(t.plan.start)}</span>` : t.snooze > s.now ? `<span class="planned">Back at ${clock(t.snooze)}</span>` : '';
+  const when_ = [dueText(step(t) && x.day == null ? due(t) : x), plan].filter(Boolean).join(' · ');
+  return `<div><div class="row">${check(t)}<button class="name" data-act="edit" data-id="${t.id}" data-where="dash" aria-expanded="${editing}" title="${x.title}">${dot(t)}<span>${x.title}</span></button>
+    <span class="meta">${draftOf(t) && !editing ? 'Unsaved · ' : ''}${when_}</span>
+    ${button('start', '<svg viewBox="0 0 12 14" aria-hidden="true"><path d="M2 1.5v11l9-5.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>', t, 'play', `aria-label="Start ${x.title}" title="Start"`)}</div>
+    ${editing ? `<div class="row-editor">${editor(t, 'dash', true)}</div>` : ''}</div>`;
+}
+
+/* Redesign */
+function status() {
+  if (s.unset) return `<span>Regular reminders won’t appear until you choose times. ${button('noop', 'Choose times', null, 'plain')}</span>`;
+  return s.quiet > s.now ? `<span>Reminders resume at ${clock(s.quiet)}</span>` : '';
+}
+function newReminder(t) {
+  if (s.session || s.ending) return `<div class="popup surface focus" id="companion">${heading(t, 'popup')}${working('popup')}</div>`;
+  if (s.popup && t) return `<section class="popup surface focus" id="popup" aria-labelledby="popup-title">${heading(t, 'popup')}${decision(t, 'popup')}</section>`;
+  return quietNote(t);
+}
+function quietNote(t) {
+  const back = open().filter(waiting).map(x => ({x, time: Math.max(planLater(x) ? x.plan.start : 0, x.snooze > s.now ? x.snooze : 0)})).sort((a, b) => a.time - b.time)[0];
+  const text = !open().length ? 'No reminders. Everything is done.' : s.unset ? 'No regular reminders, because no times are set.'
+    : s.quiet > s.now ? `No regular reminders until ${clock(s.quiet)}.` : 'No reminder is open.';
+  return `<div class="quiet-note" id="no-popup"><p>${text}</p><div class="demo">
+    ${canInterrupt(t) ? button('show', 'Show the next reminder') : ''}
+    ${back ? button('skip', `Skip to ${when(back.time)}`, back.x, '', `data-time="${back.time}"`) : s.quiet > s.now && open().length ? button('skip', `Skip to ${clock(s.quiet)}`, null, '', `data-time="${s.quiet}"`) : ''}</div></div>`;
+}
+function newDashboard(t) {
+  const bar = `<div class="toolbar"><strong>TaskReminder</strong><span class="tabs"><b>Dashboard</b><span>Achievements</span><span>Settings</span></span><span class="tabs">Calendar</span></div>`;
+  const stat = `<span>Focused today · ${minutes(s.focused)}</span>`;
+  if (!t) return `${bar}<div class="dash"><div class="caught" id="caught"><h2>You’re all caught up</h2><p class="meta">New tasks from Apple Reminders will appear here.</p></div><div class="foot"><span></span>${stat}</div></div>`;
+  const rest = available().filter(x => x !== t).slice(0, 3);
+  const today = open().filter(x => x !== t && planLater(x) && x.plan.start < DAY).sort((a, b) => a.plan.start - b.plan.start);
+  const shownAbove = new Set([t, ...rest, ...today]);
+  const late = open().filter(isLate).length, label = s.session || s.ending ? 'Working on' : 'Now';
+  const block = (title, rows, id) => rows.length ? `<section id="${id}"><div class="label-row"><h3>${title}</h3></div><div class="rows">${rows.map(row).join('')}</div></section>` : '';
+  return `${bar}<div class="dash"><section aria-labelledby="dash-title"><div class="label-row"><h3 id="now-label">${label}</h3><span class="meta" id="status">${status()}</span></div>
+    <div class="now focus" id="now">${heading(t, 'dash')}${s.session || s.ending ? working('dash') : decision(t, 'dash')}</div></section>
+    ${block('Next', rest, 'next')}${block('Later today', today, 'later-today')}
+    <div class="foot">${button('all', `${s.all ? 'Hide other tasks' : `All tasks · ${open().length}`}${late ? ` <span class="late">· ${late} late</span>` : ''}`, null, 'plain', `id="all-toggle" aria-expanded="${s.all}"`)}${stat}</div>
+    ${s.all ? allTasks(open().filter(x => !shownAbove.has(x))) : ''}</div>`;
+}
+function allTasks(tasks) {
+  const groups = s.by === 'list' ? Object.keys(LISTS).map(n => [n, tasks.filter(t => t.list === n)])
+    : [['Late', tasks.filter(isLate)], ['Next 7 days', tasks.filter(t => !isLate(t) && due(t).day != null && due(t).day < 7)],
+      ['Later', tasks.filter(t => due(t).day >= 7)], ['No deadline', tasks.filter(t => due(t).day == null)]];
+  return `<section id="all"><div class="label-row"><h3>Other tasks</h3><span class="seg" role="group" aria-label="Group by">
+    ${[['list', 'List'], ['due', 'Deadline']].map(([v, n]) => button('by', n, null, '', `data-v="${v}" aria-pressed="${s.by === v}"`)).join('')}</span></div>
+    ${tasks.length ? groups.filter(g => g[1].length).map(([n, ts]) => `<div class="list-head">${n}</div><div class="rows">${ts.sort((a, b) => deadline(due(a)) - deadline(due(b))).map(row).join('')}</div>`).join('') : '<p class="meta">All your tasks are shown above.</p>'}</section>`;
+}
+
+/* Current app, simplified. Start, Later, Shuffle and opening rows work; the fields are display-only. */
+const h24 = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+function oldReminder(t) {
+  if (s.session || s.ending || !s.popup || !t) return newReminder(t);
+  const x = target(t), quadrant = t.urg > .5 ? (t.imp > .5 ? 'Prioritize' : 'Handle soon') : t.imp > .5 ? 'Make time' : 'Can wait';
+  const box = text => `<span class="pill">${text}</span>`;
+  return `<section class="popup surface focus" id="popup"><p class="kicker">TaskReminder${step(t) ? ` · ${t.title}` : ''}</p>
+    <div class="old-title"><h2 id="popup-title">${x.title}</h2><span class="pill">${dueText(due(t))}</span></div>
+    <div class="editor"><div class="fields"><div><span class="label">Deadline</span>${box(x.day == null ? 'No date' : date(x.day).toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric'}))}${box(x.time == null ? 'All day' : h24(x.time))}</div>
+      <div><span class="label">Duration</span>${box(minutes(x.dur))}<span class="meta">Difficulty</span>${box(`${x.diff} / 10`)}</div>
+      <div><span class="label">Progress</span>${box('−')}<input type="range" value="${x.progress}" disabled aria-label="Progress">${box('+')}<strong>${x.progress}%</strong></div></div>
+      <div class="meta"><div class="acts"><span>Priority</span><strong>${t.imp >= 2 / 3 ? 'High' : 'Medium'}</strong></div>
+        <div class="map" aria-label="Priority map: ${quadrant}">${['Handle soon', 'Prioritize', 'Can wait', 'Make time'].map(n => `<button disabled>${n}</button>`).join('')}<i style="left:${t.imp * 100}%;top:${100 - t.urg * 100}%"></i></div>
+        <p>${t.imp >= 2 / 3 ? 'Important' : 'Meaningful'} · ${urgency(t) >= .85 ? 'Urgent' : 'Soon'}</p><p>Must Do · ${['Passive', 'Nudge', 'Focus', 'Critical'][tier(t)]}</p></div></div>
+    <div class="acts"><div>${planNow(t) ? '' : button('shuffle', 'Shuffle', t, 'plain')}${later(t, 'popup')}</div>
+      <div><button disabled>${step(t) ? 'Step done' : 'Save progress'}</button>${button('start', step(t) ? 'Start step' : 'Start', t, 'primary')}</div></div>${laterMenu(t, 'popup')}</section>`;
+}
+function oldDashboard() {
+  const oldRow = (t, where) => { const x = due(t), key = where + t.id; return `<div class="old-row"><button data-act="old-open" data-v="${key}" aria-expanded="${s.oldOpen === key}"><span><span class="t">${t.title}</span>
+      <span class="meta">${x.day == null ? 'No date' : date(x.day).toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric'})}${x.time == null || where === 'due' ? '' : ' at ' + clock(x.time)} · ${minutes(t.dur)} · ${t.progress}%</span></span>${CHEVRON}</button>
+      ${s.oldOpen === key ? `<div>${button('start', 'Start', t, 'plain')}</div>` : ''}</div>`; };
+  const group = (name, ts, where) => ts.length ? `<div class="card"><div class="acts"><strong>${name}</strong><span class="meta">${ts.length} task${ts.length === 1 && where === 'due' ? '' : 's'}${where === 'due' ? '' : ` · ${s.unset || s.quiet > s.now ? 0 : ts.length} eligible`}</span></div>${ts.map(t => oldRow(t, where)).join('')}</div>` : '';
+  const all = ranked(), over = all.filter(isLate);
+  const soon = all.filter(t => !isLate(t) && due(t).day != null && due(t).day <= 3), names = Object.keys(LISTS);
+  const days = [0, 1, 2, 3].map(d => [d, soon.filter(t => due(t).day === d)]).filter(([, ts]) => ts.length);
+  const off = s.unset || s.quiet > s.now;
+  const groups = (ts, where) => names.map(n => group(n, ts.filter(t => t.list === n), where)).join('');
+  return `<div class="toolbar"><strong>TaskReminder</strong><span class="tabs"><b>Dashboard</b><span>Achievements</span><span>Settings</span></span><span class="tabs"><span>Calendar</span><span>Deadlines</span></span></div>
+    <div class="old"><div><div class="cards">
+      <div class="card"><strong>Current Availability</strong><p>${off ? 'No Task Types are eligible right now.' : names.join(' • ')}</p></div>
+      <div class="card"><strong>Today’s Blocks</strong><p>${s.unset ? 'No Availability blocks today.' : `${s.quiet ? '4:00' : '9:00'} ${s.quiet ? 'PM' : 'AM'}–9:30 PM ${names.join(', ')}`}</p></div>
+      <div class="card"><span class="meta">Focus today</span><span class="big">${minutes(s.focused)}</span></div><div class="card"><span class="meta">Focus this week</span><span class="big">${minutes(s.focused + 300)}</span></div></div>
+      <div class="label-row"><strong>All Tasks by Task Type</strong><span class="meta">${all.length} tasks · 0 small to-dos</span></div><div class="cards">${groups(all, 'list')}</div></div>
+      <div><strong>Upcoming Deadlines</strong><div class="meta">3 days · 5 days · Custom</div><p class="meta">Through a date…</p>
+      ${over.length ? `<div class="card">${button('old-overdue', `<span class="late">Overdue · ${over.length} ${CHEVRON}</span>`, null, 'plain', `aria-expanded="${s.oldOverdue}"`)}${s.oldOverdue ? groups(over, 'due') : ''}</div>` : ''}
+      ${days.map(([d, ts]) => `<p class="meta">${shortDay(d).replace(/^t/, 'T')}</p>${groups(ts, 'due')}`).join('') || '<p class="meta">No upcoming deadlines.</p>'}</div></div>`;
+}
+
+/* Rendering keeps keyboard focus on the same control. */
+const focusKey = el => !el || el === document.body ? '' : ['act', 'id', 'field', 'where', 'v', 'i', 'u', 'start'].map(k => el.dataset[k] ?? '').join('|');
+function render() {
+  const key = focusKey(document.activeElement), region = document.activeElement?.closest('#reminder,#dashboard')?.id;
+  if (!next()) s.popup = false;
+  const t = next();
+  document.getElementById('clock').textContent = `${date(Math.floor(s.now / DAY)).toLocaleDateString('en-US', {weekday: 'long'})} ${clock(s.now)}`;
+  document.getElementById('reminder').innerHTML = mode === 'new' ? newReminder(t) : oldReminder(t);
+  document.getElementById('dashboard').innerHTML = mode === 'new' ? newDashboard(t) : oldDashboard();
+  document.getElementById('about').textContent = SCENES[s.scene].about;
+  document.querySelectorAll('[data-act=mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === mode));
+  document.querySelectorAll('[data-act=scene]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === s.scene));
+  if (key.replace(/\|/g, '')) ([...document.querySelectorAll(`${region ? '#' + region : 'main'} [data-act],${region ? '#' + region : 'main'} [data-field]`)]
+    .find(el => focusKey(el) === key && !el.disabled) ||
+    // If the control is gone, focus the title so pressing Enter again does nothing.
+    document.querySelector(region === 'reminder' ? '#popup-title' : '#dash-title'))?.focus({preventScroll: true});
+}
+function toast(title, detail, undo) {
+  const el = document.getElementById('toast'); clearTimeout(toastTimer);
+  el.hidden = !title; el.innerHTML = title ? `<div><strong>${title}</strong><span>${detail}</span></div>${undo ? '<button id="undo">Undo</button>' : ''}` : '';
+  if (!title) return;
+  if (undo) el.querySelector('#undo').onclick = () => { undo(); toast(); render(); };
+  const wait = () => { clearTimeout(toastTimer); toastTimer = setTimeout(() => toast(), 8000); };
+  el.onmouseenter = el.onfocusin = () => clearTimeout(toastTimer); el.onmouseleave = el.onfocusout = wait; wait();
+}
+
+/* Actions */
+function draft(t) {
+  const x = target(t);
+  if (s.drafts[t.id]?.target !== x.id) s.drafts[t.id] = {target: x.id, day: x.day, time: x.time, dur: x.dur, diff: x.diff, progress: x.progress, imp: t.imp, urg: t.urg};
+  return s.drafts[t.id];
+}
+function commit(t) {
+  const d = s.drafts[t.id]; if (!d) return;
+  const {target: id, imp, urg, ...fields} = d, x = [t, ...t.steps].find(x => x.id === id);
+  if (x) Object.assign(x, fields);
+  Object.assign(t, {imp, urg}); delete s.drafts[t.id];
+}
+function closeEditors(t) { if (s.edit.dash === t.id) s.edit.dash = null; if (next() === t) s.edit.popup = false; }
+function adjust(field, t, n) {
+  const d = draft(t);
+  if (field === 'day') { if (d.day == null) d.day = 0; else d.day = clamp(d.day + n, -60, 60); }
+  if (field === 'time') d.time = d.time == null ? 17 * 60 : clamp(d.time + n * 15, 0, DAY - 15);
+  if (field === 'dur') d.dur = clamp(d.dur + n * 5, 5, 240);
+  if (field === 'diff') d.diff = clamp(d.diff + n, 1, 10);
+  render();
+}
+function endTimer() { clearInterval(tick); tick = null; }
+function runTimer() {
+  endTimer();
+  tick = setInterval(() => {
+    if (!s.session?.running) return;
+    s.session.left = Math.max(0, s.session.left - 1);
+    document.querySelectorAll('[data-timer]').forEach(el => { el.textContent = mmss(s.session.left); });
+    if (!s.session.left) { s.session.running = false; render(); }
+  }, 1000);
+}
+const ACTIONS = {
+  mode: b => { mode = b.dataset.v; s.menu = null; },
+  scene: b => reset(b.dataset.v),
+  edit: (b, t) => {
+    toast();
+    if (b.dataset.where === 'popup') s.edit.popup = true;
+    else s.edit.dash = s.edit.dash === t.id ? null : t.id;
+  },
+  save: (b, t) => { closeEditors(t); s.shown = s.popup ? t.id : null; commit(t); },
+  cancel: (b, t) => { delete s.drafts[t.id]; closeEditors(t); },
+  map: (b, t) => Object.assign(draft(t), {imp: +b.dataset.i, urg: +b.dataset.u}),
+  menu: b => { s.menu = s.menu === b.dataset.where ? null : b.dataset.where; },
+  shuffle: (b, t) => {
+    const pool = available(); s.shown = pool[(pool.indexOf(t) + 1) % pool.length].id;
+    s.edit.popup = false; s.menu = null; toast();
+  },
+  start: (b, t) => {
+    if (s.session?.id === t.id) return;
+    if (s.session) settle();
+    closeEditors(t); commit(t);
+    const left = planNow(t) ? t.plan.len * 60 : target(t).dur * 60;
+    Object.assign(s, {session: {id: t.id, left, total: left, running: true}, ending: null, popup: false, menu: null, returning: null, shown: null});
+    t.snooze = null; toast(); runTimer();
+  },
+  pause: () => { s.session.running = !s.session.running; },
+  stop: (b, t) => { s.ending = {id: t.id, progress: target(t).progress}; settle(); },
+  finish: (b, t) => {
+    target(t).progress = s.ending.progress; const done = s.ending.progress === 100;
+    s.ending = null; if (done) complete(t);
+  },
+  later: (b, t) => {
+    const before = {plan: clone(t.plan), snooze: t.snooze, popup: s.popup, shown: s.shown, returning: s.returning}, wasNext = next() === t;
+    closeEditors(t); commit(t);
+    t.plan = {start: +b.dataset.start, len: Math.ceil(target(t).dur / 15) * 15}; t.snooze = null;
+    if (wasNext) s.popup = false; s.menu = s.shown = s.returning = null;
+    toast(`Planned for ${when(t.plan.start)}`, target(t).title, () => {
+      t.plan = before.plan; t.snooze = before.snooze; s.returning = before.returning;
+      if (!s.session) { s.popup = before.popup; s.shown = wasNext ? t.id : before.shown; }
+    });
+  },
+  snooze: (b, t) => {
+    const before = {snooze: t.snooze, popup: s.popup, shown: s.shown}, wasNext = next() === t;
+    closeEditors(t); commit(t); t.snooze = s.now + 15;
+    if (wasNext) s.popup = false; s.menu = s.shown = null;
+    toast(`Back at ${clock(t.snooze)}`, target(t).title, () => {
+      t.snooze = before.snooze; if (!s.session) { s.popup = before.popup; s.shown = wasNext ? t.id : before.shown; }
+    });
+  },
+  done: (b, t) => complete(t),
+  show: () => { s.popup = true; s.shown = null; },
+  skip: (b, t) => {
+    s.now = +b.dataset.time; s.popup = false; s.shown = null; s.returning = t?.id ?? null;
+    s.popup = canInterrupt(next()); toast();
+  },
+  all: () => { s.all = !s.all; },
+  by: b => { s.by = b.dataset.v; },
+  noop: () => toast('This would open Calendar', 'You’d choose when reminders can appear.'),
+  'old-open': b => { s.oldOpen = s.oldOpen === b.dataset.v ? null : b.dataset.v; },
+  'old-overdue': () => { s.oldOverdue = !s.oldOverdue; }
+};
+function settle() { // Time worked is kept, whatever ends the session.
+  s.focused += Math.floor((s.session.total - s.session.left) / 60); s.session = null; endTimer();
+}
+function complete(t) {
+  closeEditors(t); commit(t);
+  const x = target(t), before = {progress: x.progress, plan: clone(t.plan), popup: s.popup, shown: s.shown, returning: s.returning};
+  const session = s.session?.id === t.id ? {...s.session, running: false} : null, wasNext = next() === t, focused = s.focused;
+  if (session) settle();
+  if (s.ending?.id === t.id) s.ending = null;
+  x.done = true; x.progress = 100;
+  if (x === t) t.plan = null;
+  if (wasNext) { s.popup = false; s.shown = s.returning = null; s.menu = null; }
+  toast(x === t ? 'Done' : 'Step done', x.title, () => {
+    x.done = false; x.progress = before.progress; t.plan = before.plan;
+    if (session && !s.session) { s.session = session; s.focused = focused; runTimer(); }
+    else if (!s.session && wasNext) { s.popup = before.popup; s.shown = t.id; s.returning = before.returning; }
+  });
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  ACTIONS[b.dataset.act](b, b.dataset.id ? find(b.dataset.id) : null); render();
+});
+document.addEventListener('input', e => {
+  const el = e.target;
+  if (el.matches('[data-end]')) s.ending.progress = +el.value;
+  else if (el.matches('[data-field=progress]')) draft(find(el.dataset.id)).progress = +el.value;
+  else return;
+  el.parentElement.querySelector('output').textContent = el.value + '%';
+});
+document.addEventListener('change', e => { if (e.target.matches('[data-field=progress],[data-end]')) render(); });
+let scrolled = 0;
+document.addEventListener('wheel', e => {
+  const el = e.target.closest?.('.wheel'); if (!el) return;
+  e.preventDefault(); scrolled += e.deltaY;
+  if (Math.abs(scrolled) < 30) return;
+  const n = scrolled < 0 ? 1 : -1; scrolled = 0;
+  adjust(el.dataset.field, find(el.dataset.id), n);
+}, {passive: false});
+document.addEventListener('keydown', e => {
+  const el = e.target.closest?.('.wheel'), n = {ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1}[e.key];
+  if (el && n) { e.preventDefault(); adjust(el.dataset.field, find(el.dataset.id), n); }
+  if (e.key === 'Escape' && s.menu) { s.menu = null; render(); }
+});
+document.getElementById('scenes').insertAdjacentHTML('beforeend',
+  Object.entries(SCENES).map(([v, x]) => `<button id="scene-${v}" data-act="scene" data-v="${v}">${x.name}</button>`).join(''));
+reset('busy');
+</script>
+</html>
