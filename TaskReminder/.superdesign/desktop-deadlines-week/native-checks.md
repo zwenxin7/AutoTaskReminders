@@ -4,7 +4,7 @@ The native implementation is in `Dashboard/EdgeDeadlineRules.swift`, `EdgeDeadli
 
 The panel observes the same `ReminderSyncEngine.planningTasks`, `ListThemeStore` and `AppHealthState` as the existing app. Start resolves the latest task by ID and calls `TaskScheduler.startTask`, which owns the existing focus popup, sessions and timer. The panel owns only presentation state. Dashboard, Calendar, menu-bar actions, sync callbacks and installed application state were not replaced.
 
-The seven-day window is today through six calendar days later, including timed deadlines earlier today. Older overdue and undated tasks remain accessible through the existing app. All-day tasks do not invent a due time. Completed tasks leave the list. Parent/step rows follow the existing planning snapshot; rows are deduplicated by task ID.
+The list covers three past days, today and six upcoming days, as described in [Today-centered layout](#today-centered-layout). Undated tasks appear only after they are finished. All-day tasks do not invent a due time. Parent/step rows follow the existing planning snapshot; rows are deduplicated by task ID.
 
 ## Source checks
 
@@ -18,7 +18,7 @@ The seven-day window is today through six calendar days later, including timed d
 
 1. Open the existing TaskReminder Swift package and run its macOS target from source. After startup reaches running state, check a left-center handle on every attached display. No browser prototype server is involved.
 2. Hover a handle: the shared drawer should reveal without raising Dashboard or interrupting typing in another app. Leave it to collapse. Click the handle to use its keyboard controls; Escape closes the drawer.
-3. Verify seven equal collapsed day cells, three rows per populated day and blank space under short/empty days. Hover a crowded day for 0.5 s to expand. Leave the day to collapse after the 0.12 s boundary buffer with a 0.26 s height animation (expansion uses 0.34 s). Check fast entry/exit, scrolling, and keyboard date activation. Reduced Motion should avoid animation.
+3. Verify that Today is centered, the other collapsed days are equal in height, and they show up to three rows with blank space under short/empty days. Hover a crowded day for 0.5 s to expand. Leave the day to collapse after the 0.12 s boundary buffer with a 0.26 s height animation (expansion uses 0.34 s). Check fast entry/exit, scrolling, and keyboard date activation. Reduced Motion should avoid animation.
 4. Change a real task's progress/deadline through existing app controls or Reminders. After its normal save/sync, confirm matching data in Dashboard and the edge grid. Check completion, deletion, offline/pending/error and reconnect states. An earlier-today timed task should remain in today's cell.
 5. Start a task from the edge row. The existing focus popup should open; repeat the action for an existing session and verify it reuses that session. Pause/end/save in the existing popup. Confirm progress and completion return through existing sync. No second timer should appear in the edge drawer.
 6. Check ordinary Spaces, another application's full-screen Space and Split View while typing in that application. Repeat on each physical monitor, including a monitor with a negative/vertical coordinate origin if available. Move between handles, disconnect an active display, and verify the single drawer remains reachable and correctly positioned.
@@ -33,3 +33,21 @@ The selected visual direction uses `.ultraThinMaterial` with a solid system-surf
 Detail pass: today’s accent is confined to the date gutter; empty days retain equal blank space and accessible date/empty context, and a 44 pt time column aligns deadline values beside Start. Task titles are 11.5 pt. A faint inner-edge highlight sharpens the material boundary; collapse is 0.26 s versus 0.34 s expansion. The focused 13-test suite passed again and narrow light/dark fixtures were inspected. Verify real material, pointer exit/re-entry during animation, and localized time readability in Xcode.
 
 The collapsed entry now uses a calendar glyph and blue grip on a 20 × 68 pt material tab, within a 22 × 88 pt passive window. Native light/dark tab fixtures were rendered; all 13 focused tests pass. In Xcode, check visibility over a white page, dark editor and wallpaper; hover entry/exit, keyboard activation and the narrow target next to another app’s sidebar. Verify system Reduce Transparency / Reduce Motion and that typing in the foreground app remains uninterrupted. No idle animation or new attention timer was added.
+
+## Today-centered layout
+
+The sections above record earlier checks. This section describes the current Deadlines tab.
+
+- **Finished tasks** appear on the day they were finished, whatever their deadline. The date comes from Apple Reminders, through `ReminderSyncEngine.recentlyCompletedTasks`. It isn't saved separately. Completions waiting to sync stay visible, and reopened tasks disappear right away.
+- **Late tasks** move to the top of Today at midnight after their due date, in the app's priority order. They stay there until they are finished or their deadline changes. Planned time includes daily plan sessions, long-term sessions and planned steps.
+- **Upcoming tasks** appear on their due date, up to six days ahead. Timed tasks due earlier today stay in Today's normal list until midnight.
+- **Layout:** all seven visible days are equal when Today has few tasks. Today then grows, and the other six shrink to at least 85 pt each. Finished tasks are hidden first. Unfinished tasks in Today are never hidden.
+- **Lists:** finished and unfinished tasks both come from every Apple Reminders list. `syncedListIDs` is saved but currently unused.
+
+Check in Xcode:
+
+1. Open the panel on a tall and a short display. Today should be centered, or start at its first task if it doesn't fit. Scroll down for days four to six.
+2. Finish a task due today, a late task, a task due later and a task with no deadline. Each should appear once in Today with a checkmark. Check again after midnight.
+3. Finish and reopen a task on iPhone. Finish a task that repeats in Apple Reminders and check both the finished task and the next one. Check that reordering finished steps keeps their dates.
+4. Plan a late task with Later. Its row should show the new time without changing its deadline. Hover for the full details.
+5. Fill Today past its limit. Hover and the date button should show the hidden finished tasks. Check VoiceOver, Reduce Motion and Reduce Transparency.

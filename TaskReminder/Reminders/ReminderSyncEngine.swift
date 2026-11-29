@@ -106,7 +106,8 @@ class ReminderSyncEngine: ObservableObject {
     static let shared = ReminderSyncEngine(recurringTasks: .shared)
     
     @Published var allTasks: [TaskItem] = []
-    /// Read-only history for analytics. Completed reminders never re-enter the active task queue.
+    /// Read-only history for analytics and the edge panel, including completions waiting to sync.
+    /// Completed reminders never re-enter the active task queue.
     @Published private(set) var recentlyCompletedTasks: [TaskItem] = []
     @Published private(set) var completedHierarchyTasks: [TaskItem] = []
     var topLevelTasks: [TaskItem] { TaskHierarchyRules.grouped(allTasks, completed: completedHierarchyTasks) }
@@ -384,10 +385,7 @@ class ReminderSyncEngine: ObservableObject {
                     let completed = try await hierarchyService.fetchCompletedHierarchyReminders()
                         .map { mapToTaskItem($0) }.filter(\.isCompleted)
                     let pending = completedHierarchyTasks.filter { task in
-                        guard let record = try? syncOperationStore.fetch(coalescingKey: SyncOperationKey.reminderState(task.reminderID)),
-                              case .reminderState(let payload) = record.payload,
-                              case .set(isCompleted: true, _) = payload.completion else { return false }
-                        return !completed.contains { $0.id == task.id }
+                        hasPendingCompletion(task.reminderID) && !completed.contains { $0.id == task.id }
                     }
                     completedHierarchyTasks = completed + pending
                 } catch {
@@ -933,6 +931,7 @@ class ReminderSyncEngine: ObservableObject {
         // Keep the store flat; grouped steps are rebuilt from current relationships.
         var updatedTask = updatedTask
         updatedTask.steps = []
+        updateRecentCompletion(for: updatedTask)
         var updatedTasks = allTasks.filter { $0.id != updatedTask.id }
         if !updatedTask.isCompleted {
             updatedTasks.append(updatedTask)
@@ -940,6 +939,28 @@ class ReminderSyncEngine: ObservableObject {
         allTasks = updatedTasks
         completedHierarchyTasks.removeAll { $0.id == updatedTask.id }
         if updatedTask.isCompleted && updatedTask.hierarchy != nil { completedHierarchyTasks.append(updatedTask) }
+    }
+
+    /// Call before updating `allTasks`. Reordering also publishes finished steps, so only a task
+    /// that was unfinished gets a new completion date.
+    private func updateRecentCompletion(for task: TaskItem) {
+        guard task.isCompleted else {
+            if recentlyCompletedTasks.contains(where: { $0.id == task.id }) {
+                recentlyCompletedTasks.removeAll { $0.id == task.id }
+            }
+            return
+        }
+        guard allTasks.contains(where: { $0.id == task.id }) else { return }
+        var completed = task
+        completed.completedAt = task.lastModifiedAt
+        recentlyCompletedTasks = recentlyCompletedTasks.filter { $0.id != task.id } + [completed]
+    }
+
+    private func hasPendingCompletion(_ reminderID: String) -> Bool {
+        guard let record = try? syncOperationStore.fetch(coalescingKey: SyncOperationKey.reminderState(reminderID)),
+              case .reminderState(let payload) = record.payload,
+              case .set(isCompleted: true, _) = payload.completion else { return false }
+        return true
     }
 
     private func overlayPendingState(on snapshot: ReminderSnapshot) -> ReminderSnapshot {
@@ -1185,17 +1206,26 @@ class ReminderSyncEngine: ObservableObject {
         let calendar = Calendar.current
         let end = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: Date())) ?? Date()
         let start = calendar.date(byAdding: .day, value: -8, to: end) ?? Date().addingTimeInterval(-8 * 86400)
-        guard let reminders = try? await reminderService.fetchCompletedReminders(
-            starting: start,
-            ending: end
-        ) else { return [] }
+        let reminders: [ReminderSnapshot]
+        do {
+            reminders = try await reminderService.fetchCompletedReminders(starting: start, ending: end)
+        } catch {
+            return ["Recently completed tasks could not be refreshed: \(error.localizedDescription)"]
+        }
 
-        recentlyCompletedTasks = reminders.map {
-            TaskItem(
+        // Keep changes that haven't reached Apple Reminders: hide reopened tasks and keep completed ones.
+        let fetched = reminders.filter { overlayPendingState(on: $0).isCompleted }.map {
+            var task = TaskItem(
                 id: $0.id, title: $0.title, reminderID: $0.id, isCompleted: true,
                 reminderListIdentifier: $0.listIdentifier, reminderListName: $0.listName,
                 hierarchy: $0.hierarchy
             )
+            task.completedAt = $0.completionDate
+            return task
+        }
+        let fetchedIDs = Set(fetched.map(\.id))
+        recentlyCompletedTasks = fetched + recentlyCompletedTasks.filter {
+            !fetchedIDs.contains($0.id) && hasPendingCompletion($0.reminderID)
         }
 
         var transferRecoveryErrors: [String] = []

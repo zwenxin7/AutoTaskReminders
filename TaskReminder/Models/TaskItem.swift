@@ -92,6 +92,8 @@ struct TaskItem: Identifiable, Codable, Equatable {
     var hierarchy: TaskHierarchyMetadata?
     /// A presentation projection; relationships are persisted in each reminder's notes.
     var steps: [TaskItem] = []
+    /// Set only on recently completed tasks. Apple Reminders stores the date, so it isn't saved here.
+    var completedAt: Date?
     
     init(
         id: String,

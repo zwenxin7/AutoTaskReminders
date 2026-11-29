@@ -138,6 +138,47 @@ final class TaskHierarchyIntegrationTests: XCTestCase {
         XCTAssertEqual(ids, ["parent", "a", "b"])
     }
 
+    func testFinishedTasksShowImmediatelySurviveFailedSyncAndKeepTheirDateWhenReordered() async throws {
+        let service = HierarchyReminderService()
+        await service.seed([snapshot("parent", title: "Project"), snapshot("a", title: "First"),
+                            snapshot("b", title: "Second"), snapshot("single", title: "Standalone")])
+        let (engine, _, reconciler) = try await makeEngine(service)
+        defer { reconciler.stop() }
+        _ = await engine.sync()
+        XCTAssertTrue(engine.attachStep("a", to: "parent"))
+        XCTAssertTrue(engine.attachStep("b", to: "parent"))
+        _ = await engine.sync()
+
+        await service.setFailing(true)
+        let before = Date()
+        XCTAssertTrue(engine.completeTask(try XCTUnwrap(engine.task(withID: "single"))))
+        let finished = try XCTUnwrap(engine.recentlyCompletedTasks.first { $0.id == "single" }?.completedAt)
+        XCTAssertGreaterThanOrEqual(finished, before)
+        _ = await engine.sync()
+        XCTAssertEqual(engine.recentlyCompletedTasks.filter { $0.id == "single" }.map(\.completedAt), [finished],
+                       "A completion that is waiting to sync must stay visible")
+        XCTAssertNil(engine.task(withID: "single"))
+
+        await service.setFailing(false)
+        XCTAssertTrue(engine.completeTask(try XCTUnwrap(engine.task(withID: "a"))))
+        reconciler.requestReminderReconcile(forceBlockedRetry: true)
+        await reconciler.reconcileRemindersAndWait()
+        _ = await engine.sync()
+        XCTAssertEqual(engine.recentlyCompletedTasks.filter { $0.id == "single" }.count, 1)
+        let stepDate = try XCTUnwrap(engine.recentlyCompletedTasks.first { $0.id == "a" }?.completedAt)
+
+        // Reordering publishes every step, including finished ones.
+        XCTAssertTrue(engine.moveStep("b", by: -1))
+        XCTAssertEqual(engine.recentlyCompletedTasks.filter { $0.id == "a" }.map(\.completedAt), [stepDate])
+
+        await service.setFailing(true)
+        XCTAssertTrue(engine.reopenStep("a"))
+        XCTAssertFalse(engine.recentlyCompletedTasks.contains { $0.id == "a" })
+        _ = await engine.sync()
+        XCTAssertFalse(engine.recentlyCompletedTasks.contains { $0.id == "a" },
+                       "A reopened task must not return as finished while its change waits to sync")
+    }
+
     func testDurationUpdatesThroughAddAttachEditSyncCompletionRestartAndDetach() async throws {
         let service = HierarchyReminderService()
         await service.seed([snapshot("parent", title: "Project"), snapshot("existing", title: "Existing")])

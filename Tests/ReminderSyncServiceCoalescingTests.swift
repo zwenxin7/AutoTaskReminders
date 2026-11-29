@@ -107,6 +107,7 @@ final class ReminderSyncServiceCoalescingTests: XCTestCase {
         XCTAssertEqual(outcome, .succeeded)
         XCTAssertTrue(engine.allTasks.isEmpty, "History must not reopen a completed reminder.")
         XCTAssertEqual(engine.recentlyCompletedTasks.map(\.id), ["completed-focus"])
+        XCTAssertEqual(engine.recentlyCompletedTasks.first?.completedAt, now)
         let calendar = Calendar.current
         let yesterday = calendar.date(byAdding: .day, value: -1, to: now)!
         let event = BehaviorEvent(
@@ -126,6 +127,8 @@ final class ReminderSyncServiceCoalescingTests: XCTestCase {
         _ = await engine.requestSyncAndWait(reason: .periodic)
         XCTAssertEqual(engine.recentlyCompletedTasks.map(\.id), ["completed-focus"],
                        "A transient read failure must preserve the last known List associations.")
+        XCTAssertTrue(engine.lastSyncError?.contains("Recently completed tasks") == true,
+                      "An empty past day must not hide a failed read.")
     }
 
     private func makeEngine<Service>(service: Service) async throws -> ReminderSyncEngine

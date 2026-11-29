@@ -12,21 +12,112 @@ final class EdgeDeadlineTests: XCTestCase {
         calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour))!
     }
 
-    func testIncludesEarlierTodayButNotEarlierDaysOrTheEighthDay() {
+    private func finished(_ id: String, at date: Date) -> TaskItem {
+        var task = TaskItem(id: id, isCompleted: true)
+        task.completedAt = date
+        return task
+    }
+
+    func testTodaySitsBetweenThreePastDaysAndSixUpcomingDays() {
         let now = date(2026, 11, 10, hour: 15)
         let tasks = [
             TaskItem(id: "earlier-today", dueDate: date(2026, 11, 10, hour: 9), dueDateHasTime: true),
-            TaskItem(id: "yesterday", dueDate: date(2026, 11, 9)),
             TaskItem(id: "last", dueDate: date(2026, 11, 16)),
             TaskItem(id: "outside", dueDate: date(2026, 11, 17)),
             TaskItem(id: "completed", dueDate: now, isCompleted: true),
             TaskItem(id: "undated")
         ]
         let days = EdgeDeadlineRules.days(tasks: tasks, now: now, calendar: calendar)
-        XCTAssertEqual(days.count, 7)
-        XCTAssertEqual(days[0].tasks.map(\.id), ["earlier-today"])
-        XCTAssertEqual(days[6].tasks.map(\.id), ["last"])
-        XCTAssertTrue(days[1..<6].allSatisfy { $0.tasks.isEmpty })
+        XCTAssertEqual(days.count, 10)
+        XCTAssertEqual(days.first?.date, date(2026, 11, 7))
+        XCTAssertEqual(days[3].date, date(2026, 11, 10))
+        XCTAssertEqual(days[3].tasks.map(\.id), ["earlier-today"])
+        XCTAssertEqual(days[9].tasks.map(\.id), ["last"])
+        XCTAssertTrue((days[..<3] + days[4..<9]).allSatisfy { $0.rowCount == 0 })
+    }
+
+    func testLateTasksMoveIntoTodayAtMidnightAndNeverExpire() {
+        let task = TaskItem(id: "task", dueDate: date(2026, 11, 10, hour: 9), dueDateHasTime: true)
+        let evening = date(2026, 11, 10, hour: 23)
+        XCTAssertNil(EdgeDeadlineRules.daysLate(task, now: evening, calendar: calendar))
+        for (now, late) in [(date(2026, 11, 11), 1), (date(2026, 11, 13, hour: 23), 3),
+                            (date(2026, 11, 14), 4), (date(2027, 11, 10), 365)] {
+            let days = EdgeDeadlineRules.days(tasks: [task], now: now, calendar: calendar)
+            XCTAssertEqual(days[3].tasks.map(\.id), ["task"])
+            XCTAssertEqual(days.reduce(0) { $0 + $1.rowCount }, 1)
+            XCTAssertEqual(EdgeDeadlineRules.daysLate(task, now: now, calendar: calendar), late)
+        }
+        let allDay = TaskItem(id: "all-day", dueDate: date(2026, 11, 10))
+        XCTAssertNil(EdgeDeadlineRules.daysLate(allDay, now: evening, calendar: calendar))
+        XCTAssertEqual(EdgeDeadlineRules.daysLate(allDay, now: date(2026, 11, 11), calendar: calendar), 1)
+        XCTAssertEqual(EdgeDeadlineRules.daysLate(TaskItem(id: "dst", dueDate: date(2026, 3, 7)),
+                                                  now: date(2026, 3, 9), calendar: calendar), 2)
+    }
+
+    func testLateTasksUsePriorityOrderBeforeTasksDueToday() {
+        let now = date(2026, 11, 10, hour: 12)
+        let tasks = [
+            TaskItem(id: "due-today", dueDate: now, priorityAssessment: .init(importance: 1, urgency: 1)),
+            TaskItem(id: "older", dueDate: date(2026, 10, 1), priorityAssessment: .init(importance: 0.1, urgency: 0.1)),
+            TaskItem(id: "important", dueDate: date(2026, 11, 9), priorityAssessment: .init(importance: 0.9, urgency: 0.1))
+        ]
+        XCTAssertEqual(EdgeDeadlineRules.days(tasks: tasks, now: now, calendar: calendar)[3].tasks.map(\.id),
+                       ["important", "older", "due-today"])
+    }
+
+    func testFinishedTasksStayOnTheDayTheyWereFinished() {
+        let now = date(2026, 11, 10, hour: 15)
+        var dueLater = finished("due-later", at: date(2026, 11, 10, hour: 14))
+        dueLater.dueDate = date(2026, 11, 13)
+        var wasLate = finished("was-late", at: date(2026, 11, 10, hour: 9))
+        wasLate.dueDate = date(2026, 10, 1)
+        let completed = [wasLate, dueLater, finished("edge", at: date(2026, 11, 7)),
+                         finished("too-old", at: date(2026, 11, 6, hour: 23)),
+                         finished("future", at: date(2026, 11, 11)), TaskItem(id: "no-date", isCompleted: true)]
+        let days = EdgeDeadlineRules.days(tasks: [], completed: completed, now: now, calendar: calendar)
+        XCTAssertEqual(days[3].completed.map(\.id), ["due-later", "was-late"])
+        XCTAssertEqual(days[0].completed.map(\.id), ["edge"])
+        XCTAssertEqual(days.reduce(0) { $0 + $1.rowCount }, 3)
+        let tomorrow = EdgeDeadlineRules.days(tasks: [], completed: completed, now: date(2026, 11, 11), calendar: calendar)
+        XCTAssertEqual(tomorrow[2].completed.map(\.id), ["due-later", "was-late"])
+    }
+
+    func testReopenedTasksShowOnceAndRepeatedCompletionsStaySeparate() {
+        let now = date(2026, 11, 10, hour: 15)
+        let completed = [finished("reopened", at: now), finished("repeat", at: now),
+                         finished("repeat", at: now.addingTimeInterval(-60)), finished("repeat", at: now)]
+        let today = EdgeDeadlineRules.days(tasks: [TaskItem(id: "reopened", dueDate: now)], completed: completed,
+                                           now: now, calendar: calendar)[3]
+        XCTAssertEqual(today.tasks.map(\.id), ["reopened"])
+        XCTAssertEqual(today.completed.map(\.id), ["repeat", "repeat"])
+        XCTAssertEqual(Set(today.completed.map(\.edgeRowID)).count, 2)
+    }
+
+    func testLateTasksUseTheEarliestUnfinishedSessionIncludingSteps() {
+        let now = date(2026, 11, 10, hour: 12)
+        func block(_ id: String, _ start: Date, _ state: DailyPlanBlock.State = .pending) -> DailyPlanBlock {
+            var block = DailyPlanBlock(task: TaskItem(id: id), startDate: start, durationMinutes: 60)
+            block.state = state
+            return block
+        }
+        let sessions = EdgeDeadlineRules.nextSessions(blocks: [
+            block("task", date(2026, 11, 10, hour: 9)),
+            block("task", date(2026, 11, 10, hour: 13), .needsReplan),
+            block("task", date(2026, 11, 12)), block("task", date(2026, 11, 11)),
+            block("step", date(2026, 11, 10, hour: 16)), block("done-step", date(2026, 11, 10, hour: 14)),
+            block("running", now.addingTimeInterval(-600), .started)
+        ], anchors: [], now: now)
+        XCTAssertEqual(sessions["task"], date(2026, 11, 11))
+        XCTAssertEqual(sessions["running"], now.addingTimeInterval(-600))
+        var parent = TaskItem(id: "task")
+        parent.steps = [TaskItem(id: "step"), TaskItem(id: "done-step", isCompleted: true)]
+        XCTAssertEqual(EdgeDeadlineRules.nextSession(for: parent, in: sessions), date(2026, 11, 10, hour: 16))
+        XCTAssertNil(EdgeDeadlineRules.nextSession(for: TaskItem(id: "unplanned"), in: sessions))
+        let labels = [date(2026, 11, 10, hour: 16), date(2026, 11, 11), date(2026, 11, 17)]
+            .map { EdgeDeadlineRules.sessionLabel($0, now: now, calendar: calendar) }
+        XCTAssertEqual(Set(labels).count, 3)
+        XCTAssertTrue(labels[0].contains("00"), "A session today shows its time")
+        XCTAssertTrue(labels[2].contains("17"), "A session next week shows its date, not a repeated weekday")
     }
 
     func testDateOnlyTasksFollowTimedDeadlinesAndIDsBreakTies() {
@@ -38,15 +129,15 @@ final class EdgeDeadlineTests: XCTestCase {
             TaskItem(id: "a", dueDate: day.addingTimeInterval(7200), dueDateHasTime: true)
         ]
         let result = EdgeDeadlineRules.days(tasks: tasks, now: day, calendar: calendar)
-        XCTAssertEqual(result[0].tasks.map(\.id), ["a", "b", "all-day"])
+        XCTAssertEqual(result[3].tasks.map(\.id), ["a", "b", "all-day"])
     }
 
-    func testSevenCalendarDaysCrossMonthYearAndDaylightSavingBoundaries() {
+    func testCalendarDaysCrossMonthYearAndDaylightSavingBoundaries() {
         for start in [date(2026, 12, 28), date(2026, 3, 7), date(2026, 10, 31)] {
             let days = EdgeDeadlineRules.days(tasks: [], now: start, calendar: calendar)
-            XCTAssertEqual(Set(days.map(\.id)).count, 7)
-            for offset in 0..<7 {
-                XCTAssertEqual(days[offset].date, calendar.date(byAdding: .day, value: offset, to: start))
+            XCTAssertEqual(Set(days.map(\.id)).count, 10)
+            for offset in -3...6 {
+                XCTAssertEqual(days[offset + 3].date, calendar.date(byAdding: .day, value: offset, to: start))
             }
         }
     }
@@ -54,24 +145,41 @@ final class EdgeDeadlineTests: XCTestCase {
     func testSnapshotReflectsProgressMovesAndDeletionWithoutTruncatingDenseDays() {
         let now = date(2026, 11, 10)
         var tasks = (0..<100).map { TaskItem(id: "task-\($0)", dueDate: now) }
-        XCTAssertEqual(EdgeDeadlineRules.days(tasks: tasks, now: now, calendar: calendar)[0].tasks.count, 100)
+        XCTAssertEqual(EdgeDeadlineRules.days(tasks: tasks, now: now, calendar: calendar)[3].tasks.count, 100)
         tasks[0].progress = 0.5
         tasks[0].dueDate = date(2026, 11, 11)
         tasks.removeLast()
         let days = EdgeDeadlineRules.days(tasks: tasks, now: now, calendar: calendar)
-        XCTAssertEqual(days[0].tasks.count, 98)
-        XCTAssertEqual(days[1].tasks.first?.progress, 0.5)
+        XCTAssertEqual(days[3].tasks.count, 98)
+        XCTAssertEqual(days[4].tasks.first?.progress, 0.5)
     }
 
-    func testEqualDayGeometryRetainsBlankSpaceAndExpandedRowsGrow() {
-        let baseline = EdgeDeadlineLayout.dayHeight(viewportHeight: 700, taskCount: 0, expanded: false)
-        for count in [0, 1, 2, 3, 12, 100] {
-            XCTAssertEqual(EdgeDeadlineLayout.dayHeight(viewportHeight: 700, taskCount: count, expanded: false), baseline)
+    private func overview(_ viewport: CGFloat, _ unfinished: Int, _ finished: Int = 0) -> EdgeDeadlineLayout.Overview {
+        EdgeDeadlineLayout.overview(viewportHeight: viewport, unfinishedToday: unfinished, finishedToday: finished)
+    }
+
+    func testTodayGrowsWhileOtherVisibleDaysStayEqualAndReadable() {
+        for count in 0...3 {
+            XCTAssertEqual(overview(700, count), .init(todayRows: count, todayHeight: 100, dayHeight: 100))
         }
-        XCTAssertEqual(baseline, 100)
-        XCTAssertEqual(EdgeDeadlineLayout.dayHeight(viewportHeight: 100, taskCount: 3, expanded: false), 85)
-        XCTAssertEqual(EdgeDeadlineLayout.dayHeight(viewportHeight: 700, taskCount: 12, expanded: true), 337)
-        XCTAssertEqual(EdgeDeadlineLayout.dayHeight(viewportHeight: .nan, taskCount: 0, expanded: false), 85)
+        for count in 0...13 {
+            let layout = overview(896, count)
+            XCTAssertEqual(layout.todayRows, count)
+            XCTAssertGreaterThanOrEqual(layout.dayHeight, 85)
+            XCTAssertEqual(layout.todayHeight + 6 * layout.dayHeight, 896, accuracy: 0.001,
+                           "Today stays centered with three days on each side")
+        }
+        XCTAssertEqual(overview(896, 13).todayHeight, 365)
+    }
+
+    func testFinishedRowsAreHiddenBeforeAnyUnfinishedRow() {
+        XCTAssertEqual(overview(896, 10, 8).todayRows, 13)
+        XCTAssertEqual(overview(896, 20, 8), .init(todayRows: 20, todayHeight: 561, dayHeight: 85))
+        XCTAssertEqual(overview(100, 5, 5), .init(todayRows: 5, todayHeight: 141, dayHeight: 85))
+        XCTAssertEqual(overview(100, 0, 5).todayRows, 3)
+        for invalid in [CGFloat.nan, .infinity, -10] {
+            XCTAssertEqual(overview(invalid, 0), .init(todayRows: 0, todayHeight: 85, dayHeight: 85))
+        }
     }
 
     func testFramesUseTheTargetDisplayIncludingNegativeAndVerticalOrigins() {

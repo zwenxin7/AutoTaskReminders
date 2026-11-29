@@ -99,7 +99,12 @@ class TaskRanker {
         }
         let minPriority = SettingsManager.shared.settings.minPriority
         filtered = filtered.filter { priorityValue(normalizedTask($0).priority) >= priorityValue(minPriority) }
-        return filtered.sorted { lhs, rhs in
+        return ranked(filtered, at: now)
+    }
+
+    /// Sorts every task by priority, without the filters that choose reminder candidates.
+    func ranked(_ tasks: [TaskItem], at now: Date = Date()) -> [TaskItem] {
+        tasks.sorted { lhs, rhs in
             let lhsTier = reminderTier(for: lhs, at: now)
             let rhsTier = reminderTier(for: rhs, at: now)
             if lhsTier != rhsTier {

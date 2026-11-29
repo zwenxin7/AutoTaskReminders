@@ -2,7 +2,8 @@
 
 Selected direction: light native translucency, fine grid lines and restrained color.
 
-- Keep the existing seven-day geometry, equal collapsed heights, 28 px task rows, shared rectangular cells, progress-fill width and the 500 ms hover / 120 ms leave delays. Animate expansion over 340 ms and collapse over 260 ms, retargeting interrupted transitions from the current height.
+- Native layout: center Today in seven visible days. Today grows to fit its tasks, and the other six visible days shrink equally to at least three rows (85 px). Use secondary text for past dates and finished task titles, and replace Start with a checkmark in the list color. Show the number of days late in red and any planned time in secondary text. The prototype keeps the earlier equal-height layout.
+- Keep the 28 px task rows, shared rectangular cells, progress-fill width and the 500 ms hover / 120 ms leave delays. Animate expansion over 340 ms and collapse over 260 ms, retargeting interrupted transitions from the current height.
 - Use system typography: 16 px semibold heading, 11.5 px regular task titles, 21 px light date numerals, 8.5–10 px secondary text. Preserve full-title hover and accessibility text.
 - Outer radius 12 px. Use a thin translucent system material, a faint inner-edge highlight, a compact quiet shadow and 0.5 px shared separators. Internal cells remain square and contiguous.
 - Native list colors still supply progress fills: 16% opacity in light appearance, 24% in dark. Fill the actual fraction of the entire row; never replace it with a small progress bar.

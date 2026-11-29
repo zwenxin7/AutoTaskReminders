@@ -1,5 +1,7 @@
 # Edge Deadlines and Calendar prototype
 
+> The native Deadlines tab now centers Today and shows finished and late tasks. This prototype still shows the earlier layout, which starts with today. See [Today-centered layout](native-checks.md#today-centered-layout).
+
 Open `prototype.html` directly in a browser, or serve this directory locally. No dependencies. This is a separate study from `../desktop-deadlines/`; the original full-feature drawer is retained.
 
 The collapsed left-center calendar tab opens after 160 ms of pointer hover; leaving closes after 380 ms unless keyboard focus is inside. Click / keyboard activation also opens; Escape or the collapse button hides it. One panel moves between the simulated displays.
