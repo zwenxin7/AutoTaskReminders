@@ -96,6 +96,8 @@ class TaskScheduler: ObservableObject {
     static let shared = TaskScheduler()
     static let dailyPlanRetryInterval: TimeInterval = 60
     static let classificationSkipInterval: TimeInterval = 60 * 60
+    /// Choosing Later or a short delay should not bring up another task right away.
+    static let postponedQuietInterval: TimeInterval = 5 * 60
 
     typealias NowProvider = () -> Date
     typealias ClassificationMetadataLookup = (String) -> Bool
@@ -109,6 +111,7 @@ class TaskScheduler: ObservableObject {
     private var dailyPlanRetryTimer: Timer?
     private var snoozedTasks: [String: Date] = [:]
     private var lastPopupTimes: [String: Date] = [:]
+    private var regularRemindersResumeAt: Date?
     private var newTaskQueue = NewTaskClassificationQueue()
     private var pendingClassificationTaskIDs: [String] = []
     private var classificationSnoozeDeadlines: [String: Date] = [:]
@@ -124,6 +127,7 @@ class TaskScheduler: ObservableObject {
     private let hasClassificationMetadata: ClassificationMetadataLookup
     private let snoozeDelayMinutes: SnoozeDelayProvider
     private let availabilityBlocks: AvailabilityProvider
+    private let smartLater: SmartLaterCoordinator
 
     init(
         stateStore: SchedulerStateStoring = UserDefaultsSchedulerStateStore.shared,
@@ -141,7 +145,8 @@ class TaskScheduler: ObservableObject {
         },
         availabilityBlocks: @escaping AvailabilityProvider = {
             LongTermStore.shared.availabilityBlocks
-        }
+        },
+        smartLater: SmartLaterCoordinator? = nil
     ) {
         self.stateStore = stateStore
         self.stateMode = stateMode
@@ -150,6 +155,7 @@ class TaskScheduler: ObservableObject {
         self.hasClassificationMetadata = hasClassificationMetadata
         self.snoozeDelayMinutes = snoozeDelayMinutes
         self.availabilityBlocks = availabilityBlocks
+        self.smartLater = smartLater ?? .shared
         self.dailyStateDate = nowProvider()
 
         if stateMode == .restore {
@@ -364,7 +370,8 @@ class TaskScheduler: ObservableObject {
     }
     
     @discardableResult
-    func snooze(task: TaskItem, forMinutes minutes: Int, plannedBlockID: String? = nil) -> Bool {
+    func snooze(task: TaskItem, forMinutes minutes: Int, plannedBlockID: String? = nil,
+                missedBlockID: String? = nil, remindsWhenDue: Bool = true) -> Bool {
         let familyID = ReminderSyncEngine.shared.groupID(for: task.id)
         let now = nowProvider()
         let deadline = Self.snoozeDeadline(after: now, minutes: minutes)
@@ -382,18 +389,110 @@ class TaskScheduler: ObservableObject {
         )
         BehaviorAnalyticsStore.shared.recordSnooze(task: task)
         if let plannedBlockID {
-            return DailyPlanManager.shared.snoozeScheduledBlock(id: plannedBlockID, until: deadline)
+            guard DailyPlanManager.shared.snoozeScheduledBlock(id: plannedBlockID, until: deadline) else { return false }
+            regularRemindersResumeAt = now.addingTimeInterval(Self.postponedQuietInterval)
+            return true
         }
-        snoozedTasks[familyID] = deadline
-        DailyPlanManager.shared.globalSnoozeUntil = max(
-            DailyPlanManager.shared.globalSnoozeUntil ?? deadline,
-            deadline
-        )
-        lastPopupTimes.removeValue(forKey: familyID)
-        persistTaskState()
+        delayReminders(for: familyID, until: deadline, missedBlockID: missedBlockID, remindsWhenDue: remindsWhenDue)
         return true
     }
+
+    /// Delays one task. Other reminders continue after a short pause.
+    func delayReminders(for familyID: String, until deadline: Date, missedBlockID: String? = nil, remindsWhenDue: Bool = true) {
+        regularRemindersResumeAt = nowProvider().addingTimeInterval(Self.postponedQuietInterval)
+        snoozedTasks[familyID] = deadline
+        DailyPlanManager.shared.reminderDelays[familyID] = TaskReminderDelay(
+            until: deadline, remindsWhenDue: remindsWhenDue, missedBlockID: missedBlockID)
+        lastPopupTimes.removeValue(forKey: familyID)
+        persistTaskState()
+    }
     
+    private func clearDelay(for familyID: String) {
+        snoozedTasks.removeValue(forKey: familyID)
+        DailyPlanManager.shared.reminderDelays.removeValue(forKey: familyID)
+    }
+
+    /// Returns an error when nothing was scheduled or saved.
+    func scheduleLater(_ slot: DateInterval, request: LaterRequest, edits: [TaskItem], popupID: String,
+                               fromKeyboard: Bool) -> String? {
+        let familyID = ReminderSyncEngine.shared.groupID(for: request.taskID)
+        let previousProgress = Dictionary(uniqueKeysWithValues: edits.map { ($0.id, currentTask(for: $0.id)?.progress ?? $0.progress) })
+        let change: LaterChange
+        switch smartLater.schedule(slot, for: request, edits: edits) {
+        case .failure(let error): return error.message
+        case .success(let value): change = value
+        }
+        for task in edits {
+            _ = BehaviorAnalyticsStore.shared.recordProgress(task: task, previousProgress: previousProgress[task.id] ?? task.progress)
+        }
+        if let task = currentTask(for: request.taskID) { BehaviorAnalyticsStore.shared.recordSnooze(task: task) }
+        presentedPlanBlocks.removeValue(forKey: popupID)
+        clearDelay(for: familyID)
+        regularRemindersResumeAt = nowProvider().addingTimeInterval(Self.postponedQuietInterval)
+        persistTaskState()
+        LaterConfirmationController.shared.show(change, coordinator: smartLater, takesFocus: fromKeyboard) { [weak self] in
+            self?.reopenAfterUndo(change)
+        }
+        return nil
+    }
+
+    /// Brings back the reminder in the state the restored session is in now.
+    private func reopenAfterUndo(_ change: LaterChange) {
+        let now = nowProvider()
+        let plan = DailyPlanManager.shared
+        regularRemindersResumeAt = nil
+        plan.reconcileCalendarPlan(tasks: ReminderSyncEngine.shared.allTasks, at: now)
+        guard let task = currentTask(for: change.request.taskID), !task.isCompleted else { return }
+        let restored = change.original.flatMap { plan.scheduledBlock(id: $0.id) }
+        if let restored, restored.state == .pending, now >= restored.startDate, now < restored.endDate {
+            if showTaskPopup(task: task, plannedBlock: restored) { presentedPlanBlocks[task.id] = restored }
+        } else if let restored, restored.state == .needsReplan {
+            if showTaskPopup(task: task, missedBlock: restored) { plan.markMissedReminderShown(blockID: restored.id, at: now) }
+        } else if showTaskPopup(task: task) {
+            restartReminderInterval(for: task.id)
+        }
+    }
+
+    /// Shows delays the user chose, even outside Availability. Other reminder limits still apply.
+    private func presentDueDelay(at now: Date) -> Bool {
+        let plan = DailyPlanManager.shared
+        for (id, delay) in plan.reminderDelays.sorted(by: { $0.value.until < $1.value.until }) where delay.until <= now {
+            guard delay.remindsWhenDue, let task = currentTask(for: id), !task.isCompleted,
+                  !plan.automaticReminderTasks(from: [task], at: now).isEmpty else {
+                clearDelay(for: id)
+                continue
+            }
+            guard !hasOpenSession(for: task) else { continue }
+            let missed = delay.missedBlockID.flatMap { plan.scheduledBlock(id: $0) }.flatMap { $0.state == .needsReplan ? $0 : nil }
+            guard showTaskPopup(task: task, missedBlock: missed) else { return false }
+            clearDelay(for: id)
+            lastPopupTimes[id] = now
+            persistTaskState()
+            return true
+        }
+        return false
+    }
+
+    /// Offers a new time once after a session is missed, when the user isn't in a calendar event.
+    private func presentMissedSession(_ missed: [DailyPlanBlock], at now: Date) -> Bool {
+        let delays = DailyPlanManager.shared.reminderDelays
+        let ready = missed.filter { block in
+            guard let task = currentTask(for: block.taskID), !task.isCompleted, !hasOpenSession(for: task) else { return false }
+            return delays[ReminderSyncEngine.shared.groupID(for: block.taskID)] == nil
+        }
+        guard let block = ready.first, let task = currentTask(for: block.taskID),
+              smartLater.isDuringEvent(onChecked: { [weak self] in self?.evaluateNow() }) == false,
+              showTaskPopup(task: task, missedBlock: block) else { return false }
+        DailyPlanManager.shared.markMissedReminderShown(blockID: block.id, at: now)
+        restartReminderInterval(for: task.id)
+        return true
+    }
+
+    private func hasOpenSession(for task: TaskItem) -> Bool {
+        MiniProgressController.shared.hasMiniWindow(for: task.id) ||
+            task.steps.contains { MiniProgressController.shared.hasMiniWindow(for: $0.id) }
+    }
+
     /// Waits one normal interval after work on a task instead of reminding again immediately.
     func restartReminderInterval(for taskID: String) {
         lastPopupTimes[ReminderSyncEngine.shared.groupID(for: taskID)] = nowProvider()
@@ -447,6 +546,14 @@ class TaskScheduler: ObservableObject {
             scheduledWorkMinutes: scheduledMinutes,
             plannedBlockID: plannedBlockID
         )
+        if didShow {
+            clearDelay(for: familyID)
+            // Working on the task replaces the follow-up for a missed session.
+            for block in DailyPlanManager.shared.missedBlocks(at: nowProvider())
+            where ReminderSyncEngine.shared.groupID(for: block.taskID) == familyID {
+                DailyPlanManager.shared.markMissedReminderShown(blockID: block.id, at: nowProvider())
+            }
+        }
         if didShow && openSession == nil { BehaviorAnalyticsStore.shared.beginTimedSession(for: task.id) }
         if didShow, let planned { DailyPlanManager.shared.markScheduledState(blockID: planned.id, state: .started) }
         return didShow
@@ -650,7 +757,15 @@ class TaskScheduler: ObservableObject {
         }
         let tasks = ReminderSyncEngine.shared.automaticTasks
         guard !DailyPlanManager.shared.hasActiveCalendarBlock(at: now) else { return }
+        if presentDueDelay(at: now) { return }
+        if let resumeAt = regularRemindersResumeAt, now < resumeAt { return }
+        let missed = DailyPlanManager.shared.missedBlocks(at: now)
+        if presentMissedSession(missed, at: now) { return }
+        // While a missed session waits for an event to end, don't show the same task another way.
+        let waitingIDs = Set(missed.map { ReminderSyncEngine.shared.groupID(for: $0.taskID) })
+        let delays = DailyPlanManager.shared.reminderDelays
         let pool = DailyPlanManager.shared.automaticReminderTasks(from: tasks, at: now)
+            .filter { !waitingIDs.contains($0.id) && delays[$0.id].map { $0.until <= now } ?? true }
         let rankedCandidates = TaskRanker.shared.activeReminderCandidates(pool, at: now)
             .filter {
                 AvailabilityRules.isEligible(
@@ -677,8 +792,7 @@ class TaskScheduler: ObservableObject {
             let interval = reminderInterval(for: task, at: now)
             if let lastTime = lastPopupTimes[task.id],
                now.timeIntervalSince(lastTime) < TimeInterval(interval * 60) { continue }
-            if MiniProgressController.shared.hasMiniWindow(for: task.id) ||
-                task.steps.contains(where: { MiniProgressController.shared.hasMiniWindow(for: $0.id) }) { continue }
+            if hasOpenSession(for: task) { continue }
             guard showTaskPopup(task: task) else { return }
             lastPopupTimes[task.id] = now
             persistTaskState()
@@ -756,7 +870,7 @@ class TaskScheduler: ObservableObject {
     }
 
     @discardableResult
-    private func showTaskPopup(task: TaskItem, plannedBlock: DailyPlanBlock? = nil) -> Bool {
+    private func showTaskPopup(task: TaskItem, plannedBlock: DailyPlanBlock? = nil, missedBlock: DailyPlanBlock? = nil) -> Bool {
         AlertWindowController.shared.showTaskAlert(
             for: task,
             onStart: { [weak self] t in
@@ -769,15 +883,19 @@ class TaskScheduler: ObservableObject {
             },
             onSnooze: { [weak self] t, minutes in
                 guard let self, self.plannedActionIsCurrent(plannedBlock) else { return false }
-                return self.snooze(task: t, forMinutes: minutes, plannedBlockID: plannedBlock?.id)
+                return self.snooze(task: t, forMinutes: minutes, plannedBlockID: plannedBlock?.id, missedBlockID: missedBlock?.id)
             },
             onComplete: { [weak self] t in
                 guard let self, self.plannedActionIsCurrent(plannedBlock) else { return false }
                 return self.completeTask(t, plannedBlockID: plannedBlock?.id)
             },
-            onShuffle: plannedBlock == nil ? { [weak self] currentID in self?.shuffledTask(excluding: currentID) } : nil,
+            onShuffle: plannedBlock == nil && missedBlock == nil ? { [weak self] currentID in self?.shuffledTask(excluding: currentID) } : nil,
             plannedBlock: plannedBlock,
-            onReplan: plannedBlock == nil ? nil : { [weak self] in self?.showDailyPlan() }
+            later: ReminderLater(movingBlock: plannedBlock ?? missedBlock, isMissed: missedBlock != nil, coordinator: smartLater) {
+                [weak self] slot, request, edits, fromKeyboard in
+                guard let self else { return "The reminder is no longer available." }
+                return self.scheduleLater(slot, request: request, edits: edits, popupID: task.id, fromKeyboard: fromKeyboard)
+            }
         )
     }
 
@@ -807,7 +925,7 @@ class TaskScheduler: ObservableObject {
             },
             onUpdate: { [weak self] value in self?.updateTask(value) ?? false },
             onSnooze: { [weak self] value, minutes in
-                self?.snooze(task: value, forMinutes: minutes) ?? false
+                self?.snooze(task: value, forMinutes: minutes, remindsWhenDue: false) ?? false
             },
             onComplete: { [weak self] value in self?.completeTask(value) ?? false },
             onShuffle: { [weak self] currentID in self?.shuffledTask(excluding: currentID) }

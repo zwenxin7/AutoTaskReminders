@@ -1,6 +1,14 @@
 import Foundation
 import Combine
 
+/// A short delay for one task. It is stored so restarting the app cannot cancel it.
+struct TaskReminderDelay: Codable, Equatable {
+    var until: Date
+    /// Long-term sessions have their own follow-up, so their delay only keeps the task quiet.
+    var remindsWhenDue = true
+    var missedBlockID: String? = nil
+}
+
 class DailyPlanManager: ObservableObject {
     static let shared = DailyPlanManager()
     
@@ -13,6 +21,7 @@ class DailyPlanManager: ObservableObject {
     private let lastPlanShownDateKey = "dailyPlan.lastShownDate"
     private let todayTaskIDsKey = "dailyPlan.todayTaskIDs"
     private let recentlyProgressedTaskIDKey = "dailyPlan.recentlyProgressedTaskID"
+    private let reminderDelaysKey = "dailyPlan.taskReminderDelays.v1"
     private let globalSnoozeUntilKey = "dailyPlan.globalSnoozeUntil"
     
     init(
@@ -54,6 +63,17 @@ class DailyPlanManager: ObservableObject {
         set { defaults.set(newValue, forKey: globalSnoozeUntilKey) }
     }
     
+    var reminderDelays: [String: TaskReminderDelay] {
+        get {
+            defaults.data(forKey: reminderDelaysKey)
+                .flatMap { try? JSONDecoder().decode([String: TaskReminderDelay].self, from: $0) } ?? [:]
+        }
+        set {
+            if newValue.isEmpty { defaults.removeObject(forKey: reminderDelaysKey) }
+            else if let data = try? JSONEncoder().encode(newValue) { defaults.set(data, forKey: reminderDelaysKey) }
+        }
+    }
+
     func shouldShowPlanToday() -> Bool {
         resetIfNeeded()
         return calendar.component(.hour, from: nowProvider()) >= 6 && !hasShownPlanToday
@@ -180,6 +200,29 @@ class DailyPlanManager: ObservableObject {
         } catch { return error.localizedDescription }
     }
 
+    /// Puts back the exact previous session, including one that has started or passed. Refuses when
+    /// the saved session has since been used or changed.
+    func revertCalendarBlock(_ saved: DailyPlanBlock, to original: DailyPlanBlock?) -> String? {
+        guard let current = scheduledBlock(id: saved.id), current.state == .pending,
+              current.startDate == saved.startDate, current.durationMinutes == saved.durationMinutes,
+              current.lastNotifiedAt == nil, current.snoozedUntil == nil,
+              original == nil || original?.id == saved.id else {
+            return "This session has changed, so it can't be undone. You can still edit it in Calendar."
+        }
+        var plans = storedCalendarPlans
+        for index in plans.indices { plans[index].blocks.removeAll { $0.id == saved.id } }
+        if let original {
+            if let index = plans.firstIndex(where: { samePlanDay($0, as: original.startDate) }) {
+                plans[index].blocks.append(original)
+                plans[index].blocks.sort { ($0.startDate, $0.id) < ($1.startDate, $1.id) }
+            } else {
+                plans.append(DailyCalendarPlan(day: calendar.startOfDay(for: original.startDate),
+                                               timeZoneIdentifier: calendar.timeZone.identifier, blocks: [original]))
+            }
+        }
+        return persistCalendarPlans(plans) ? nil : "The previous time could not be restored. Try again."
+    }
+
     private func validatedPlan(_ blocks: [DailyPlanBlock], on day: Date, tasks: [TaskItem], old: [DailyPlanBlock]) throws -> DailyCalendarPlan {
         guard Set(blocks.map(\.id)).count == blocks.count else {
             throw CalendarPlanEditError.invalid("This block is duplicated in the plan.")
@@ -257,6 +300,31 @@ class DailyPlanManager: ObservableObject {
         }.map(\.taskID))
         return tasks.filter { !$0.isCompleted && !reservedIDs.contains($0.id) &&
             !$0.steps.contains { reservedIDs.contains($0.id) } }
+    }
+
+    /// Sessions from the past day that passed without being started and haven't had a follow-up.
+    /// For a session that needs replanning, a notification after its end marks it as handled.
+    func missedBlocks(at now: Date) -> [DailyPlanBlock] {
+        plannedCalendarBlocks.filter { block in
+            block.state == .needsReplan && block.endDate <= now &&
+                now.timeIntervalSince(block.endDate) < 24 * 3600 &&
+                block.lastNotifiedAt.map { $0 < block.endDate } ?? true
+        }
+    }
+
+    func markMissedReminderShown(blockID: String, at now: Date) {
+        updateScheduledBlock(id: blockID) {
+            if $0.state == .needsReplan { $0.lastNotifiedAt = max(now, $0.endDate) }
+        }
+    }
+
+    /// Stopping a started session leaves it unfinished, but the user did not miss it.
+    func releaseStartedBlock(id: String) {
+        updateScheduledBlock(id: id) {
+            guard $0.state == .started else { return }
+            $0.state = .needsReplan
+            $0.lastNotifiedAt = max(nowProvider(), $0.endDate)
+        }
     }
 
     func scheduledBlock(id: String) -> DailyPlanBlock? {

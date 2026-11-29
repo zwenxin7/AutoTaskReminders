@@ -79,14 +79,15 @@ the same Apple Reminders and Calendar accounts.
 5. Click "Start Task" → mini progress tracker in the corner
 6. Track progress with the slider and persistent notes; end an unfinished session with "That's It for Now"
 7. Updating progress at 100% completes the Apple Reminder and celebrates
-8. Snoozes, progress, active focus time, and completions feed the local seven-day report
-9. Habits appear during idle periods or at configured time windows
+8. Click Later to schedule the free time shown on the button, with Undo and Change afterward. Its menu has other times and a short delay. Long-term session reminders keep Snooze
+9. Postponements, progress, active focus time, and completions feed the local seven-day report
+10. Habits appear during idle periods or at configured time windows
 
 Small To-Dos are mirrored as all-day events in the `TaskReminder Small To-Dos` Apple Calendar. Pending items move forward with the daily list; rename, completion, reopening, and deletion update the same event.
 
 Reminder-to-Small-To-Do moves are retry-safe. TaskReminder stores the Apple Reminder identifier and a durable cleanup marker with the Small To-Do to prevent duplicates and to finish cleanup automatically after a crash, temporary EventKit failure, list-filter change, or long period offline. Deleting the source is not treated as task completion, so it does not create false completion analytics.
 
-New-reminder classification is part of task ingestion, so it is not suppressed by Active Hours or DND. If another panel is already visible, the classification stays queued and appears immediately after the final blocking panel closes. EventKit change bursts are coalesced into a trailing sync rather than discarded.
+New-reminder classification follows Active Hours and DND, but delaying a task reminder does not postpone it. If another panel is already visible, the classification stays queued and appears immediately after the final blocking panel closes. EventKit change bursts are coalesced into a trailing sync rather than discarded.
 
 ## Reliability rollout
 

@@ -63,9 +63,17 @@ class AlertWindowController: NSObject, NSWindowDelegate {
     
     @discardableResult
     @MainActor
-    func showTaskAlert(for task: TaskItem, onStart: @escaping (TaskItem) -> Bool, onUpdate: @escaping (TaskItem) -> Bool, onSnooze: @escaping (TaskItem, Int) -> Bool, onComplete: @escaping (TaskItem) -> Bool, onShuffle: ((String) -> TaskItem?)? = nil, plannedBlock: DailyPlanBlock? = nil, onReplan: (() -> Void)? = nil) -> Bool {
+    func showTaskAlert(for task: TaskItem, onStart: @escaping (TaskItem) -> Bool, onUpdate: @escaping (TaskItem) -> Bool, onSnooze: @escaping (TaskItem, Int) -> Bool, onComplete: @escaping (TaskItem) -> Bool, onShuffle: ((String) -> TaskItem?)? = nil, plannedBlock: DailyPlanBlock? = nil, later: ReminderLater? = nil) -> Bool {
         guard activeWindows.count < maxWindows else { return false }
         let id = task.id
+        let closingLater = later.map { later in
+            ReminderLater(movingBlock: later.movingBlock, isMissed: later.isMissed, coordinator: later.coordinator) {
+                [weak self] slot, request, edits, fromKeyboard in
+                let error = later.schedule(slot, request, edits, fromKeyboard)
+                if error == nil { self?.closePopup(for: id) }
+                return error
+            }
+        }
         let view = TaskAlertView(
             task: task,
             onStart: { [weak self] updatedTask in
@@ -90,7 +98,7 @@ class AlertWindowController: NSObject, NSWindowDelegate {
             },
             onShuffle: onShuffle,
             plannedBlock: plannedBlock,
-            onReplan: onReplan.map { action in { [weak self] in self?.closePopup(for: id); action() } }
+            later: closingLater
         )
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let width = ReminderAlertSizing.width(in: screen)

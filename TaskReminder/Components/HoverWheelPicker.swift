@@ -493,9 +493,12 @@ struct CompactHoverTimeWheel: View {
     private let accessibilityLabel: String
     private let minuteStep: Int
     private let showsAdjustmentPanel: Bool
+    private let panelAlignment: Alignment
 
-    init(minutesSinceMidnight: Binding<Int>, compactWidth: CGFloat = 96, minuteStep: Int = 1, showsAdjustmentPanel: Bool = true, accessibilityLabel: String) {
+    init(minutesSinceMidnight: Binding<Int>, compactWidth: CGFloat = 96, minuteStep: Int = 1, showsAdjustmentPanel: Bool = true,
+         panelAlignment: Alignment = .center, accessibilityLabel: String) {
         self._minutesSinceMidnight = minutesSinceMidnight
+        self.panelAlignment = panelAlignment
         self.compactWidth = compactWidth
         self.showsAdjustmentPanel = showsAdjustmentPanel
         self.accessibilityLabel = accessibilityLabel
@@ -503,7 +506,8 @@ struct CompactHoverTimeWheel: View {
     }
 
     init(date: Binding<Date>, calendar: Calendar = .autoupdatingCurrent,
-         compactWidth: CGFloat = 96, minuteStep: Int = 1, showsAdjustmentPanel: Bool = true, accessibilityLabel: String) {
+         compactWidth: CGFloat = 96, minuteStep: Int = 1, showsAdjustmentPanel: Bool = true,
+         panelAlignment: Alignment = .center, accessibilityLabel: String) {
         self.init(minutesSinceMidnight: Binding(
             get: { calendar.component(.hour, from: date.wrappedValue) * 60 + calendar.component(.minute, from: date.wrappedValue) },
             set: { minutes in
@@ -513,12 +517,13 @@ struct CompactHoverTimeWheel: View {
                     date.wrappedValue = value
                 }
             }
-        ), compactWidth: compactWidth, minuteStep: minuteStep, showsAdjustmentPanel: showsAdjustmentPanel, accessibilityLabel: accessibilityLabel)
+        ), compactWidth: compactWidth, minuteStep: minuteStep, showsAdjustmentPanel: showsAdjustmentPanel,
+           panelAlignment: panelAlignment, accessibilityLabel: accessibilityLabel)
     }
 
     var body: some View {
         HoverWheelField(
-            title: formattedTime, compactWidth: compactWidth, panelWidth: 108, showsAdjustmentPanel: showsAdjustmentPanel,
+            title: formattedTime, compactWidth: compactWidth, panelWidth: 108, panelAlignment: panelAlignment, showsAdjustmentPanel: showsAdjustmentPanel,
             accessibilityLabel: accessibilityLabel, exactValue: { formattedTime }, exactHint: minuteStep == 1 ? "HH:mm (24-hour time)" : "HH:mm · \(minuteStep)-minute increments",
             onExactSubmit: { text in
                 guard let value = HoverWheelRules.exactTimeMinutes(text), value % minuteStep == 0 else { return false }

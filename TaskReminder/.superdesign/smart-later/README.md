@@ -1,6 +1,6 @@
 # Smart Later prototype
 
-Interactive proposal, November 29, 2026. Open `prototype.html` directly. It uses sample data and no network. The app is unchanged.
+Interactive proposal, November 29, 2026. Open `prototype.html` directly. It uses sample data and no network. The Mac app now includes this flow; the native notes below describe the differences.
 
 ## Change to the reminder popup
 
@@ -18,7 +18,16 @@ Interactive proposal, November 29, 2026. Open `prototype.html` directly. It uses
 
 Pick the first gap that fits the full duration: at least 30 minutes away, on a 15-minute mark, 5 minutes clear of events and plans, outside quiet hours (10 PM to 8 AM here) and before the deadline. Search up to 7 days. Overdue tasks and tasks without a deadline use the 7-day limit. Availability is not required. Offer one time per gap.
 
-## Native work and open questions
+## Native implementation
+
+- `SmartLaterRules` finds times, `SmartLaterCoordinator` reads the calendar and saves changes, and `SmartLaterViews` and `LaterConfirmation` provide the interface.
+- Active Hours and DND limit suggestions. If Active Hours covers the whole day, suggestions stay between 8 AM and 10 PM. Custom times can be outside these hours.
+- Suggestions use the calendars shown in TaskReminder, or every calendar if none are selected. All-day and free events do not block time. If the calendar cannot be checked, no time is suggested.
+- Plans use `UserDefaults` and edits use Core Data. The plan is saved first, all edits are saved in one Core Data transaction, and a failed save restores the previous plan. A crash between the two saves could keep the new time without the edits.
+- Other regular task reminders pause for 5 minutes after Later or a short delay. Planned reminders, new-task review and chosen delays do not wait for this pause.
+- Long-term session reminders keep Snooze because moving them affects weekly goals and Calendar sync.
+
+## Questions before native work (historical)
 
 - `LongTermCoordinator.candidateGaps` requires availability, so general scheduling needs to use `CalendarAvailabilityCalculator` with quiet hours and without that requirement.
 - Planned blocks go through `DailyPlanManager.editCalendarBlock`. Popup edits are saved separately today, so saving both together needs design work.

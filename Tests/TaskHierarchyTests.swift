@@ -285,7 +285,7 @@ final class TaskHierarchyIntegrationTests: XCTestCase {
         XCTAssertLessThanOrEqual(dashboard.height, 500)
         XCTAssertLessThanOrEqual(deadlines.height, 590)
         _ = try render(StepTaskAlertView(parentID: parent.id, onStart: { _ in false }, onSnooze: { _, _ in false },
-            onComplete: { _ in false }, onShuffle: nil, plannedBlock: nil, onReplan: nil, onSelectStandalone: { _ in })
+            onComplete: { _ in false }, onShuffle: nil, plannedBlock: nil, later: nil, onSelectStandalone: { _ in })
                 .frame(height: 320), width: 580, name: "subtasks-popup")
         let scheduled = DailyPlanBlock(task: steps[2], startDate: Date(), durationMinutes: 45)
         _ = try render(TaskAlertView(task: steps[2], onStart: { _ in false }, onUpdate: { _ in false },

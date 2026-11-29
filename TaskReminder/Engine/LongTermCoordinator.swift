@@ -204,6 +204,8 @@ final class LongTermCoordinator: ObservableObject {
                 $0.taskID == anchor.reminderID && [.pending, .started].contains($0.state) && $0.endDate > now
             }) { return false }
             if weeklyGoalMet(for: anchor) { return false }
+            let familyID = ReminderSyncEngine.shared.groupID(for: anchor.reminderID)
+            if let delay = DailyPlanManager.shared.reminderDelays[familyID], now < delay.until { return false }
             guard anchor.reminderCount < 2, now >= anchor.startDate, now < anchor.endDate else {
                 return false
             }

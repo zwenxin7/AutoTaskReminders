@@ -370,6 +370,13 @@ class MiniProgressController: NSObject, ObservableObject {
     }
     
     func activeItem(for id: String) -> MiniProgressItem? { miniItems[id] }
+
+    /// The visible companion or open timer, so other panels can stay clear of it.
+    var visibleCompanionFrame: NSRect? {
+        let panels = [petPanel, visibleTaskID.flatMap { miniWindows[$0] }].compactMap { $0 }.filter(\.isVisible)
+        guard let first = panels.first else { return nil }
+        return panels.dropFirst().reduce(first.frame) { $0.union($1.frame) }
+    }
     func viewModelForTesting(id: String) -> MiniProgressViewModel? { viewModels[id] }
 
     @discardableResult
@@ -1105,8 +1112,8 @@ class MiniProgressController: NSObject, ObservableObject {
     }
 
     private func releasePlannedBlock(for item: MiniProgressItem) {
-        guard let blockID = item.plannedBlockID, dailyPlan.scheduledBlock(id: blockID)?.state == .started else { return }
-        dailyPlan.markScheduledState(blockID: blockID, state: .needsReplan)
+        guard let blockID = item.plannedBlockID else { return }
+        dailyPlan.releaseStartedBlock(id: blockID)
     }
 
     private func storeRecoveryRecords(_ records: [MiniProgressRecoveryRecord]) -> Bool {

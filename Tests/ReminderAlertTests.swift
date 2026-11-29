@@ -116,7 +116,7 @@ final class ReminderAlertTests: XCTestCase {
         for width: CGFloat in [540, 620] {
             let block = DailyPlanBlock(task: step, startDate: date(25, hour: 15), durationMinutes: 30)
             let grouped = TaskAlertView(task: step, onStart: { _ in false }, onUpdate: { _ in false },
-                onSnooze: { _, _ in false }, onComplete: { _ in false }, plannedBlock: block, onReplan: {})
+                onSnooze: { _, _ in false }, onComplete: { _ in false }, plannedBlock: block)
             let size = try render(grouped, width: width, name: "reminder-step-\(Int(width))")
             XCTAssertLessThanOrEqual(size.height, 440)
             XCTAssertNil(sync.task(withID: step.id)?.dueDate)

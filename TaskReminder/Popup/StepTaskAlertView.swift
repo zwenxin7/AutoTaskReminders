@@ -7,10 +7,11 @@ struct StepTaskAlertView: View {
     let onComplete: (TaskItem) -> Bool
     let onShuffle: ((String) -> TaskItem?)?
     let plannedBlock: DailyPlanBlock?
-    let onReplan: (() -> Void)?
+    let later: ReminderLater?
     let onSelectStandalone: (TaskItem) -> Void
     var requestedStepID: String? = nil
     @ObservedObject private var sync = ReminderSyncEngine.shared
+    @StateObject private var laterModel = SmartLaterModel()
     @State private var selectedID: String?
     @State private var draft: TaskFieldDraft?
     @State private var parentDraft: TaskFieldDraft?
@@ -51,6 +52,12 @@ struct StepTaskAlertView: View {
     var body: some View {
         Group {
             if let parent {
+                let request = later.map { later -> LaterRequest in
+                    let value = current(in: parent)
+                    return later.coordinator.request(for: value, parent: value.id == parent.id ? nil : editedParent(parent),
+                                                     moving: later.movingBlock)
+                }
+                let suggestions = request.map { laterModel.suggestions(for: $0, later!.coordinator) } ?? LaterSuggestions()
                 ReminderAlertContent(task: Binding(get: { current(in: self.parent ?? parent) }, set: { value in
                     let latest = self.parent ?? parent
                     if let step = next(in: latest) {
@@ -64,12 +71,13 @@ struct StepTaskAlertView: View {
                     classificationTask: Binding(get: { editedParent(self.parent ?? parent) }, set: { editParent($0, from: parent) }),
                     context: context(for: parent),
                     progressTitle: next(in: parent) == nil ? "Overall progress" : "Step progress",
-                    plannedBlock: plannedBlock, now: now, message: error,
+                    plannedBlock: plannedBlock, missedBlock: later?.missedBlock, now: now,
+                    notice: request.flatMap { laterModel.notice(for: $0, suggestions, later!.coordinator) }, message: error,
                     onShowSteps: { if saveEdits(in: parent) { showSteps = true } }) {
                     ReminderAlertActions {
-                        secondaryActions(parent)
+                        secondaryActions(parent, request, suggestions).disabled(laterModel.isConfirming)
                     } primary: {
-                        primaryActions(parent)
+                        primaryActions(parent).disabled(laterModel.isConfirming)
                     }
                 }
                 .popover(isPresented: $showSteps) {
@@ -90,9 +98,10 @@ struct StepTaskAlertView: View {
             }
         }
         .onReceive(Timer.publish(every: 15, on: .main, in: .common).autoconnect()) { now = $0 }
+        .task { if let later { await laterModel.refresh(later.coordinator) } }
     }
 
-    private func secondaryActions(_ parent: TaskItem) -> some View {
+    private func secondaryActions(_ parent: TaskItem, _ request: LaterRequest?, _ suggestions: LaterSuggestions) -> some View {
         HStack(spacing: 6) {
             if let onShuffle {
                 Button("Shuffle") {
@@ -100,22 +109,34 @@ struct StepTaskAlertView: View {
                     guard let other = onShuffle(parent.id) else { error = "No other task is available."; return }
                     if other.steps.isEmpty { onSelectStandalone(other) }
                     else { parentID = other.id; selectedID = nil; draft = nil; parentDraft = nil; error = nil }
-                }
+                }.fixedSize()
             }
-            Button("Snooze") {
-                guard plannedBlock.map({ now.addingTimeInterval(Double(snoozeMinutes) * 60) < $0.endDate }) ?? true else {
-                    error = "Choose a shorter snooze or replan this block."; return
-                }
-                guard saveEdits(in: parent) else { return }
-                let target = plannedBlock.flatMap { sync.task(withID: $0.taskID) } ?? sync.task(withID: parent.id) ?? parent
-                accept(onSnooze(target, snoozeMinutes))
-            }
-            CompactHoverDurationWheel(totalMinutes: $snoozeMinutes, minimumMinutes: 1, maximumMinutes: 1_440,
-                compactWidth: 76, labelStyle: .duration, accessibilityLabel: "Snooze duration", panelAlignment: .bottomLeading)
-            if let onReplan {
-                Button("Replan") { if saveEdits(in: parent) { onReplan() } }
+            if let later, let request {
+                LaterButton(model: laterModel, later: later, request: request, suggestions: suggestions, now: now,
+                            message: $error, edits: { pendingEdits(in: self.parent ?? parent) },
+                            onRemind: { remind(inMinutes: $0, parent: self.parent ?? parent) })
+            } else {
+                ReminderSnoozeControl(minutes: $snoozeMinutes) { _ = remind(inMinutes: snoozeMinutes, parent: parent) }
             }
         }.buttonStyle(.borderless)
+    }
+
+    private func remind(inMinutes minutes: Int, parent: TaskItem) -> String? {
+        if let message = ReminderDelayRules.error(minutes: minutes, block: plannedBlock, now: Date()) { return message }
+        guard saveEdits(in: parent) else { return error }
+        let target = plannedBlock.flatMap { sync.task(withID: $0.taskID) } ?? sync.task(withID: parent.id) ?? parent
+        accept(onSnooze(target, minutes))
+        return error
+    }
+
+    /// Only changed items are saved, so a step doesn't store values inherited from its parent.
+    private func pendingEdits(in parent: TaskItem) -> [TaskItem] {
+        var edits: [TaskItem] = []
+        let editedParent = editedParent(parent)
+        if parentDraft != nil, editedParent != parent { edits.append(editedParent) }
+        let value = current(in: parent)
+        if draft?.original.id == value.id, value != sync.task(withID: value.id) { edits.append(value) }
+        return edits
     }
 
     private func primaryActions(_ parent: TaskItem) -> some View {
@@ -162,7 +183,7 @@ struct StepTaskAlertView: View {
 
     @discardableResult
     private func accept(_ result: Bool) -> Bool {
-        error = result ? nil : sync.lastSyncError ?? "The change could not be saved. Retry, or replan if this block has ended."
+        error = result ? nil : sync.lastSyncError ?? "The change could not be saved. Try again or choose another time."
         return result
     }
 }

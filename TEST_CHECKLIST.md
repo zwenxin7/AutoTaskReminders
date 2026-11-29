@@ -241,3 +241,16 @@
 - [ ] Empty task title is rejected gracefully
 - [ ] Very long task/habit names display without layout breakage
 - [ ] System clock change backward/forward handled correctly
+
+## Smart Later
+- [ ] The button shows a time that avoids timed calendar events, plans and quiet hours. Changing the duration or deadline updates it.
+- [ ] Add an event at the displayed time just before clicking. Nothing is scheduled, and a new time appears.
+- [ ] Click Later. The popup closes, Calendar stays closed, the deadline is unchanged, and the confirmation appears above the companion without taking focus.
+- [ ] Hover over the confirmation for more than 8 seconds. It stays open, then closes about 8 seconds after the pointer leaves.
+- [ ] Use Change, then Undo. The original session and reminder return, and popup edits are kept. Repeat during a planned session.
+- [ ] In Other times, use the mouse wheel, precise entry and keyboard. Check that hover panels aren't clipped and that Escape closes the menu.
+- [ ] Choose "Remind me" in 1 minute, then restart the app. The reminder returns, and other tasks are not paused for the full delay.
+- [ ] Let a planned session pass during a calendar event. One missed reminder appears after the event. Starting and stopping a session does not show it as missed.
+- [ ] Turn off Calendar access. No time is suggested, but custom times and short delays still work.
+- [ ] Add an arrival alert in Apple Reminders, then change the deadline in TaskReminder. The arrival alert remains.
+- [ ] Check VoiceOver, light and dark mode, multiple displays, full-screen Spaces, an open timer and a long task title.

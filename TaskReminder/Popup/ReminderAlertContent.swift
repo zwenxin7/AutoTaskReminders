@@ -34,6 +34,14 @@ struct FittingReminderAlert<Content: View>: View {
     }
 }
 
+enum ReminderDelayRules {
+    /// A delay within a planned session must leave time to start it.
+    static func error(minutes: Int, block: DailyPlanBlock?, now: Date) -> String? {
+        guard let block, now.addingTimeInterval(Double(minutes) * 60) >= block.endDate else { return nil }
+        return "This session ends at \(LaterText.time(block.endDate)). Choose a shorter delay, or pick a new session time."
+    }
+}
+
 enum ReminderDeadlineRules {
     static func settingDay(_ date: Date, on task: TaskItem, calendar: Calendar = .autoupdatingCurrent) -> TaskItem {
         var result = task
@@ -83,7 +91,9 @@ struct ReminderAlertContent<Actions: View>: View {
     var context: String? = nil
     var progressTitle = "Progress"
     var plannedBlock: DailyPlanBlock? = nil
+    var missedBlock: DailyPlanBlock? = nil
     var now = Date()
+    var notice: String? = nil
     var message: String? = nil
     var onShowSteps: (() -> Void)? = nil
     @ViewBuilder let actions: () -> Actions
@@ -115,6 +125,12 @@ struct ReminderAlertContent<Actions: View>: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 20).padding(.bottom, 10)
                     .accessibilityIdentifier("reminder-message")
+            }
+            if message == nil, let notice {
+                Text(notice).font(.system(size: 12)).foregroundColor(.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 20).padding(.bottom, 10)
+                    .accessibilityIdentifier("reminder-notice")
             }
             Divider()
             actions().padding(.horizontal, 16).padding(.vertical, 10)
@@ -153,6 +169,9 @@ struct ReminderAlertContent<Actions: View>: View {
             if let block = plannedBlock {
                 Text("Planned · \(block.startDate.formatted(date: .omitted, time: .shortened))–\(block.endDate.formatted(date: .omitted, time: .shortened)) · \(block.durationMinutes) min")
                     .font(.system(size: 12)).foregroundColor(.primaryBlue)
+            } else if let block = missedBlock {
+                Text("Missed · \(LaterText.day(block.startDate, now: now)), \(LaterText.range(block.interval))")
+                    .font(.system(size: 12)).foregroundColor(.textSecondary)
             }
         }
     }
@@ -293,6 +312,17 @@ struct ReminderAlertActions<Secondary: View, Primary: View>: View {
                 primary()
             }
         }.font(.system(size: 13))
+    }
+}
+
+/// Used by long-term session reminders, which do not support Later.
+struct ReminderSnoozeControl: View {
+    @Binding var minutes: Int
+    let action: () -> Void
+    var body: some View {
+        Button("Snooze", action: action)
+        CompactHoverDurationWheel(totalMinutes: $minutes, minimumMinutes: 1, maximumMinutes: 1_440,
+            compactWidth: 76, labelStyle: .duration, accessibilityLabel: "Snooze duration", panelAlignment: .bottomLeading)
     }
 }
 

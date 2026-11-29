@@ -683,6 +683,23 @@ class ReminderSyncEngine: ObservableObject {
         )
     }
 
+    /// Accepts several edits, such as a step and its parent, in one save. Either all are kept or none.
+    func updateTasksTogether(_ tasks: [TaskItem]) -> Bool {
+        guard !tasks.isEmpty else { return true }
+        let accepted: [(task: TaskItem, operation: SyncOperationRecord)]
+        do {
+            accepted = try tasks.map { try stageTaskMutation($0, status: $0.status, isCompleted: false) }
+            try savePersistenceContext()
+        } catch {
+            persistenceContext.rollback()
+            lastSyncError = "Task changes could not be saved locally: \(error.localizedDescription)"
+            return false
+        }
+        accepted.forEach { publishPreparedTask($0.task) }
+        accepted.forEach { sendTaskMutation($0.operation, task: $0.task) }
+        return true
+    }
+
     /// Classification-only durable draft boundary. Reminder metadata, Long-Term Plan, and the
     /// Reminder outbox intent are committed by the same Core Data save before the form closes.
     @discardableResult
@@ -709,24 +726,14 @@ class ReminderSyncEngine: ObservableObject {
         longTermDraft: LongTermPlanDraft? = nil,
         updatesLongTermClassification: Bool = false
     ) -> Bool {
-        var current = task
-        // A stale editor or running focus session must never undo a later reparent/reorder.
-        if let latest = allTasks.first(where: { $0.id == task.id }) { current.hierarchy = latest.hierarchy }
-        current.steps = self.task(withID: task.id)?.steps ?? []
-        let updatedTask = preparedTask(current, status: status, isCompleted: isCompleted)
+        let updatedTask: TaskItem
         let operation: SyncOperationRecord
         do {
-            try stageTaskMetadata(
-                for: updatedTask.reminderID,
-                priority: updatedTask.priority,
-                category: updatedTask.category,
-                durationMinutes: updatedTask.steps.isEmpty ? updatedTask.durationMinutes : nil,
-                difficulty: updatedTask.difficulty,
-                progress: updatedTask.progress,
-                status: updatedTask.status,
-                progressSegments: updatedTask.timeSegments,
-                priorityAssessment: updatedTask.priorityAssessment,
-                writesPriorityAssessment: true
+            (updatedTask, operation) = try stageTaskMutation(
+                task,
+                status: status,
+                isCompleted: isCompleted,
+                completionCorrelationID: completionCorrelationID
             )
             if updatesLongTermClassification {
                 _ = try LongTermStore.stagePlan(
@@ -738,11 +745,6 @@ class ReminderSyncEngine: ObservableObject {
                     draft: longTermDraft
                 )
             }
-            operation = try enqueueReminderState(
-                for: updatedTask,
-                isCompleted: isCompleted,
-                completionCorrelationID: completionCorrelationID
-            )
             try savePersistenceContext()
         } catch {
             persistenceContext.rollback()
@@ -755,15 +757,50 @@ class ReminderSyncEngine: ObservableObject {
            persistenceContext === CoreDataStack.shared.viewContext {
             LongTermStore.shared.didCommitStagedChanges()
         }
+        sendTaskMutation(operation, task: updatedTask)
+        return true
+    }
+
+    private func stageTaskMutation(
+        _ task: TaskItem,
+        status: TaskStatus,
+        isCompleted: Bool,
+        completionCorrelationID: UUID? = nil
+    ) throws -> (task: TaskItem, operation: SyncOperationRecord) {
+        var current = task
+        // A stale editor or running focus session must never undo a later reparent/reorder.
+        if let latest = allTasks.first(where: { $0.id == task.id }) { current.hierarchy = latest.hierarchy }
+        current.steps = self.task(withID: task.id)?.steps ?? []
+        let updatedTask = preparedTask(current, status: status, isCompleted: isCompleted)
+        try stageTaskMetadata(
+            for: updatedTask.reminderID,
+            priority: updatedTask.priority,
+            category: updatedTask.category,
+            durationMinutes: updatedTask.steps.isEmpty ? updatedTask.durationMinutes : nil,
+            difficulty: updatedTask.difficulty,
+            progress: updatedTask.progress,
+            status: updatedTask.status,
+            progressSegments: updatedTask.timeSegments,
+            priorityAssessment: updatedTask.priorityAssessment,
+            writesPriorityAssessment: true
+        )
+        let operation = try enqueueReminderState(
+            for: updatedTask,
+            isCompleted: isCompleted,
+            completionCorrelationID: completionCorrelationID
+        )
+        return (updatedTask, operation)
+    }
+
+    private func sendTaskMutation(_ operation: SyncOperationRecord, task: TaskItem) {
         let reconciler = reconcilerProvider()
         reconciler.reminderOperationRecorded()
         switch reminderSyncModeProvider() {
         case .legacy, .active:
             reconciler.requestReminderReconcile()
         case .shadow:
-            enqueueShadowWrite(operation: operation, task: updatedTask)
+            enqueueShadowWrite(operation: operation, task: task)
         }
-        return true
     }
 
     private func enqueueReminderState(
