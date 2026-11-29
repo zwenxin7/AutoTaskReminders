@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import EventKit
 
 @MainActor
 final class EdgeDeadlinePresentation: ObservableObject {
@@ -34,6 +35,7 @@ final class EdgeDeadlinePresentation: ObservableObject {
 @MainActor
 struct EdgeDeadlinesView: View {
     @ObservedObject var presentation: EdgeDeadlinePresentation
+    @ObservedObject var planning: EdgePlanningModel = .shared
     @ObservedObject private var sync = ReminderSyncEngine.shared
     @ObservedObject private var health = AppHealthState.shared
     @ObservedObject private var themes = ListThemeStore.shared
@@ -41,6 +43,7 @@ struct EdgeDeadlinesView: View {
     @ObservedObject private var longTerm = LongTermStore.shared
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
+    @State private var calendarRevision = 0
     let onStart: (String) -> Void
     let onStartCalendar: (EdgeCalendarEntry) -> Void
     let onClose: () -> Void
@@ -57,6 +60,12 @@ struct EdgeDeadlinesView: View {
     }
     private var error: String? {
         presentation.actionError ?? health.reminders.message ?? health.storage.message ?? sync.lastSyncError
+    }
+
+    private struct CalendarQuery: Equatable {
+        var isPresented: Bool
+        var isUsable: Bool
+        var revision: Int
     }
 
     var body: some View {
@@ -97,36 +106,17 @@ struct EdgeDeadlinesView: View {
                 Text(unavailable).font(.system(size: 12)).foregroundColor(.secondary)
                     .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
-                EdgeDeadlineDaysView(
-                    days: snapshot, presentation: presentation, colors: themes.colors,
-                    sessions: EdgeDeadlineRules.nextSessions(
-                        blocks: plans.plannedCalendarBlocks, anchors: longTerm.anchors, now: presentation.now),
-                    onStart: onStart
-                )
-                .id(presentation.presentationID)
+                deadlines(snapshot)
             }
             if presentation.tab == .calendar, let unavailable {
                 Text(unavailable).font(.system(size: 10)).foregroundColor(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(8)
-            } else if unavailable == nil, let error {
-                Text(error).font(.system(size: 10)).foregroundColor(.primaryRed)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                    .accessibilityIdentifier("edge-deadline-error")
+            } else if presentation.tab == .calendar, let error {
+                errorText(error)
             }
-            if presentation.tab == .deadlines {
+            if presentation.tab == .deadlines, unavailable != nil {
                 Divider()
-                HStack(spacing: 6) {
-                    if unavailable == nil { Text(unfinishedSummary(snapshot)) }
-                    Spacer()
-                    if sync.isSyncing {
-                        ProgressView().controlSize(.mini)
-                        Text("Syncing…")
-                    } else if unavailable == nil, let first = snapshot.first {
-                        Text("\(snapshot.reduce(0) { $0 + $1.completed.count }) done since \(first.date.formatted(.dateTime.weekday(.abbreviated)))")
-                    }
-                }
-                .font(.system(size: 9)).foregroundColor(.secondary)
-                .padding(.horizontal, 12).frame(height: 28)
+                summary(snapshot).frame(height: EdgeDeadlineLayout.footerHeight)
             }
         }
         .background {
@@ -140,12 +130,56 @@ struct EdgeDeadlinesView: View {
                 .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.07 : 0.55), lineWidth: 0.5)
                 .padding(0.5).allowsHitTesting(false)
         }
-        .onExitCommand(perform: onClose)
+        .onExitCommand { planning.choices == nil ? onClose() : planning.closeChoices() }
+        .onChange(of: presentation.tab) { _ in planning.closeChoices() }
+        .task(id: CalendarQuery(isPresented: presentation.isPresented, isUsable: health.calendar.isUsable,
+                                revision: calendarRevision)) {
+            if presentation.isPresented { await planning.refresh() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged).receive(on: RunLoop.main)) { _ in
+            calendarRevision += 1
+        }
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { date in
             if presentation.isPresented { presentation.refreshClock(date) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("edge-deadlines")
+    }
+
+    private func deadlines(_ snapshot: [EdgeDeadlineDay]) -> some View {
+        EdgeDeadlinesContent(
+            days: snapshot, presentation: presentation, planning: planning, tasks: sync.planningTasks,
+            sessions: EdgeDeadlineRules.nextSessions(
+                blocks: plans.plannedCalendarBlocks, anchors: longTerm.anchors, now: presentation.now),
+            colors: themes.colors, error: error, onRetryCalendar: retryCalendar, onStart: onStart
+        ) { summary(snapshot) }
+    }
+
+    private func summary(_ snapshot: [EdgeDeadlineDay]) -> some View {
+        HStack(spacing: 6) {
+            if unavailable == nil { Text(unfinishedSummary(snapshot)) }
+            Spacer()
+            if sync.isSyncing {
+                ProgressView().controlSize(.mini)
+                Text("Syncing…")
+            } else if unavailable == nil, let first = snapshot.first {
+                Text("\(snapshot.reduce(0) { $0 + $1.completed.count }) done since \(first.date.formatted(.dateTime.weekday(.abbreviated)))")
+            }
+        }
+        .font(.system(size: 9)).foregroundColor(.secondary).padding(.horizontal, 12)
+    }
+
+    private func errorText(_ text: String) -> some View {
+        Text(text).font(.system(size: 10)).foregroundColor(.primaryRed)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+            .accessibilityIdentifier("edge-deadline-error")
+    }
+
+    private func retryCalendar() {
+        Task {
+            if !health.calendar.isUsable { await AppLifecycleCoordinator.shared.applicationDidBecomeActive() }
+            calendarRevision += 1
+        }
     }
 
     private func unfinishedSummary(_ days: [EdgeDeadlineDay]) -> String {
@@ -155,13 +189,71 @@ struct EdgeDeadlinesView: View {
     }
 }
 
+/// Everything below the tabs in Deadlines: the days, Other tasks, footer and time choices.
+@MainActor
+struct EdgeDeadlinesContent<Summary: View>: View {
+    let days: [EdgeDeadlineDay]
+    @ObservedObject var presentation: EdgeDeadlinePresentation
+    @ObservedObject var planning: EdgePlanningModel
+    let tasks: [TaskItem]
+    let sessions: [String: EdgeSession]
+    let colors: [String: String]
+    var error: String?
+    var onRetryCalendar: () -> Void = {}
+    let onStart: (String) -> Void
+    @ViewBuilder let summary: () -> Summary
+
+    var body: some View {
+        let others = EdgeDeadlineRules.otherTasks(tasks, days: days, now: presentation.now)
+        let showsPlanning = EdgePlanningFooter.isNeeded(planning)
+        VStack(spacing: 0) {
+            EdgeDeadlineDaysView(
+                days: days, presentation: presentation, planning: planning, colors: colors,
+                sessions: sessions, onStart: onStart
+            )
+            .id(presentation.presentationID)
+            .padding(.bottom, others.isEmpty ? 0 : EdgeDeadlineLayout.otherBarHeight)
+            .overlay(alignment: .bottom) {
+                if !others.isEmpty {
+                    EdgeOtherTasksView(tasks: others, planning: planning, isPresented: presentation.isPresented) { task in
+                        EdgeDeadlineTaskRow(
+                            task: task, color: Color(hex: colors[task.reminderListIdentifier ?? ""] ?? "#5B8DEF"),
+                            now: presentation.now, session: EdgeDeadlineRules.nextSession(for: task, in: sessions),
+                            planning: planning, onStart: { onStart(task.id) })
+                    }
+                }
+            }
+            if let error {
+                Text(error).font(.system(size: 10)).foregroundColor(.primaryRed)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                    .accessibilityIdentifier("edge-deadline-error")
+            }
+            Divider()
+            summary()
+                .frame(maxWidth: .infinity).frame(height: EdgeDeadlineLayout.footerHeight)
+                .accessibilityHidden(showsPlanning)
+                .overlay(alignment: .bottom) {
+                    if showsPlanning {
+                        EdgePlanningFooter(planning: planning, now: presentation.now, onRetry: onRetryCalendar)
+                    }
+                }
+        }
+        .overlay(alignment: .bottom) {
+            if let choices = planning.choices {
+                EdgePlanChoicesView(choices: choices, planning: planning, now: presentation.now).id(choices.id)
+            }
+        }
+    }
+}
+
 /// The shared day list. It opens with Today centered, or at Today's top if Today doesn't fit.
 @MainActor
 struct EdgeDeadlineDaysView: View {
     let days: [EdgeDeadlineDay]
     @ObservedObject var presentation: EdgeDeadlinePresentation
+    var planning: EdgePlanningModel = .shared
     let colors: [String: String]
-    var sessions: [String: Date] = [:]
+    var sessions: [String: EdgeSession] = [:]
     let onStart: (String) -> Void
 
     private var today: EdgeDeadlineDay? {
@@ -179,7 +271,7 @@ struct EdgeDeadlineDaysView: View {
                         ForEach(days) { day in
                             let isToday = day.id == today?.id
                             EdgeDeadlineDayView(
-                                day: day, presentation: presentation,
+                                day: day, presentation: presentation, planning: planning,
                                 collapsedHeight: isToday ? overview.todayHeight : overview.dayHeight,
                                 collapsedRows: isToday ? overview.todayRows : EdgeDeadlineRules.collapsedTaskLimit,
                                 colors: colors, sessions: sessions, onStart: onStart
@@ -206,16 +298,15 @@ struct EdgeDeadlineDaysView: View {
 struct EdgeDeadlineDayView: View {
     let day: EdgeDeadlineDay
     @ObservedObject var presentation: EdgeDeadlinePresentation
+    var planning: EdgePlanningModel = .shared
     let collapsedHeight: CGFloat
     let collapsedRows: Int
     let colors: [String: String]
-    var sessions: [String: Date] = [:]
+    var sessions: [String: EdgeSession] = [:]
     let onStart: (String) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
-    @State private var hovered = false
     @State private var openWork: DispatchWorkItem?
-    @State private var closeWork: DispatchWorkItem?
 
     private var isToday: Bool {
         Calendar.autoupdatingCurrent.isDate(day.date, inSameDayAs: presentation.now)
@@ -245,7 +336,7 @@ struct EdgeDeadlineDayView: View {
                         EdgeDeadlineTaskRow(
                             task: task, color: color, now: presentation.now,
                             session: EdgeDeadlineRules.nextSession(for: task, in: sessions),
-                            onStart: { onStart(task.id) }
+                            planning: planning, onStart: { onStart(task.id) }
                         )
                         .transition(.opacity)
                     }
@@ -261,7 +352,7 @@ struct EdgeDeadlineDayView: View {
         .onHover(perform: hoverChanged)
         .onDisappear(perform: cancelHover)
         .onChange(of: presentation.isPresented) { shown in
-            if !shown { cancelHover(); expanded = false; hovered = false }
+            if !shown { cancelHover(); expanded = false }
         }
         .onChange(of: canExpand) { available in
             if !available { cancelHover(); setExpanded(false) }
@@ -312,63 +403,61 @@ struct EdgeDeadlineDayView: View {
         }
     }
 
-    private func hoverChanged(_ value: Bool) {
-        hovered = value
+    /// An opened day stays open until the panel closes, so the next row doesn't move before a click.
+    private func hoverChanged(_ inside: Bool) {
         cancelHover()
-        guard canExpand else { return }
+        guard inside, canExpand, !expanded else { return }
         let work = DispatchWorkItem {
             guard presentation.isPresented else { return }
-            setExpanded(hovered)
+            setExpanded(true)
         }
-        if value {
-            guard !expanded else { return }
-            openWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + EdgeDeadlineLayout.hoverDelay, execute: work)
-        } else if expanded {
-            closeWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + EdgeDeadlineLayout.leaveDelay, execute: work)
-        }
+        openWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + EdgeDeadlineLayout.hoverDelay, execute: work)
     }
 
     private func cancelHover() {
         openWork?.cancel(); openWork = nil
-        closeWork?.cancel(); closeWork = nil
     }
 }
 
 private struct EdgeDeadlineTaskRow: View {
+    private enum Control { case plan, start }
     let task: TaskItem
     let color: Color
     let now: Date
-    let session: Date?
+    let session: EdgeSession?
+    @ObservedObject var planning: EdgePlanningModel
     let onStart: () -> Void
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var focus: Control?
     @State private var hovered = false
+
+    private var title: String { task.title.isEmpty ? "Untitled task" : task.title }
+    private var daysLate: Int? { EdgeDeadlineRules.daysLate(task, now: now) }
+    private var dueTime: Date? { task.dueDateHasTime ? task.dueDate : nil }
+    private var isActive: Bool { hovered || focus != nil || planning.checkingTaskID == task.id }
+    private var hasDetail: Bool {
+        daysLate != nil || dueTime.map(isWithinDays) == true
+    }
 
     var body: some View {
         HStack(spacing: 5) {
-            Text(task.title.isEmpty ? "Untitled task" : task.title)
+            Text(title)
                 .font(.system(size: 11.5, weight: .regular)).tracking(-0.1).lineLimit(1).truncationMode(.tail)
-                .frame(maxWidth: .infinity, alignment: .leading).help(task.title)
-            if let days = EdgeDeadlineRules.daysLate(task, now: now) {
-                (Text("\(days)d late").foregroundColor(.primaryRed) +
-                    Text(session.map { " · \(EdgeDeadlineRules.sessionLabel($0, now: now))" } ?? "").foregroundColor(.secondary))
-                    .font(.system(size: 9)).monospacedDigit()
-                    .fixedSize()
-                    .help(lateDetail(days))
-                    .accessibilityLabel(lateDetail(days))
-            } else if task.dueDateHasTime, let date = task.dueDate {
-                Text(date.formatted(date: .omitted, time: .shortened))
-                    .font(.system(size: 9)).monospacedDigit()
-                    .foregroundColor(date < now ? .primaryRed : .secondary)
-                    .fixedSize()
-                    .frame(width: EdgeDeadlineLayout.timeColumnWidth, alignment: .trailing)
-            }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help([task.focusTitle.isEmpty ? title : task.focusTitle, lateDetail].compactMap { $0 }.joined(separator: "\n"))
+                .accessibilityLabel([title, lateDetail].compactMap { $0 }.joined(separator: ", "))
+            // The suggested time needs this space while the row is in use.
+            if !isActive { detail }
+            EdgePlanControl(task: task, session: session, now: now, isActive: isActive,
+                            showsFullTime: isActive || !hasDetail, planning: planning)
+                .focused($focus, equals: .plan)
             Button(action: onStart) {
                 Image(systemName: "play").font(.system(size: 10, weight: .medium)).frame(width: 24, height: 24)
             }
             .buttonStyle(.plain).foregroundColor(hovered ? .primaryBlue : .secondary)
+            .focused($focus, equals: .start)
             .help("Start in the existing focus window")
             .accessibilityLabel("Start \(task.title)")
             .accessibilityIdentifier("edge-deadline-start-\(task.id)")
@@ -382,7 +471,8 @@ private struct EdgeDeadlineTaskRow: View {
             }
             .allowsHitTesting(false).accessibilityHidden(true)
         }
-        .background(hovered ? Color.primaryBlue.opacity(0.025) : .clear)
+        .background(planning.lastChange?.taskID == task.id ? Color.primaryBlue.opacity(0.08)
+                    : hovered ? Color.primaryBlue.opacity(0.025) : .clear)
         .overlay(alignment: .bottom) { Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 0.5) }
         .contentShape(Rectangle())
         .onHover { hovered = $0 }
@@ -391,10 +481,34 @@ private struct EdgeDeadlineTaskRow: View {
         .accessibilityValue("Progress \(Int(EdgeDeadlineRules.progress(task.progress) * 100)) percent")
     }
 
-    private func lateDetail(_ days: Int) -> String {
-        let late = "\(days) day\(days == 1 ? "" : "s") late"
-        guard let session else { return "\(late), no planned time" }
-        return "\(late), planned for \(session.formatted(date: .abbreviated, time: .shortened))"
+    @ViewBuilder private var detail: some View {
+        if let daysLate {
+            Text("\(daysLate)d late").font(.system(size: 9)).monospacedDigit().foregroundColor(.primaryRed)
+                .fixedSize().accessibilityHidden(true)
+        } else if hasDetail, let dueTime {
+            // "Due" separates the deadline from the planned time beside it.
+            Text(session == nil ? dueTime.formatted(date: .omitted, time: .shortened) : "due \(shortTime(dueTime))")
+                .font(.system(size: 9)).monospacedDigit()
+                .foregroundColor(dueTime < now ? .primaryRed : .secondary)
+                .fixedSize()
+                .frame(width: session == nil ? EdgeDeadlineLayout.timeColumnWidth : nil, alignment: .trailing)
+        }
+    }
+
+    /// Tasks due after the last day shown would need a date as well as a time.
+    private func isWithinDays(_ date: Date) -> Bool {
+        let calendar = Calendar.autoupdatingCurrent
+        let end = calendar.date(byAdding: .day, value: EdgeDeadlineRules.futureDayCount + 1, to: calendar.startOfDay(for: now))!
+        return date < end
+    }
+
+    private func shortTime(_ date: Date) -> String {
+        Calendar.autoupdatingCurrent.component(.minute, from: date) == 0
+            ? date.formatted(.dateTime.hour()) : date.formatted(date: .omitted, time: .shortened)
+    }
+
+    private var lateDetail: String? {
+        daysLate.map { "\($0) day\($0 == 1 ? "" : "s") late" + (session == nil ? ", no planned time" : "") }
     }
 }
 

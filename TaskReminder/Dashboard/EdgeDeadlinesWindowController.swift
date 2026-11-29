@@ -8,10 +8,13 @@ struct EdgeDeadlinePointer {
 }
 
 /// Always-active tracking keeps passive panels usable over a different foreground app.
-private final class EdgeDeadlineHostingView<Content: View>: NSHostingView<Content> {
+final class EdgeDeadlineHostingView<Content: View>: NSHostingView<Content> {
     var entered: (() -> Void)?
     var exited: (() -> Void)?
     private var hoverArea: NSTrackingArea?
+
+    /// One click plans a task even while another app is active.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -24,14 +27,29 @@ private final class EdgeDeadlineHostingView<Content: View>: NSHostingView<Conten
         hoverArea = area
     }
 
-    override func mouseEntered(with event: NSEvent) { entered?() }
-    override func mouseExited(with event: NSEvent) { exited?() }
+    // SwiftUI needs these events from its own tracking area, or onHover never runs. Skip ours,
+    // because a second entered event can leave a row hovered after the pointer moves away.
+    override func mouseEntered(with event: NSEvent) {
+        if !isFromHoverArea(event) { super.mouseEntered(with: event) }
+        entered?()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if !isFromHoverArea(event) { super.mouseExited(with: event) }
+        exited?()
+    }
+
+    private func isFromHoverArea(_ event: NSEvent) -> Bool {
+        guard let hoverArea else { return false }
+        return event.trackingArea === hoverArea
+    }
 }
 
 @MainActor
 final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
     static let shared = EdgeDeadlinesWindowController()
     let presentation = EdgeDeadlinePresentation()
+    let planning: EdgePlanningModel
 
     private let health: AppHealthState
     private let lookupTask: @MainActor (String) -> TaskItem?
@@ -57,9 +75,13 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
     private enum HoverTarget: Equatable { case handle(UInt32), drawer, outside }
     private var hoverTarget: HoverTarget?
     private var dismissedHandle: UInt32?
+    private var holdsOpen = false
+    /// Choosing a time needs keyboard focus, but leaving the panel afterward should still close it.
+    private var tookFocusForChoices = false
 
     init(
         health: AppHealthState? = nil,
+        planning: EdgePlanningModel? = nil,
         lookupTask: @escaping @MainActor (String) -> TaskItem? = { ReminderSyncEngine.shared.task(withID: $0) },
         performStart: @escaping @MainActor (TaskItem) -> Bool = { TaskScheduler.shared.startTask($0) },
         lookupBlock: @escaping @MainActor (String) -> DailyPlanBlock? = { DailyPlanManager.shared.scheduledBlock(id: $0) },
@@ -77,6 +99,7 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
         }
     ) {
         self.health = health ?? .shared
+        self.planning = planning ?? .shared
         self.lookupTask = lookupTask
         self.performStart = performStart
         self.lookupBlock = lookupBlock
@@ -97,6 +120,13 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
         health.$lifecycle.combineLatest(health.$isUserSessionAvailable)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _, _ in self?.refreshAvailability() }
+            .store(in: &subscriptions)
+        planning.$choices.map { $0 != nil }.combineLatest(planning.$checkingTaskID.map { $0 != nil })
+            .removeDuplicates { $0 == $1 }
+            .sink { [weak self] choosing, checking in self?.planningChanged(choosing: choosing, checking: checking) }
+            .store(in: &subscriptions)
+        presentation.$tab
+            .sink { [weak self] tab in self?.updateKeyPolicy(for: tab) }
             .store(in: &subscriptions)
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: NSApplication.didUnhideNotification,
@@ -214,6 +244,22 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
 
     func windowDidResignKey(_ notification: Notification) {
         if notification.object as? NSWindow === drawer { closeDrawer() }
+    }
+
+    private func planningChanged(choosing: Bool, checking: Bool) {
+        holdsOpen = choosing || checking
+        if holdsOpen { closeWork?.cancel(); closeWork = nil }
+        // Check the pointer again, because it may have left while the panel was held open.
+        else { hoverTarget = nil }
+        if choosing, let drawer, presentation.isPresented, !drawer.isKeyWindow {
+            tookFocusForChoices = true
+            drawer.makeKey()
+        }
+    }
+
+    /// Clicking in Deadlines leaves keyboard focus in the current app. Calendar needs it for arrow keys.
+    private func updateKeyPolicy(for tab: EdgeDeadlinePresentation.Tab) {
+        drawer?.becomesKeyOnlyIfNeeded = tab == .deadlines
     }
 
     private var isAvailable: Bool {
@@ -347,7 +393,7 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
             panel.hasShadow = true
             panel.delegate = self
             let view = EdgeDeadlineHostingView(rootView: EdgeDeadlinesView(
-                presentation: presentation,
+                presentation: presentation, planning: planning,
                 onStart: { [weak self] in _ = self?.startTask(id: $0) },
                 onStartCalendar: { [weak self] in _ = self?.startCalendarEntry($0) },
                 onClose: { [weak self] in self?.closeDrawer() }
@@ -357,6 +403,7 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
             view.exited = { [weak self] in self?.checkPointer() }
             panel.contentView = view
             drawer = panel
+            updateKeyPolicy(for: presentation.tab)
         }
         guard let drawer else { return }
         let wasVisible = drawer.isVisible
@@ -374,7 +421,7 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
         } else { drawer.setFrame(frame, display: true) }
         // Hover must never take keyboard focus or activate Dashboard.
         drawer.orderFrontRegardless()
-        if keyboard { drawer.makeKeyAndOrderFront(nil) }
+        if keyboard { tookFocusForChoices = false; drawer.makeKeyAndOrderFront(nil) }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18
             drawer.animator().setFrame(frame, display: true)
@@ -384,10 +431,11 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
 
     private func scheduleClose() {
         openWork?.cancel(); closeWork?.cancel()
+        guard !holdsOpen else { return }
         let current = generation
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.generation == current, self.presentation.isPresented,
-                  self.drawer?.isKeyWindow != true else { return }
+                  !self.holdsOpen, self.drawer?.isKeyWindow != true || self.tookFocusForChoices else { return }
             let pointer = self.pointerState()
             guard pointer.buttons == 0 else { return }
             let point = pointer.location
@@ -406,6 +454,8 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
         dismissedHandle = handles.first(where: { $0.value.frame.contains(point) })?.key
         hoverTarget = nil
         presentation.isPresented = false
+        planning.panelDidClose()
+        tookFocusForChoices = false
         guard let drawer else { return }
         guard animated, drawer.isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             drawer.orderOut(nil); drawer.alphaValue = 1
