@@ -57,6 +57,13 @@ button:hover{background:var(--inner)}
 input[type=range]{flex:1;min-width:100px;accent-color:var(--blue)}
 output{font-variant-numeric:tabular-nums;min-width:4ch;text-align:right}
 
+/* Repeated Later */
+.reason{grid-column:2;font-size:13px;margin-top:4px;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}.reason span{color:var(--muted)}
+.ask{border-top:1px solid var(--line);padding-top:14px;display:grid;gap:10px}.ask strong{font-size:15px}
+.ask label{display:grid;gap:5px;font-weight:500}.ask small{font-size:12px;font-weight:400;color:var(--muted)}
+.ask textarea{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--muted);border-radius:7px;padding:8px 10px;resize:vertical;min-height:58px;width:100%}
+button:disabled{color:var(--muted);cursor:default}button:disabled:hover{background:var(--panel)}
+
 /* Editor */
 .editor{border-top:1px solid var(--line);padding-top:14px;display:grid;grid-template-columns:minmax(0,1fr) 190px;gap:14px 20px}
 .fields{display:grid;gap:10px;align-content:start}.fields>div{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center}
@@ -128,14 +135,17 @@ h3{font-size:13px;font-weight:600;color:var(--muted)}
 <div class="toast surface" id="toast" role="status" hidden></div>
 
 <script>
+const FREE_LATERS = 3; // The next one asks why.
+const REAL_WORK = 5; // Minutes of work that reset the count.
 const DAY = 1440, TODAY = new Date(2026, 10, 29);
 const at = (day, h, m = 0) => day * DAY + h * 60 + m;
 const LISTS = {Chemistry:'#c26a1d', Statistics:'#2f7fc1', English:'#8a5bb5', Research:'#2b8a68', Personal:'#7b7b85'};
 const clone = value => JSON.parse(JSON.stringify(value));
+const escape = text => text.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 const task = (id, title, list, day, time, dur, progress, imp, urg, extra = {}) =>
-  ({id, title, list, day, time, dur, progress, imp, urg, diff: 5, steps: [], plan: null, snooze: null, done: false, ...extra});
+  ({id, title, list, day, time, dur, progress, imp, urg, diff: 5, steps: [], plan: null, snooze: null, done: false, laters: 0, reason: '', reasonDraft: '', ...extra});
 const ordinary = () => [
   task('lab', 'Finish lab report', 'Chemistry', 0, 18 * 60, 45, 30, .9, .6),
   task('notes', 'Read course notes and prepare discussion questions', 'English', 0, 20 * 60, 30, 50, .5, .5),
@@ -153,6 +163,8 @@ const SCENES = {
     const late = {lab: [-3, null], notes: [-1, 1200], essay: [-12, 1020], books: [-6, null]};
     return ordinary().map(t => late[t.id] ? {...t, day: late[t.id][0], time: late[t.id][1]} : t);
   }, about: 'Several tasks are late. You still start with one, and the late total stays visible beside All tasks.'},
+  putoff: {name: 'Put off 3 times', tasks: () => ordinary().map(t => t.id === 'lab' ? {...t, laters: 3} : t),
+    about: 'You’ve already chosen Later three times for the lab report. Choose it again and you need to say what’s in the way, or you can start with just five minutes. Your reason appears the next time you see the task.'},
   planned: {name: 'Planned session', tasks: () => ordinary().map(t => t.id === 'stats' ? {...t, plan: {start: at(0, 15), len: 60}} : t),
     about: 'Statistics practice is planned for now, so it comes before the higher-ranked lab report. This follows what you chose, as the app’s planned reminders do.'},
   steps: {name: 'Task with steps', tasks: () => [task('proposal', 'Submit research proposal', 'Research', 0, 19 * 60, 90, 0, 1, .9, {steps: [
@@ -169,7 +181,7 @@ function reset(scene) {
   clearTimeout(toastTimer); clearInterval(tick);
   const {tasks, quiet = null, unset = false} = SCENES[scene];
   s = {scene, tasks: tasks(), now: at(0, 15), quiet, unset, popup: true, shown: null, session: null, ending: null,
-    edit: {popup: false, dash: null}, drafts: {}, menu: null, all: false, by: 'list', focused: 80, oldOpen: null, oldOverdue: false, returning: null};
+    edit: {popup: false, dash: null}, drafts: {}, menu: null, ask: null, all: false, by: 'list', focused: 80, oldOpen: null, oldOverdue: false, returning: null};
   s.popup = canInterrupt(next());
   toast(); render();
 }
@@ -255,9 +267,11 @@ function heading(t, label) {
   const dueItem = st && x.day == null ? due(t) : x;
   const facts = [planNow(t) ? `<span class="planned">Planned ${clock(t.plan.start)}–${clock(t.plan.start + t.plan.len)}</span>` : '',
     st && dueItem === t ? dueText(t).replace('Due', 'Big task due') : dueText(dueItem), minutes(x.dur), x.progress ? `${x.progress}% done` : '',
-    tier(t) < 3 && !isLate(t) && !planNow(t) && t.imp >= 2 / 3 ? 'Important' : ''].filter(Boolean);
+    tier(t) < 3 && !isLate(t) && !planNow(t) && t.imp >= 2 / 3 ? 'Important' : '',
+    t.laters >= FREE_LATERS && !s.session && !s.ending && s.ask?.where !== label ? `Put off ${t.laters} times` : ''].filter(Boolean);
   return `<div class="task">${check(t)}<p class="kicker">${dot(t)}<span>${context}</span></p><h2 id="${label}-title" tabindex="-1">${x.title}</h2>
-    <p class="meta" id="${label}-meta">${facts.join(' · ')}</p></div>`;
+    <p class="meta" id="${label}-meta">${facts.join(' · ')}</p>
+    ${t.laters > FREE_LATERS && t.reason && !s.session && !s.ending ? `<p class="reason" title="${escape(t.reason)}"><span>Last time:</span> ${escape(t.reason)}</p>` : ''}</div>`;
 }
 function editor(t, where, inRow) {
   const x = shown(t), d = draftOf(t) || {imp: t.imp, urg: t.urg};
@@ -285,14 +299,27 @@ function laterMenu(t, where) {
   const free = slots(t).map(o => button('later', when(o.start), t, '', `data-start="${o.start}"`)).join('');
   return `<div class="menu" id="${where}-menu"><span>${free ? 'Free times' : 'No free time before the deadline.'}</span>${free}${button('snooze', 'In 15 min', t)}</div>`;
 }
+function askWhy(t, where) {
+  const {start, text} = s.ask;
+  return `<div class="ask" id="${where}-ask"><div><strong>You’ve put this off ${t.laters} times.</strong>
+      <p>Is something in the way, or are you procrastinating?</p></div>
+    <label>Why can’t you do it now?<small>To choose Later, write one sentence.</small><textarea data-why rows="2" maxlength="300">${escape(text)}</textarea></label>
+    <div class="acts"><div>${button('back', 'Back', t, 'plain')}</div>
+      <div>${button('confirm', start == null ? 'Later · 15 min' : `Later · ${when(start)}`, t, '', text.trim() ? '' : 'disabled')}
+        ${button('start', 'Start for 5 min', t, 'primary', 'data-minutes="5"')}</div></div></div>`;
+}
 function working(where) {
   const t = find((s.session || s.ending).id);
   if (s.ending) return `<div class="end"><label>How much is done?<input type="range" min="0" max="100" step="5" value="${s.ending.progress}" data-end aria-label="Progress"><output>${s.ending.progress}%</output></label>
     ${button('finish', 'Save', t, 'primary', `data-where="${where}"`)}</div>`;
   return `<div class="acts"><div class="timer" data-timer>${mmss(s.session.left)}</div>
-    <div>${button('stop', 'Stop', t)}${button('pause', s.session.running ? 'Pause' : 'Resume', t, 'primary')}</div></div>`;
+    <div>${button('stop', 'Stop', t)}${s.session.left ? button('pause', s.session.running ? 'Pause' : 'Resume', t, 'primary')
+      : button('more', `Keep going · ${minutes(extraTime(t))}`, t, 'primary')}</div></div>`;
 }
+// After a 5-minute start, continue with the rest of the planned time. After a full session, add 15 minutes.
+const extraTime = t => s.session.full > s.session.total ? (s.session.full - s.session.total) / 60 : 15;
 function decision(t, where) {
+  if (s.ask?.where === where) return askWhy(t, where);
   const editing = where === 'popup' ? s.edit.popup : s.edit.dash === t.id;
   return `${editing ? editor(t, where) : ''}<div class="acts"><div>${editing ? saveButtons(t, where) : button('edit', 'Edit', t, 'plain', `data-where="${where}"`)}
     ${where === 'popup' && !planNow(t) && !editing && available().length > 1 ? button('shuffle', 'Shuffle', t, 'plain') : ''}</div>
@@ -394,6 +421,7 @@ function render() {
   const key = focusKey(document.activeElement), region = document.activeElement?.closest('#reminder,#dashboard')?.id;
   if (!next()) s.popup = false;
   const t = next();
+  if (s.ask && (mode === 'old' || t?.id !== s.ask.id || s.session || s.ending || (s.ask.where === 'popup' && !s.popup))) closeAsk();
   document.getElementById('clock').textContent = `${date(Math.floor(s.now / DAY)).toLocaleDateString('en-US', {weekday: 'long'})} ${clock(s.now)}`;
   document.getElementById('reminder').innerHTML = mode === 'new' ? newReminder(t) : oldReminder(t);
   document.getElementById('dashboard').innerHTML = mode === 'new' ? newDashboard(t) : oldDashboard();
@@ -415,6 +443,35 @@ function toast(title, detail, undo) {
 }
 
 /* Actions */
+// The task, not the popup, keeps an unfinished reason.
+function closeAsk() {
+  const t = s.ask && find(s.ask.id);
+  if (t) t.reasonDraft = s.ask.text;
+  s.ask = null;
+}
+const progressed = t => draftOf(t)?.target === target(t).id && draftOf(t).progress > target(t).progress;
+// Every kind of Later comes through here. The current app doesn't ask.
+function requestLater(b, t, start) {
+  if (mode === 'old' || t.laters < FREE_LATERS || progressed(t)) return postpone(t, start);
+  s.ask = {id: t.id, where: b.closest('#reminder') ? 'popup' : 'dash', start, text: s.ask?.id === t.id ? s.ask.text : t.reasonDraft};
+  s.menu = null; s.focusAsk = true; toast();
+}
+function postpone(t, start, reason = '') {
+  const wasNext = next() === t;
+  closeEditors(t); commit(t);
+  const before = {plan: clone(t.plan), snooze: t.snooze, laters: t.laters, reason: t.reason, popup: s.popup, shown: s.shown, returning: s.returning};
+  if (start == null) t.snooze = s.now + 15;
+  else { t.plan = {start, len: Math.ceil(target(t).dur / 15) * 15}; t.snooze = null; }
+  t.laters++; if (reason) t.reason = reason;
+  t.reasonDraft = '';
+  if (wasNext) s.popup = false;
+  s.ask = s.menu = s.shown = s.returning = null;
+  toast(start == null ? `Back at ${clock(t.snooze)}` : `Planned for ${when(start)}`, target(t).title, () => {
+    Object.assign(t, {plan: before.plan, snooze: before.snooze, laters: before.laters, reason: before.reason, reasonDraft: reason});
+    s.returning = before.returning;
+    if (!s.session) { s.popup = before.popup; s.shown = wasNext ? t.id : before.shown; }
+  });
+}
 function draft(t) {
   const x = target(t);
   if (s.drafts[t.id]?.target !== x.id) s.drafts[t.id] = {target: x.id, day: x.day, time: x.time, dur: x.dur, diff: x.diff, progress: x.progress, imp: t.imp, urg: t.urg};
@@ -423,6 +480,7 @@ function draft(t) {
 function commit(t) {
   const d = s.drafts[t.id]; if (!d) return;
   const {target: id, imp, urg, ...fields} = d, x = [t, ...t.steps].find(x => x.id === id);
+  if (x && fields.progress > x.progress) t.laters = 0;
   if (x) Object.assign(x, fields);
   Object.assign(t, {imp, urg}); delete s.drafts[t.id];
 }
@@ -465,33 +523,26 @@ const ACTIONS = {
     if (s.session?.id === t.id) return;
     if (s.session) settle();
     closeEditors(t); commit(t);
-    const left = planNow(t) ? t.plan.len * 60 : target(t).dur * 60;
-    Object.assign(s, {session: {id: t.id, left, total: left, running: true}, ending: null, popup: false, menu: null, returning: null, shown: null});
+    const full = (planNow(t) ? t.plan.len : target(t).dur) * 60;
+    const left = b.dataset.minutes ? Math.min(full, b.dataset.minutes * 60) : full;
+    closeAsk();
+    Object.assign(s, {session: {id: t.id, left, total: left, full, running: true}, ending: null, popup: false, menu: null, returning: null, shown: null});
     t.snooze = null; toast(); runTimer();
   },
   pause: () => { s.session.running = !s.session.running; },
   stop: (b, t) => { s.ending = {id: t.id, progress: target(t).progress}; settle(); },
   finish: (b, t) => {
+    if (s.ending.progress > target(t).progress) t.laters = 0;
     target(t).progress = s.ending.progress; const done = s.ending.progress === 100;
     s.ending = null; if (done) complete(t);
   },
-  later: (b, t) => {
-    const before = {plan: clone(t.plan), snooze: t.snooze, popup: s.popup, shown: s.shown, returning: s.returning}, wasNext = next() === t;
-    closeEditors(t); commit(t);
-    t.plan = {start: +b.dataset.start, len: Math.ceil(target(t).dur / 15) * 15}; t.snooze = null;
-    if (wasNext) s.popup = false; s.menu = s.shown = s.returning = null;
-    toast(`Planned for ${when(t.plan.start)}`, target(t).title, () => {
-      t.plan = before.plan; t.snooze = before.snooze; s.returning = before.returning;
-      if (!s.session) { s.popup = before.popup; s.shown = wasNext ? t.id : before.shown; }
-    });
-  },
-  snooze: (b, t) => {
-    const before = {snooze: t.snooze, popup: s.popup, shown: s.shown}, wasNext = next() === t;
-    closeEditors(t); commit(t); t.snooze = s.now + 15;
-    if (wasNext) s.popup = false; s.menu = s.shown = null;
-    toast(`Back at ${clock(t.snooze)}`, target(t).title, () => {
-      t.snooze = before.snooze; if (!s.session) { s.popup = before.popup; s.shown = wasNext ? t.id : before.shown; }
-    });
+  later: (b, t) => requestLater(b, t, +b.dataset.start),
+  snooze: (b, t) => requestLater(b, t, null),
+  confirm: (b, t) => { if (s.ask?.text.trim()) postpone(t, s.ask.start, s.ask.text.trim()); },
+  back: () => closeAsk(),
+  more: (b, t) => {
+    const extra = extraTime(t) * 60;
+    s.session.left += extra; s.session.total += extra; s.session.running = true;
   },
   done: (b, t) => complete(t),
   show: () => { s.popup = true; s.shown = null; },
@@ -506,19 +557,21 @@ const ACTIONS = {
   'old-overdue': () => { s.oldOverdue = !s.oldOverdue; }
 };
 function settle() { // Time worked is kept, whatever ends the session.
-  s.focused += Math.floor((s.session.total - s.session.left) / 60); s.session = null; endTimer();
+  const worked = Math.floor((s.session.total - s.session.left) / 60);
+  if (worked >= REAL_WORK) find(s.session.id).laters = 0;
+  s.focused += worked; s.session = null; endTimer();
 }
 function complete(t) {
   closeEditors(t); commit(t);
-  const x = target(t), before = {progress: x.progress, plan: clone(t.plan), popup: s.popup, shown: s.shown, returning: s.returning};
+  const x = target(t), before = {progress: x.progress, laters: t.laters, plan: clone(t.plan), popup: s.popup, shown: s.shown, returning: s.returning};
   const session = s.session?.id === t.id ? {...s.session, running: false} : null, wasNext = next() === t, focused = s.focused;
   if (session) settle();
   if (s.ending?.id === t.id) s.ending = null;
-  x.done = true; x.progress = 100;
+  x.done = true; x.progress = 100; t.laters = 0;
   if (x === t) t.plan = null;
   if (wasNext) { s.popup = false; s.shown = s.returning = null; s.menu = null; }
   toast(x === t ? 'Done' : 'Step done', x.title, () => {
-    x.done = false; x.progress = before.progress; t.plan = before.plan;
+    x.done = false; x.progress = before.progress; t.laters = before.laters; t.plan = before.plan;
     if (session && !s.session) { s.session = session; s.focused = focused; runTimer(); }
     else if (!s.session && wasNext) { s.popup = before.popup; s.shown = t.id; s.returning = before.returning; }
   });
@@ -526,9 +579,15 @@ function complete(t) {
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   ACTIONS[b.dataset.act](b, b.dataset.id ? find(b.dataset.id) : null); render();
+  if (s.focusAsk) { s.focusAsk = false; document.querySelector('[data-why]')?.focus({preventScroll: true}); }
 });
 document.addEventListener('input', e => {
   const el = e.target;
+  if (el.matches('[data-why]')) { // Don't redraw, or typing Chinese and other composed text would be interrupted.
+    s.ask.text = el.value;
+    el.closest('.ask').querySelector('[data-act=confirm]').disabled = !el.value.trim();
+    return;
+  }
   if (el.matches('[data-end]')) s.ending.progress = +el.value;
   else if (el.matches('[data-field=progress]')) draft(find(el.dataset.id)).progress = +el.value;
   else return;
@@ -546,7 +605,10 @@ document.addEventListener('wheel', e => {
 document.addEventListener('keydown', e => {
   const el = e.target.closest?.('.wheel'), n = {ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1}[e.key];
   if (el && n) { e.preventDefault(); adjust(el.dataset.field, find(el.dataset.id), n); }
-  if (e.key === 'Escape' && s.menu) { s.menu = null; render(); }
+  if (e.key === 'Escape' && !e.isComposing && (s.menu || s.ask)) {
+    const region = s.ask?.where; s.menu = null; closeAsk(); render();
+    if (region) document.getElementById(`${region}-title`)?.focus({preventScroll: true});
+  }
 });
 document.getElementById('scenes').insertAdjacentHTML('beforeend',
   Object.entries(SCENES).map(([v, x]) => `<button id="scene-${v}" data-act="scene" data-v="${v}">${x.name}</button>`).join(''));

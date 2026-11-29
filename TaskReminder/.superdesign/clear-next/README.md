@@ -31,6 +31,27 @@ Ranking copies `TaskRanker` for tasks on the priority map: reminder tier, then i
 - **Undo:** works for Later, delays and Done. It keeps saved edits. Undoing Done during a session brings back the timer, paused.
 - **Reminder status:** quiet hours show when reminders resume. If no Availability is set, the Dashboard explains that regular reminders won't appear. **The current app shows no regular reminders in this case** because `AvailabilityRules.eligibleTaskTypeIDs` returns no lists, and only says "No Availability blocks today."
 
+## Repeated Later
+
+Try **Put off 3 times**. The goal is to notice repeated avoidance and make the task easier to start, without punishing a busy day.
+
+- **The first three Laters are unchanged.** From the fourth, the app shows the count, asks "Is something in the way, or are you procrastinating?" and needs a written reason. Nothing is saved until you confirm. Start for 5 min, Back and Done never need a reason.
+- **What counts:** each confirmed Later, including another time or a short delay, from either screen. Shuffle, missed sessions and going Back don't count. Choosing Change after a Later must not count again. Planning in Calendar or the edge panel doesn't count.
+- **Each task has its own count.** A big task and its steps share one.
+- **What resets it:** one session with at least five minutes of work, more progress or a finished step. The limits are `FREE_LATERS` and `REAL_WORK`. Starting and stopping right away doesn't reset it.
+- **Undo** takes back the Later and keeps the reason as a draft. Undoing Done restores the count. Back and Escape also keep the draft.
+- **Next time:** "Put off 4 times" and "Last time: ..." appear until the count resets. Long reasons use up to two lines, with the full text on hover.
+- **Start for 5 min** is an addition. When it ends, Keep going offers the rest of the planned time.
+- **Any text counts as a reason.** Judging length, grammar or sincerity would punish people with good reasons and be easy to get around.
+
+## Recommendations
+
+1. Keep the app's ranking for Now and Next, and always show the late total.
+2. Remove the Deadlines column from the Dashboard.
+3. Show reminder values after clicking Edit, rather than all the time.
+4. If no Availability exists, allow regular reminders during reminder hours. When those hours cover the whole day, use 8 AM to 10 PM, as Smart Later does. Any saved Availability should keep limiting reminders as it does now. This prototype still shows the warning instead.
+5. Ask for a reason from the fourth Later. Try this limit before adding a setting.
+
 ## Decide after trying it
 
 1. Should late tasks always come before tasks due soon? The app's ranking can put an important task due tomorrow above a less important late one. The edge panel always puts late tasks first in Today. Try **Falling behind**.
@@ -48,6 +69,11 @@ Ranking copies `TaskRanker` for tasks on the priority map: reminder tier, then i
 
 ## Before building it in the Mac app
 
+- Save the Later count and reasons on this Mac, not in Apple Reminders notes, which may be shared. Save each count together with its Later, so a failed save changes neither. Keep both after a restart.
+- Don't use `.snoozed` activity events for the count. They stop when activity tracking is off, and Undo doesn't remove them. Keep earlier reasons available in the task's history, separate from progress notes, and delete them with the task.
+- Cover every Later path: suggested and custom times, short delays, planned and missed sessions, and big tasks with steps. Keep the reminder open while the question is open. Check the time again when the user confirms. Long-term session Snooze needs a separate decision.
+- Decide whether clearing history also clears these counts and reasons. Test typing in Chinese and other input methods, VoiceOver and quitting with a draft open.
+
 - Put the choice in one place that both the scheduler and Dashboard use. Keep checks such as intervals, reminder hours, Availability and open windows separate. With different reminder times for each list, decide whether Availability also affects which task is chosen. If it doesn't, the reminder could differ from the Dashboard's task.
 - Decide what Dashboard shows when a delayed task, missed session or recently worked-on task affects the reminder order. The demo's Skip button only covers tasks due back.
 - Decide how Done and Undo affect Apple Reminders, achievements, focus history and repeating tasks. Saving after the Undo period could avoid reversing them, but must survive quitting the app.
@@ -56,4 +82,4 @@ Ranking copies `TaskRanker` for tasks on the priority map: reminder tier, then i
 
 ## Checks
 
-`PLAYWRIGHT=/path/to/playwright node verify.cjs` covers 24 flows. It also checks every situation at 1240, 800 and 390 px in light and dark. Those checks cover sideways scrolling, script errors and network requests. In the redesign, they also cover text size and confirm that Start is the only highlighted action while editing. Text contrast is checked in **Falling behind**. Set `SHOTS=/output/folder` for screenshots.
+`PLAYWRIGHT=/path/to/playwright node verify.cjs` covers 36 flows. It also checks every situation at 1240, 800 and 390 px in light and dark. Those checks cover sideways scrolling, script errors and network requests. In the redesign, they also cover text size and confirm that Start is the only highlighted action while editing. The repeated Later question highlights only Start for 5 min, and long reasons are limited to two lines. Text contrast is checked in **Falling behind** and the repeated Later question. Set `SHOTS=/output/folder` for screenshots.

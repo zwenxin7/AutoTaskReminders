@@ -102,8 +102,9 @@ const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
     await check('Scrolling over a value changes it; pointing at it does not', 'busy', async () => {
       await pop('edit'); await page.hover('#popup [data-field=dur]');
       assert.equal(await text('#popup [data-field=dur]'), '45 min');
+      const before = await page.evaluate(() => scrollY);
       await page.mouse.wheel(0, -40); await page.waitForFunction(() => document.querySelector('#popup [data-field=dur]').textContent === '50 min');
-      assert.equal(await page.evaluate(() => scrollY), 0);
+      assert.equal(await page.evaluate(() => scrollY), before);
     });
     await check('Later and Start save open edits, and Undo keeps them', 'busy', async () => {
       await pop('edit'); await page.locator('#popup [data-field=dur]').press('ArrowUp');
@@ -205,6 +206,103 @@ const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
       assert.equal(await page.locator('#dashboard [data-act=start]').count(), 1);
     });
 
+    const why = '[data-why]', lab = 'Finish lab report';
+    await check('The first three Laters save normally, and the fourth asks why', 'busy', async () => {
+      await pop('later'); await page.click('[data-act=skip]');
+      for (let i = 0; i < 2; i++) {
+        await agree(lab); assert.doesNotMatch(await text('#popup-meta'), /Put off/);
+        await pop('menu'); await pop('snooze'); assert.equal(await page.locator(why).count(), 0);
+        await page.click('[data-act=skip]');
+      }
+      assert.match(await text('#popup-meta'), /Put off 3 times/);
+      await pop('menu'); await pop('snooze');
+      assert.match(await text('#popup-ask'), /put this off 3 times[\s\S]*procrastinating\?/);
+    });
+    await check('Later needs a reason, then shows it next time as plain text', 'putoff', async () => {
+      const reason = '<b>不知道</b> which data & chart to use';
+      await pop('later');
+      assert.equal(await see('#popup'), true); assert.equal(await page.locator('#later-today').count(), 0);
+      assert.equal((await text('#popup')).match(/3 times/g).length, 1, 'Show the count once');
+      assert.match(await text('#popup-ask'), /To choose Later, write one sentence/);
+      const confirm = page.locator('#popup [data-act=confirm]');
+      assert.equal(await confirm.isDisabled(), true);
+      await page.fill(why, '   '); assert.equal(await confirm.isDisabled(), true);
+      await page.fill(why, reason); assert.equal(await confirm.innerText(), 'Later · 4:15 PM');
+      await confirm.click(); assert.match(await text('#toast'), /Planned for 4:15 PM/);
+      await page.click('[data-act=skip]');
+      for (const area of ['#popup', '#now']) assert.equal(await text(area + ' .reason'), 'Last time: ' + reason);
+      assert.match(await text('#popup-meta'), /Put off 4 times/);
+      assert.equal(await page.locator('.reason b').count(), 0);
+    });
+    await check('Back and Escape keep the text without counting another Later', 'putoff', async () => {
+      await page.focus('#popup [data-act=later]'); await page.keyboard.press('Enter');
+      assert.equal(await page.evaluate(() => document.activeElement.matches('[data-why]')), true);
+      await page.keyboard.type('Too tired'); await page.keyboard.press('Escape');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'popup-title');
+      assert.match(await text('#popup-meta'), /Put off 3 times/);
+      await now('later'); assert.equal(await page.inputValue('#now ' + why), 'Too tired');
+      await now('back'); assert.equal(await page.locator(why).count(), 0);
+      assert.match(await text('#dash-meta'), /Put off 3 times/);
+    });
+    await check('Undo takes back the Later and keeps the reason as a draft', 'putoff', async () => {
+      await pop('later'); await page.fill(why, 'Waiting for data'); await pop('confirm');
+      await page.click('#undo'); await agree(lab);
+      assert.match(await text('#popup-meta'), /Put off 3 times/); assert.equal(await page.locator('.reason').count(), 0);
+      await pop('later'); assert.equal(await page.inputValue(why), 'Waiting for data');
+    });
+    await check('A short delay from the Dashboard also asks', 'putoff', async () => {
+      await now('menu'); await now('snooze');
+      assert.equal(await page.locator('#popup-ask').count(), 0);
+      await page.fill('#now ' + why, 'In class'); await now('confirm');
+      assert.match(await text('#toast'), /Back at 3:15 PM/);
+      await page.click('[data-act=skip]'); assert.match(await text('#popup-meta'), /Put off 4 times/);
+    });
+    await check('Cancel after Back keeps the original values, and confirming Later saves edits', 'putoff', async () => {
+      await pop('edit'); await page.locator('#popup [data-field=dur]').press('ArrowUp');
+      await pop('later'); await pop('back'); await pop('cancel');
+      assert.match(await text('#popup-meta'), /45 min/);
+      await pop('edit'); await page.locator('#popup [data-field=dur]').press('ArrowUp');
+      await pop('later'); await page.fill(why, 'Busy'); await pop('confirm'); await page.click('#undo');
+      assert.match(await text('#popup-meta'), /50 min/);
+    });
+    await check('Five minutes of work resets the count and can continue', 'putoff', async () => {
+      await pop('later'); await pop('start');
+      assert.equal(await text('#now [data-timer]'), '5:00');
+      await page.clock.runFor(301000); assert.equal(await text('#now [data-act=more]'), 'Keep going · 40 min');
+      await now('more'); assert.equal(await text('#now [data-timer]'), '40:00');
+      await now('stop'); await now('finish');
+      assert.doesNotMatch(await text('#dash-meta'), /Put off/); assert.match(await text('.foot'), /1h 25m/);
+      await now('later'); assert.equal(await page.locator(why).count(), 0);
+    });
+    await check('Less than five minutes does not reset the count', 'putoff', async () => {
+      await pop('start'); await page.clock.runFor(240000); await now('stop'); await now('finish');
+      assert.match(await text('#dash-meta'), /Put off 3 times/);
+    });
+    await check('More progress resets the count, but Shuffle does not change it', 'putoff', async () => {
+      await pop('shuffle'); assert.notEqual(await text('#popup-title'), lab);
+      await page.click('#scene-putoff'); await pop('edit');
+      await page.locator('#popup [data-field=progress]').fill('50');
+      await page.locator('#popup [data-field=progress]').dispatchEvent('change');
+      await pop('later'); assert.equal(await page.locator(why).count(), 0);
+      await page.click('#undo'); assert.match(await text('#popup-meta'), /50% done/);
+      assert.doesNotMatch(await text('#popup-meta'), /Put off/);
+    });
+    await check('Undoing Done restores the count', 'putoff', async () => {
+      await now('done'); await page.click('#undo');
+      assert.match(await text('#dash-meta'), /Put off 3 times/);
+    });
+    await check('Switching to another task closes the question and keeps its text', 'putoff', async () => {
+      await pop('later'); await page.fill(why, 'Need help');
+      await page.click('#next [data-act=start] >> nth=0');
+      assert.equal(await page.locator(why).count(), 0);
+      await now('done'); await now('later');
+      assert.equal(await page.inputValue(why), 'Need help');
+    });
+    await check('The current app never asks', 'putoff', async () => {
+      await page.click('#mode-old'); await pop('later');
+      assert.equal(await page.locator(why).count(), 0); assert.match(await text('#toast'), /Planned/);
+    });
+
     // Every situation, including long titles and open editors, in light and dark.
     const scenes = await page.locator('[data-act=scene]').evaluateAll(els => els.map(e => e.dataset.v));
     for (const colorScheme of ['light', 'dark']) for (const width of [1240, 800, 390]) {
@@ -216,6 +314,15 @@ const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
         await fits('Page');
         const shot = async name => { if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, `${mode}-${name}-${width}-${colorScheme}.png`), fullPage: true }); };
         await shot(scene);
+        if (mode === 'new' && scene === 'putoff') {
+          await pop('later'); await fits('Question');
+          assert.deepEqual(await page.locator('#popup .primary').allInnerTexts(), ['Start for 5 min']);
+          await shot('putoff-question');
+          await page.fill(why, 'W'.repeat(300)); await pop('confirm');
+          await page.click('[data-act=skip]'); await fits('Long reason');
+          assert.ok(await page.locator('#popup .reason').evaluate(e => e.clientHeight <= 40 && e.title.length === 300), 'Long reasons use at most two lines'); await shot('putoff-next-time');
+          await page.click('#scene-putoff');
+        }
         if (mode === 'new' && scene !== 'clear') {
           await page.click('#all-toggle'); await fits('All tasks');
           if (await see('#popup')) await pop('edit'); else await now('edit');
@@ -228,7 +335,9 @@ const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
         }
       }
       // Text contrast, measured against the nearest solid background.
-      await page.click('#mode-new'); await page.click('#scene-late');
+      for (const scene of ['late', 'putoff']) {
+      await page.click('#mode-new'); await page.click('#scene-' + scene);
+      if (scene === 'putoff') { await pop('later'); await page.fill(why, 'A reason'); }
       const low = await page.evaluate(() => {
         const rgb = c => (c.match(/[\d.]+/g) || []).map(Number), lum = c => { const [r, g, b] = c.map(v => (v /= 255) <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b; };
         return [...document.querySelectorAll('.desk *')].filter(e => [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim())).map(e => {
@@ -237,7 +346,8 @@ const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
           return [e.textContent.trim().slice(0, 30), +((a + .05) / (b + .05)).toFixed(2)];
         }).filter(x => x[1] < 4.5);
       });
-      assert.deepEqual(low, [], `Low contrast: ${colorScheme} ${width}`);
+      assert.deepEqual(low, [], `Low contrast: ${scene} ${colorScheme} ${width}`);
+      }
     }
     assert.deepEqual(errors, []); assert.deepEqual(requests, []);
     console.log(`${passed} flows passed; all situations checked at 3 widths in light and dark`);
