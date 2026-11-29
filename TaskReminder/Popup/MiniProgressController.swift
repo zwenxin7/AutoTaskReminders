@@ -127,6 +127,7 @@ class MiniProgressController: NSObject, ObservableObject {
         if let applicationObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(applicationObserver)
         }
+        stopWatchingOutsideClicks()
     }
 
     private let stateKey = "miniProgressItems"
@@ -146,6 +147,11 @@ class MiniProgressController: NSObject, ObservableObject {
     private var replacingSessionID: String?
     private var notifiedTimerAlerts: [String: UUID] = [:]
     private var hoverWorkItem: DispatchWorkItem?
+    private var outsideClickMonitors: [Any] = []
+    /// Replaceable so clicks made elsewhere on the Mac can't fold timers during tests.
+    static var addGlobalClickMonitor: (NSEvent.EventTypeMask, @escaping (NSEvent) -> Void) -> Any? = {
+        NSEvent.addGlobalMonitorForEvents(matching: $0, handler: $1)
+    }
     var taskSnapshot: () -> [TaskItem] = { [] }
     var startNextTask: (TaskItem) -> Bool = { _ in false }
     var onTimerAlert: () -> Void = {
@@ -539,6 +545,7 @@ class MiniProgressController: NSObject, ObservableObject {
     var isPetVisibleForTesting: Bool { petPanel?.isVisible == true }
     var isPetSelectorVisibleForTesting: Bool { petViewModel.isSelectorVisible }
     var visibleTaskIDForTesting: String? { visibleTaskID }
+    var isWatchingOutsideClicksForTesting: Bool { !outsideClickMonitors.isEmpty }
     var activeTimerCountForTesting: Int { timers.count }
     var petHidesOnDeactivateForTesting: Bool? { petPanel?.hidesOnDeactivate }
     func taskPanelHidesOnDeactivateForTesting(id: String) -> Bool? {
@@ -742,6 +749,55 @@ class MiniProgressController: NSObject, ObservableObject {
         recoverCollapsedBell()
     }
 
+    /// The open timer or session picker. The ring alone has nothing to collapse.
+    private var openPanel: NSPanel? {
+        if let visibleTaskID { return miniWindows[visibleTaskID] }
+        return petViewModel.isSelectorVisible ? petPanel : nil
+    }
+
+    /// Watches clicks only while something is open. Both monitors observe without consuming, so
+    /// the click still reaches whatever the user clicked.
+    private func watchOutsideClicks() {
+        guard outsideClickMonitors.isEmpty else { return }
+        let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        // The global monitor sees only other apps' clicks; the local one sees only ours.
+        let global = Self.addGlobalClickMonitor(clicks) { [weak self] event in
+            self?.handleClick(in: nil, clickCount: event.clickCount)
+        }
+        let local = NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self] event in
+            self?.handleClick(in: event.window, clickCount: event.clickCount)
+            return event
+        }
+        outsideClickMonitors = [global, local].compactMap { $0 }
+    }
+
+    private func stopWatchingOutsideClicks() {
+        outsideClickMonitors.forEach(NSEvent.removeMonitor)
+        outsideClickMonitors = []
+    }
+
+    /// Folds the open timer or picker when a click lands outside it. `window` is nil for clicks in
+    /// other apps. Timers and drafts are kept, as with the collapse button.
+    func handleClick(in window: NSWindow?, clickCount: Int = 1) {
+        guard let openPanel else {
+            stopWatchingOutsideClicks()
+            return
+        }
+        // The second click of a double-click on Start must not fold the timer it just opened,
+        // and a confirmation belongs to the session that asked for it.
+        guard clickCount <= 1, NSApp.modalWindow == nil else { return }
+        // Input-method candidates belong to another process; choosing one is still typing here.
+        if (openPanel.firstResponder as? NSTextView)?.hasMarkedText() == true { return }
+        // Popovers opened from the panel are its child windows.
+        var clicked = window
+        while let current = clicked {
+            if current === openPanel { return }
+            clicked = current.parent
+        }
+        if visibleTaskID == nil { hidePetSelector() } else { collapseAllToPet() }
+        stopWatchingOutsideClicks()
+    }
+
     /// Opens the shared selector only in response to a user click. Showing the passive pet itself
     /// never activates TaskReminder or steals focus from the user's current app.
     func showPetSelector() {
@@ -768,6 +824,7 @@ class MiniProgressController: NSObject, ObservableObject {
         withAnimation(accessibilityReduceMotion ? .linear(duration: 0.1) : .easeOut(duration: 0.18)) {
             petViewModel.isSelectorVisible = true
         }
+        watchOutsideClicks()
         guard let petPanel else { return }
         let target = petFrame(selectorVisible: true)
         WindowPresenter.bringToFront(petPanel, level: .floating)
@@ -794,6 +851,7 @@ class MiniProgressController: NSObject, ObservableObject {
             return
         }
         guard let panel = miniWindows[id], let model = viewModels[id] else { return }
+        watchOutsideClicks()
         let size = progressSize(compact: compact)
         if visibleTaskID == id, panel.isVisible, panel.alphaValue == 1 {
             let frame = panel.frame

@@ -117,6 +117,8 @@
 - [ ] One to three active items render stable progress-ring segments with running, paused, and overtime colors plus a count badge
 - [ ] Clicking the companion opens the live task selector; Return opens the selected task and Escape returns to the icon
 - [ ] Selecting a task restores only its full Mini Progress window; its collapse button returns to the shared companion
+- [ ] Clicking another app, the desktop or another TaskReminder window folds the open timer strip, session details or task selector to the ring; the click still works there, and timers and drafts are kept
+- [ ] Clicks inside the timer, its menus, the Force End confirmation and input-method candidates keep it open
 - [ ] Finishing one of several tasks refreshes the companion; finishing the final task removes it
 - [ ] Sleep/wake and relaunch restore active timers directly into companion mode without opening Dashboard or full progress windows
 - [ ] Full-screen Spaces, three rapid Space switches, and multiple monitors keep exactly one companion inside the visible bottom-right margin

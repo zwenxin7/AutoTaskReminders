@@ -3,6 +3,11 @@ import XCTest
 
 @MainActor
 final class MiniProgressRecoveryTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        MiniProgressController.addGlobalClickMonitor = { _, _ in nil }
+    }
+
     private func withController(_ body: (MiniProgressController, UserDefaults) -> Void) {
         let suite = "MiniProgressRecoveryTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!

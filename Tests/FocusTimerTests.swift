@@ -139,6 +139,11 @@ final class FocusTimerTests: XCTestCase {
 
 @MainActor
 final class FocusTimerControllerTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        MiniProgressController.addGlobalClickMonitor = { _, _ in nil }
+    }
+
     private func withController(_ body: (MiniProgressController, UserDefaults) throws -> Void) rethrows {
         let suite = "FocusTimerTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!

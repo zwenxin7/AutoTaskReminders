@@ -4,6 +4,11 @@ import SwiftUI
 
 @MainActor
 final class MiniProgressPresentationTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        MiniProgressController.addGlobalClickMonitor = { _, _ in nil }
+    }
+
     func testDesktopCompanionPillLeavesItsWindowMarginTransparent() throws {
         for scheme in [ColorScheme.light, .dark] {
             for showsTimer in [false, true] {
@@ -160,6 +165,135 @@ final class MiniProgressPresentationTests: XCTestCase {
         XCTAssertEqual(model.draftProgress, 0.65)
         XCTAssertEqual(controller.activeTimerCountForTesting, 1)
         XCTAssertEqual(writes, 1, "Only pause should write to the session")
+    }
+
+    func testClickingOutsideFoldsStripAndDetailsWithoutLosingDrafts() async throws {
+        let suite = "MiniProgressOutsideClick.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let controller = MiniProgressController(defaults: defaults)
+        defer { controller.closeAll(); defaults.removePersistentDomain(forName: suite) }
+        XCTAssertFalse(controller.isWatchingOutsideClicksForTesting)
+        XCTAssertTrue(controller.show(title: "Focus", id: "focus", progress: 0.2, estimatedMinutes: 25, type: .task))
+        let window = try panel(controller, id: "focus")
+        let model = try XCTUnwrap(controller.viewModelForTesting(id: "focus"))
+        model.draftNote = "Keep the draft"
+        model.draftProgress = 0.6
+        let otherWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 50, height: 50),
+                                   styleMask: .borderless, backing: .buffered, defer: false)
+        otherWindow.isReleasedWhenClosed = false
+        let popover = NSWindow(contentRect: otherWindow.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        popover.isReleasedWhenClosed = false
+        window.addChildWindow(popover, ordered: .above)
+        defer { window.removeChildWindow(popover); popover.close(); otherWindow.close() }
+
+        // Full details, then the strip; clicks in another app, then in another TaskReminder window.
+        for (compact, outside) in [(false, nil), (true, nil), (false, otherWindow), (true, otherWindow)] as [(Bool, NSWindow?)] {
+            if compact { controller.showPetSelector() } else { controller.restoreTask(id: "focus") }
+            XCTAssertEqual(model.isCompact, compact)
+            XCTAssertTrue(controller.isWatchingOutsideClicksForTesting)
+            controller.handleClick(in: window)
+            controller.handleClick(in: popover)
+            controller.handleClick(in: outside, clickCount: 2)
+            XCTAssertEqual(controller.visibleTaskIDForTesting, "focus")
+
+            controller.handleClick(in: outside)
+            XCTAssertNil(controller.visibleTaskIDForTesting)
+            XCTAssertFalse(controller.isWatchingOutsideClicksForTesting)
+            try await Task.sleep(nanoseconds: 500_000_000)
+            XCTAssertFalse(window.isVisible)
+            XCTAssertTrue(controller.isPetVisibleForTesting)
+        }
+        XCTAssertFalse(model.item.isPaused)
+        XCTAssertEqual(controller.activeTimerCountForTesting, 1)
+        XCTAssertEqual(model.draftNote, "Keep the draft")
+        XCTAssertEqual(model.draftProgress, 0.6)
+    }
+
+    func testClickingOutsideWaitsForInputMethodComposition() throws {
+        let suite = "MiniProgressComposition.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let controller = MiniProgressController(defaults: defaults)
+        defer { controller.closeAll(); defaults.removePersistentDomain(forName: suite) }
+        XCTAssertTrue(controller.show(title: "Focus", id: "focus", progress: 0.2, estimatedMinutes: 25, type: .task))
+        let window = try panel(controller, id: "focus")
+        let editor = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 20))
+        window.contentView?.addSubview(editor)
+        XCTAssertTrue(window.makeFirstResponder(editor))
+        editor.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0),
+                             replacementRange: NSRange(location: NSNotFound, length: 0))
+        controller.handleClick(in: nil)
+        XCTAssertEqual(controller.visibleTaskIDForTesting, "focus")
+        editor.unmarkText()
+        controller.handleClick(in: nil)
+        XCTAssertNil(controller.visibleTaskIDForTesting)
+    }
+
+    func testClickingOutsideClosesSessionPicker() throws {
+        let suite = "MiniProgressPickerClick.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let controller = MiniProgressController(defaults: defaults)
+        defer { controller.closeAll(); defaults.removePersistentDomain(forName: suite) }
+        for id in ["first", "second"] {
+            _ = controller.show(title: id, id: id, progress: 0, estimatedMinutes: 25, type: .task)
+        }
+        controller.collapseAllToPet(animated: false)
+        controller.showPetSelector()
+        controller.handleClick(in: try petPanel())
+        XCTAssertTrue(controller.isPetSelectorVisibleForTesting)
+        controller.handleClick(in: nil)
+        XCTAssertFalse(controller.isPetSelectorVisibleForTesting)
+        XCTAssertTrue(controller.isPetVisibleForTesting)
+        XCTAssertEqual(controller.activeTimerCountForTesting, 2)
+    }
+
+    func testClickMonitorsFoldTimerAndPassTheClickOn() async throws {
+        _ = NSApplication.shared
+        let original = MiniProgressController.addGlobalClickMonitor
+        var otherAppClick: ((NSEvent) -> Void)?
+        MiniProgressController.addGlobalClickMonitor = { mask, handler in
+            XCTAssertTrue(mask.isSuperset(of: [.leftMouseDown, .rightMouseDown, .otherMouseDown]))
+            otherAppClick = handler
+            return nil
+        }
+        defer { MiniProgressController.addGlobalClickMonitor = original }
+        let suite = "MiniProgressMonitor.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let controller = MiniProgressController(defaults: defaults)
+        defer { controller.closeAll(); defaults.removePersistentDomain(forName: suite) }
+        XCTAssertTrue(controller.show(title: "Focus", id: "focus", progress: 0.2, estimatedMinutes: 25, type: .task))
+        let timer = try panel(controller, id: "focus")
+        let other = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 50, height: 50),
+                             styleMask: .borderless, backing: .buffered, defer: false)
+        other.isReleasedWhenClosed = false
+        let button = ClickCountingView(frame: NSRect(x: 0, y: 0, width: 50, height: 50))
+        other.contentView = button
+        other.orderFrontRegardless()
+        defer { other.close() }
+
+        func click(_ window: NSWindow) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(
+                with: .leftMouseDown, location: NSPoint(x: 5, y: 5), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        // AppKit runs local monitors from sendEvent. The margin of the timer has no control to track.
+        NSApp.sendEvent(try click(timer))
+        XCTAssertEqual(controller.visibleTaskIDForTesting, "focus")
+        NSApp.sendEvent(try click(other))
+        XCTAssertNil(controller.visibleTaskIDForTesting)
+        XCTAssertEqual(button.clicks, 1, "The click must still reach its target")
+
+        otherAppClick = nil
+        controller.showPetSelector()
+        XCTAssertEqual(controller.visibleTaskIDForTesting, "focus")
+        try XCTUnwrap(otherAppClick)(click(other))
+        XCTAssertNil(controller.visibleTaskIDForTesting)
+    }
+
+    private final class ClickCountingView: NSView {
+        var clicks = 0
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func mouseDown(with event: NSEvent) { clicks += 1 }
     }
 
     private func nativeControl(_ id: String, in window: NSWindow) throws -> AnyObject {

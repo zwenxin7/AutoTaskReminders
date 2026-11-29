@@ -3,6 +3,11 @@ import XCTest
 
 @MainActor
 final class MiniProgressPetControllerTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        MiniProgressController.addGlobalClickMonitor = { _, _ in nil }
+    }
+
     func testCollapseKeepsTimersAndCreatesExactlyOneSharedPet() {
         let controller = MiniProgressController()
         controller.onItemUpdated = { _, _ in true }
