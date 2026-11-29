@@ -2,6 +2,8 @@
 
 Interactive proposal, November 29, 2026. Open `prototype.html` directly. It uses sample data and no network. **This has not been added to the Mac app.**
 
+> **The task choice needs to change.** A study of Availability and reminder timing found that ranking every task doesn't limit how many reminders appear. The user plans the day or week first, so Now, Next and reminders should follow that plan. The rules below show the current prototype, not the recommended behavior. Don't build them in the Mac app.
+
 ## Goal
 
 You should be able to tell what to do, and start it, within a few seconds. The reminder and Dashboard always show the same next task. One task stands out, a few come next, and the rest stay available.
@@ -29,7 +31,7 @@ Ranking copies `TaskRanker` for tasks on the priority map: reminder tier, then i
 - **Edits:** stay as drafts until Save. Start, Later and Done also save them. Cancel discards them. Opening another task keeps the draft, and its row says "Unsaved".
 - **After a session:** Stop asks how much is done, so the reminder doesn't need a progress control. Done skips that question.
 - **Undo:** works for Later, delays and Done. It keeps saved edits. Undoing Done during a session brings back the timer, paused.
-- **Reminder status:** quiet hours show when reminders resume. If no Availability is set, the Dashboard explains that regular reminders won't appear. **The current app shows no regular reminders in this case** because `AvailabilityRules.eligibleTaskTypeIDs` returns no lists, and only says "No Availability blocks today."
+- **Reminder status:** quiet hours show when reminders resume. With no Availability, the prototype warns that regular reminders won't appear. **Remove this warning:** the app is designed to stay quiet in this case (see `Design/task-type-availability-achievements-spec.md`), and that suits someone who plans first.
 
 ## Repeated Later
 
@@ -49,7 +51,7 @@ Try **Put off 3 times**. The goal is to notice repeated avoidance and make the t
 1. Keep the app's ranking for Now and Next, and always show the late total.
 2. Remove the Deadlines column from the Dashboard.
 3. Show reminder values after clicking Edit, rather than all the time.
-4. If no Availability exists, allow regular reminders during reminder hours. When those hours cover the whole day, use 8 AM to 10 PM, as Smart Later does. Any saved Availability should keep limiting reminders as it does now. This prototype still shows the warning instead.
+4. **Withdrawn:** allowing regular reminders without Availability. It could remind the user about every task all day. Reminders should follow the plan instead.
 5. Ask for a reason from the fourth Later. Try this limit before adding a setting.
 
 ## Decide after trying it
@@ -57,7 +59,7 @@ Try **Put off 3 times**. The goal is to notice repeated avoidance and make the t
 1. Should late tasks always come before tasks due soon? The app's ranking can put an important task due tomorrow above a less important late one. The edge panel always puts late tasks first in Today. Try **Falling behind**.
 2. Can custom deadline ranges move out of the Dashboard?
 3. Is it fine to edit a reminder only after clicking Edit? This would change the at-a-glance rule in `AGENTS.md`, which keeps editable values and progress visible. The Dashboard would also show weekly focus only in Achievements, and the list board would become a list. Update those rules only if this design is approved.
-4. Should regular reminders work without Availability? Explaining the problem is the smaller change. Treating no Availability as any time would remove a setup step.
+4. How should reminders and the Dashboard follow a day or week plan? No Availability must never mean reminders at any time.
 
 ## What this prototype leaves out
 
