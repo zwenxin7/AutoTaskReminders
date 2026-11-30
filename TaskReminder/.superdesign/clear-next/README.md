@@ -2,7 +2,7 @@
 
 Interactive proposal, November 29, 2026. Open `prototype.html` directly. It uses sample data and no network. **This has not been added to the Mac app.**
 
-> **The task choice needs to change.** A study of Availability and reminder timing found that ranking every task doesn't limit how many reminders appear. The user plans the day or week first, so Now, Next and reminders should follow that plan. The rules below show the current prototype, not the recommended behavior. Don't build them in the Mac app.
+> **The task choice needs to change.** A study of Availability and reminder timing found that ranking every task doesn't limit how many reminders appear. The user plans the day or week first, so Now, Next and reminders should follow that plan. The rules below show the current prototype, not the recommended behavior. Don't build them in the Mac app. See [Focus plan](../focus-plan/README.md) for the newer proposal.
 
 ## Goal
 
