@@ -2,6 +2,8 @@
 
 Interactive proposal, created November 2026. Open `prototype.html` directly. It uses sample data and no network. **This has not been added to the Mac app.**
 
+> **Newer proposal:** [Plan from the sidebar](../focus-sidebar/README.md) replaces this Dashboard planning. It removes the confirmation and lets suggestions prompt reminders. The other Focus and reminder rules here still apply unless that README changes them.
+
 It combines the approved Focus Priorities prototype (`taskreminder-focus.html`, November 24, 2026) with reminders that follow the user's plan. It keeps the approved Dashboard layout, opens to This Week, shows next steps and keeps Upcoming Deadlines. Carryover is now part of one suggested plan instead of having its own buttons. Reminder rules, Plan next week, long-term goals in This Week, the Now line, task order, the planned-time total and the repeated Later question are new proposals. It replaces the next-task rules in `../clear-next/`.
 
 ## Each part has one job

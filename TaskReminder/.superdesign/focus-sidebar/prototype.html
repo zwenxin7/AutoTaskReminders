@@ -1,0 +1,973 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plan from the Sidebar</title>
+<style>
+/* Follows the approved edge panel: 28 px rows, a 43 px date column, and Today centered in seven days.
+   Controls above the desktop and everything in the right column belong to the demo. */
+:root{
+  --page:#f0f1f4;--desk:#cfd6e0;--panel:#f8f8fa;--surface:#fff;--inset:#eeeff3;--rule:#d9dbe1;--text:#242428;--muted:#5c5e68;
+  --blue:#0059b8;--on-blue:#fff;--blue-fill:#e6f0fc;--blue-line:#a9c9ee;--green:#267644;--red:#b3261e;--warn:#835000;
+  --research:#8160bb;--coursework:#3e75b9;--personal:#4c875c;--goals:#b06a1f;--shadow:0 16px 44px rgba(25,28,40,.24);color-scheme:light}
+@media (prefers-color-scheme:dark){:root{
+  --page:#17181b;--desk:#2b3038;--panel:#27282b;--surface:#313236;--inset:#37383d;--rule:#47494f;--text:#f3f3f5;--muted:#b4b6bf;
+  --blue:#84bbff;--on-blue:#0b1d31;--blue-fill:#263a52;--blue-line:#46688f;--green:#8bd8a4;--red:#ff9a94;--warn:#f2bd69;
+  --research:#bba2ed;--coursework:#8fbcf5;--personal:#90c99c;--goals:#e0a567;--shadow:0 16px 44px rgba(0,0,0,.5);color-scheme:dark}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;padding:20px 16px 40px;background:var(--page);color:var(--text);font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+.page{max-width:1180px;margin:auto;display:grid;gap:12px}h1,h2,h3,p,ol,ul{margin:0}h1{font-size:22px;margin-bottom:3px}h2{font-size:14px}
+button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer}button:disabled{cursor:default;color:var(--muted)}
+:focus-visible{outline:2px solid var(--blue);outline-offset:1px}[tabindex="-1"]:focus{outline:none}
+.lead,.about{color:var(--muted);font-size:14px;max-width:78ch}.meta{color:var(--muted);font-size:11px}.late{color:var(--red);font-weight:500}.planned{color:var(--blue)}.warn{color:var(--warn)}
+.group{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.group>span{font-size:12px;color:var(--muted);min-width:56px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:26px;padding:3px 9px;border:1px solid var(--rule);border-radius:6px;background:var(--surface);font-size:12px}
+.btn:hover:not(:disabled){background:var(--inset)}.btn.plain{border-color:transparent;background:none;color:var(--blue)}
+.btn.primary{background:var(--blue);color:var(--on-blue);border-color:transparent;font-weight:600;padding-inline:13px}.btn.primary:hover{background:var(--blue);filter:brightness(.93)}
+.group .btn[aria-pressed=true],.chips .btn[aria-pressed=true]{background:var(--text);color:var(--panel);border-color:var(--text)}
+.acts{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.between{justify-content:space-between}.grow{min-width:0;flex:1}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--c);margin-right:3px}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 250px;gap:20px;align-items:start}.side{display:grid;gap:18px}.side ul,.side ol{padding-left:18px;margin-top:5px;font-size:12px;color:var(--muted)}.side li+li{margin-top:4px}
+.count{display:flex;justify-content:space-between;align-items:baseline}.count b{font-size:20px;font-variant-numeric:tabular-nums}
+
+/* Sample desktop */
+.desk{position:relative;height:940px;border-radius:12px;background:var(--desk);overflow:hidden}
+.menubar{height:26px;display:flex;justify-content:space-between;align-items:center;padding:0 14px;font-size:12px;background:var(--panel)}
+.doc{position:absolute;left:370px;right:28px;top:70px;height:460px;padding:30px;border-radius:10px;background:var(--surface);box-shadow:0 8px 28px rgba(25,28,40,.14)}
+.doc h2{font-size:18px;margin-bottom:10px}.doc textarea{width:100%;height:340px;border:0;background:none;resize:none;outline-offset:6px}
+.handle{position:absolute;left:0;top:430px;width:22px;height:88px;padding:0;border:0;background:none}
+.handle span{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;width:20px;height:68px;border:1px solid var(--rule);border-radius:8px;background:var(--panel);color:var(--blue)}
+.handle i{width:3px;height:22px;border-radius:2px;background:currentColor}
+.companion{position:absolute;right:16px;bottom:16px;display:flex;gap:10px;align-items:center;padding:8px 12px;border:1px solid var(--rule);border-radius:24px;background:var(--panel);font-variant-numeric:tabular-nums}
+.popup{position:absolute;left:calc(50% + 150px);top:140px;transform:translateX(-50%);width:min(540px,calc(100% - 370px));z-index:9;background:var(--surface);border:1px solid var(--rule);border-radius:14px;box-shadow:var(--shadow);padding:16px 18px;display:grid;gap:12px}
+.popup .body{display:grid;grid-template-columns:18px minmax(0,1fr);gap:3px 10px;align-items:center}.popup .body>*{grid-column:2}.popup .body>input{grid-column:1;grid-row:2}
+.popup h2{font-size:19px;line-height:1.25;overflow-wrap:anywhere}.popup .meta{font-size:12px}.reason{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.split{display:inline-flex}.split .btn:first-child:not(:last-child){border-radius:6px 0 0 6px}.split .btn+.btn{border-left:0;border-radius:0 6px 6px 0}
+.menu,.ask{border-top:1px solid var(--rule);padding-top:10px}.ask{display:grid;gap:8px}.ask label{display:grid;gap:4px}.ask textarea{min-height:52px;resize:vertical;border:1px solid var(--muted);border-radius:6px;background:var(--surface);padding:6px 8px}
+
+/* Sidebar */
+.edge{position:absolute;z-index:8;left:8px;top:34px;bottom:10px;width:320px;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--rule);border-radius:12px;background:var(--panel);box-shadow:var(--shadow);visibility:hidden;opacity:0;transform:translateX(-8px);transition:opacity .14s,transform .18s,visibility 0s .18s;user-select:none}
+.edge.open{visibility:visible;opacity:1;transform:none;transition:opacity .18s,transform .18s}
+.head{flex:none;height:40px;display:flex;justify-content:space-between;align-items:center;padding:0 7px 0 13px;border-bottom:1px solid var(--rule)}
+.tabs{display:flex;gap:15px}.tabs button{border:0;border-bottom:2px solid transparent;background:none;padding:3px 0;font-size:16px;letter-spacing:-.3px;color:var(--muted)}.tabs button[aria-selected=true]{color:var(--text);font-weight:600;border-color:var(--blue)}
+.icon{display:inline-grid;place-items:center;flex:none;width:22px;height:24px;padding:0;border:0;border-radius:5px;background:none;color:var(--muted)}.icon:hover{background:var(--inset);color:var(--blue)}.icon svg{width:10px;height:11px}
+.now{flex:none;display:flex;align-items:center;gap:8px;min-height:54px;padding:7px 10px 7px 13px;background:var(--blue-fill);border-bottom:1px solid var(--blue-line)}
+.now .name{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.now .meta{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.timer{font-size:17px;font-variant-numeric:tabular-nums}
+.now.ending{flex-wrap:wrap}.now.ending .grow{flex-basis:100%}.now input{flex:1;min-width:60px;accent-color:var(--blue)}output{min-width:4ch;text-align:right}
+#content{flex:1;min-height:0;display:flex;flex-direction:column}.days{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.day{display:flex;border-bottom:1px solid var(--rule);overflow:hidden;transition:height .3s cubic-bezier(.22,1,.36,1)}
+.stamp{flex:none;width:43px;border:0;border-right:1px solid var(--rule);background:none;padding:5px 0 0;display:flex;flex-direction:column;align-items:center;line-height:1.15;color:inherit}.stamp:disabled{color:inherit}
+.stamp b{font-size:19px;font-weight:300}.past .stamp{color:var(--muted)}.today .stamp{background:var(--blue-fill)}.today .stamp,.today .stamp .meta{color:var(--blue)}
+.rows{flex:1;min-width:0}.sum{height:22px;padding:4px 8px 0}
+.row{position:relative;display:flex;align-items:center;gap:5px;height:28px;padding:0 3px 0 7px;border-bottom:1px solid color-mix(in srgb,var(--rule) 55%,transparent);touch-action:none}
+.row:hover,.row:focus-within{background:color-mix(in srgb,var(--blue) 6%,transparent)}
+.round{appearance:none;flex:none;width:15px;height:15px;margin:0;border:1.3px solid var(--muted);border-radius:50%;cursor:pointer;display:grid;place-items:center}
+.round:checked{background:var(--green);border-color:var(--green)}.round:checked::after{content:"";width:6px;height:3px;border:solid var(--panel);border-width:0 0 1.5px 1.5px;transform:translateY(-1px) rotate(-45deg)}
+.round:disabled{opacity:.5;cursor:default}.suggested .round{border-style:dashed;border-color:var(--blue)}
+.title{flex:1;min-width:0;border:0;background:none;padding:0;text-align:left;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:grab}
+.row.quiet .title{color:var(--muted)}.row.done .title{color:var(--muted)}.row .meta{white-space:nowrap;font-variant-numeric:tabular-nums}
+.pill,.time{flex:none;height:21px;padding:0 5px;border-radius:5px;font-size:11px;line-height:1;white-space:nowrap;color:var(--blue);font-variant-numeric:tabular-nums}
+.pill{border:1px solid var(--blue-line);background:var(--blue-fill)}.pill:hover{border-color:var(--blue)}.time{border:1px solid transparent;background:none;padding:0 2px}.time:hover{border-color:var(--rule);background:var(--surface)}
+/* Extra actions stay hidden until hover, but the keyboard and VoiceOver can still reach them. */
+.row:not(:hover,:focus-within) .tool{position:absolute;right:28px;opacity:0;pointer-events:none}.row:is(:hover,:focus-within) .swap{display:none}
+.week,.finder{flex:none;border-top:1px solid var(--rule)}.week .bar{display:flex;justify-content:space-between;align-items:center;height:28px;padding:0 5px 0 13px}
+.seg{display:flex;gap:10px}.seg button{border:0;background:none;padding:2px 0;font-size:12px;color:var(--muted)}.seg button[aria-pressed=true]{color:var(--text);font-weight:600}
+.week .list{max-height:113px;overflow-y:auto}.week .list:empty::after{content:"Drag a task here.";display:block;padding:6px 13px 9px;font-size:11px;color:var(--muted)}
+.finder{position:relative}#find{width:100%;height:32px;border:0;background:none;padding:0 72px 0 13px;font-size:12px;user-select:text}#find::placeholder{color:var(--muted)}.finder>.meta{position:absolute;right:13px;bottom:8px;pointer-events:none}
+.results{max-height:228px;overflow-y:auto;border-bottom:1px solid var(--rule);background:var(--surface)}.create{width:100%;min-height:30px;border:0;background:none;text-align:left;padding:4px 13px;color:var(--blue);font-size:12px}.create:hover{background:var(--inset)}
+.foot{flex:none;display:flex;justify-content:space-between;align-items:center;gap:6px;min-height:34px;padding:3px 6px 3px 13px;border-top:1px solid var(--rule);font-size:11px;color:var(--muted)}.foot strong{font-weight:500;color:var(--text)}.foot .btn{font-size:11px;min-height:23px;padding:1px 7px}
+.sheet{position:absolute;z-index:3;inset:auto 0 0;max-height:calc(100% - 40px);overflow-y:auto;display:grid;gap:10px;padding:12px 13px;border-top:1px solid var(--rule);background:var(--surface);box-shadow:0 -10px 26px rgba(25,28,40,.16);user-select:text}
+.sheet h2{font-size:14px;overflow-wrap:anywhere}.sheet section{display:grid;gap:6px;border-top:1px solid var(--rule);padding-top:9px}.sheet h3{font-size:11px;font-weight:600;color:var(--muted)}.chips{display:flex;flex-wrap:wrap;gap:5px}
+.field{display:grid;grid-template-columns:70px minmax(0,1fr);gap:8px;align-items:center;font-size:12px}.field input[type=range]{width:100%;accent-color:var(--blue)}.wheel{display:inline-block;min-width:60px;padding:3px 8px;border:1px solid var(--rule);border-radius:6px;background:var(--inset);text-align:center;cursor:ns-resize}.wheel:hover{border-color:var(--blue)}
+.sheet select,.sheet input[type=time]{height:27px;border:1px solid var(--muted);border-radius:6px;background:var(--surface);padding:0 5px;font-size:12px}.steps label{display:flex;gap:7px;align-items:center;min-height:25px;font-size:12px}
+.over{box-shadow:inset 0 0 0 2px var(--blue)!important}.before{box-shadow:inset 0 2px 0 var(--blue)}.ghost{position:fixed;z-index:50;pointer-events:none;max-width:230px;padding:5px 9px;border-radius:7px;background:var(--blue);color:var(--on-blue);box-shadow:var(--shadow);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* Calendar in the sidebar */
+.calbar{flex:none;display:flex;justify-content:space-between;align-items:center;height:34px;padding:0 5px 0 13px;border-bottom:1px solid var(--rule);font-weight:500}
+.calscroll{flex:1;min-height:0;overflow-y:auto;padding:10px 8px 12px 0;display:grid;grid-template-columns:48px minmax(0,1fr)}
+.hours{position:relative}.hours span{position:absolute;right:6px;transform:translateY(-50%);font-size:11px;color:var(--muted);white-space:nowrap}
+.timeline{position:relative;height:624px;border:1px solid var(--rule);background:repeating-linear-gradient(to bottom,var(--rule) 0,var(--rule) 1px,transparent 1px,transparent calc(100%/13))}
+.slot{position:absolute;min-height:19px;overflow:hidden;padding:1px 5px;border:1px solid var(--blue-line);border-left:3px solid var(--blue);border-radius:4px;background:var(--blue-fill);font-size:11px;line-height:1.3;text-align:left;white-space:nowrap;text-overflow:ellipsis;touch-action:none}
+.slot.event{background:var(--inset);border-color:var(--rule);color:var(--muted)}.slot.off{background:var(--panel);border-style:dashed;color:var(--muted)}.slot.preview{z-index:4;border-style:dashed;pointer-events:none}
+.band{position:absolute;left:0;width:4px;background:var(--green);opacity:.5}.nowmark{position:absolute;inset-inline:0;border-top:2px solid var(--red);z-index:3;pointer-events:none}
+@media (max-width:940px){.layout{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:760px){.doc{left:40px;right:12px}.popup{left:50%;width:calc(100% - 24px);top:60px}.edge{width:min(320px,calc(100% - 16px))}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+
+<div class="page">
+  <header><h1>Plan from the sidebar</h1><p class="lead">Move your pointer to the blue tab on the left edge of the sample desktop. Today’s plan is ready. Starting, finishing, scheduling or dragging a task makes it part of your plan.</p></header>
+  <div class="group" role="group" aria-label="Situation" id="scenes"><span>Situation</span></div>
+  <div class="group" role="group" aria-label="Time" id="time"></div>
+  <p class="about" id="about"></p>
+  <div class="layout">
+    <section class="desk" id="desk" aria-label="Sample Mac desktop">
+      <div class="menubar"><span>Notes</span><span id="clock"></span></div>
+      <div class="doc"><h2>Lecture notes</h2><textarea id="notes" aria-label="Notes in another app">Keep typing here while you use the sidebar.</textarea></div>
+      <div id="reminder"></div><div class="companion" id="companion" hidden></div>
+      <button class="handle" id="handle" aria-label="Open sidebar"><span><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 2.5h10v8.5H1zM1 5h10M3.5 1v2.5M8.5 1v2.5" fill="none" stroke="currentColor"/></svg><i></i></span></button>
+      <aside class="edge" id="edge" aria-label="Sidebar">
+        <div class="head"><div class="tabs" role="tablist"><button role="tab" data-act="tab" data-v="plan">Plan</button><button role="tab" data-act="tab" data-v="calendar">Calendar</button></div><button class="icon" data-act="close" aria-label="Close sidebar">‹</button></div>
+        <div id="nowbar"></div><div id="content"></div><div class="week" id="week"></div>
+        <div class="finder" id="finder"><div class="results" id="results" hidden></div><input id="find" placeholder="Add or find a task" aria-label="Add or find a task" autocomplete="off"><span class="meta" id="others"></span></div>
+        <div class="foot" id="foot" role="status"></div><div id="sheet"></div>
+      </aside>
+    </section>
+    <aside class="side"><div><div class="count"><h2>Sidebar clicks</h2><b id="clicks">0</b></div><p class="meta">Drags count as one. Pointing doesn’t count.</p></div><div id="log"></div>
+      <div><h2>Try this</h2><ul><li>Open the sidebar without clicking.</li><li>Point at a task, then click its suggested time.</li><li>Drag a task to another day.</li><li>Drag a task onto <b>Calendar</b>, wait, then drop it on a time.</li><li>Drag a task from This Week to Today.</li><li>Click a task name for everything else.</li><li>Type in the notes while you point around the sidebar.</li></ul></div></aside>
+  </div>
+</div>
+
+<script>
+const DAY = 1440, BASE = new Date(2026, 10, 30); // Day 0 is Monday, November 30.
+const USUAL = 180, FREE_LATERS = 3, REAL_WORK = 5, OPEN = 8 * 60, CLOSE = 21 * 60, LATER_FROM = 9 * 60;
+const PERIODS = [[10 * 60, 12 * 60], [15 * 60, 17 * 60]], STORE = 'taskreminder-focus-sidebar-v1';
+const at = (day, h, m = 0) => day * DAY + h * 60 + m;
+const clone = value => JSON.parse(JSON.stringify(value));
+const escape = v => String(v).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
+
+const TASKS = [
+  {id: 'proposal', title: 'Write research proposal', list: 'Research', day: 43, steps: ['question', 'papers', 'outline']},
+  {id: 'question', title: 'Choose a research question', parent: 'proposal', dur: 30},
+  {id: 'papers', title: 'Find three relevant papers', parent: 'proposal', dur: 45},
+  {id: 'outline', title: 'Draft the outline', parent: 'proposal', dur: 60},
+  {id: 'labor', title: 'Read one paper on labor markets', list: 'Research', dur: 35, progress: 20},
+  {id: 'econ', title: 'Review ECON 400 practice set', list: 'Coursework', day: 4, time: 17 * 60, dur: 30},
+  {id: 'reflection', title: 'Submit COMP 110 reflection', list: 'Coursework', day: 1, time: 23 * 60 + 59, dur: 20},
+  {id: 'slides', title: 'Prepare presentation slides and practice explaining the main result clearly', list: 'Coursework', day: 8, dur: 90},
+  {id: 'resume', title: 'Update résumé', list: 'Personal', dur: 30},
+  {id: 'books', title: 'Return library books', list: 'Personal', day: -1, dur: 15},
+  {id: 'gre', title: 'Prepare for the GRE', list: 'Goals', day: 120, dur: 60, progress: 35},
+  {id: 'lab', title: 'Submit lab notes', list: 'Coursework', dur: 30, done: true, doneAt: at(0, 16)},
+  {id: 'room', title: 'Book a study room', list: 'Personal', dur: 10, done: true, doneAt: at(0, 11)},
+  {id: 'laundry', title: 'Do laundry', list: 'Personal', dur: 20, done: true, doneAt: at(-2, 14)}
+];
+const block = (id, task, start, len, more = {}) => ({id, task, start, len, state: 'planned', reminded: false, snooze: null, followed: false, later: false, ...more});
+const usualBlocks = () => [block('b1', 'econ', at(1, 14), 30), block('b2', 'gre', at(3, 16), 60), block('b3', 'gre', at(5, 10), 60)];
+const base = () => ({
+  tasks: Object.fromEntries(TASKS.map(t => [t.id, {day: null, time: null, dur: 0, progress: 0, done: false, doneAt: null, laters: 0, reason: '', draft: '', snooze: null, worked: {}, steps: [],
+    ...t, list: t.list || TASKS.find(p => p.id === t.parent).list}])),
+  // Saved choices. Suggestions stay separate until the user acts on them.
+  days: {0: ['labor'], 1: []}, weeks: {'-7': ['resume'], 0: ['proposal']}, longTerm: {0: ['gre'], 7: ['gre']},
+  suggested: [], order: [], why: {}, blocks: usualBlocks(), hidden: {}, used: {}, focused: {1: 0}, now: at(1, 8), availability: true,
+  popup: null, session: null, ending: null, log: [], nextID: 10
+});
+const SCENES = {
+  morning: {name: 'Morning', peek: true, make: () => {}, about: 'The sidebar opens by itself once each morning, then closes. It doesn’t interrupt your typing, and there’s nothing to confirm. Skip ahead without choosing anything: you still get at most one suggestion in each Availability period.'},
+  day: {name: 'During the day', make: s => { s.now = at(1, 9, 30); s.days[1] = ['question', 'labor']; }, about: 'Two tasks are already part of your plan. Dashed circles mark suggestions. Start, schedule or move one to add it to your plan.'},
+  full: {name: 'Too much today', make: s => { s.now = at(1, 9, 30); s.days[1] = ['proposal', 'labor', 'slides', 'reflection']; }, about: 'You’ve chosen more than you usually do, so nothing extra is suggested. Drag a task to another day, or click × to leave it out of today.'},
+  putoff: {name: 'Put off 3 times', make: s => { s.now = at(1, 10); s.days[1] = ['question', 'labor']; s.tasks.proposal.laters = 3; }, about: 'The fourth Later still asks why. You can also start for five minutes or choose Not today.'},
+  sunday: {name: 'Sunday evening', make: s => {
+    s.now = at(6, 17); s.weeks[0] = ['proposal', 'resume']; s.days = {}; s.focused = {6: 0};
+    for (const [id, day] of [['question', 2], ['econ', 3], ['reflection', 1], ['books', 4]]) Object.assign(s.tasks[id], {done: true, progress: 100, doneAt: at(day, 15)});
+    s.blocks = [block('b4', 'gre', at(9, 16), 60)];
+  }, about: 'Next already includes your unfinished priorities as suggestions, so planning next week is optional. Drag tasks into Next to choose them, or click × to leave one out. Then go to next Monday.'}
+};
+
+let s, about = '', undo = null, message = '', focusNext = null, ticker;
+// This is only the sidebar's appearance. It isn't saved with the plan or changed by Undo.
+let ui = {open: false, tab: 'plan', sheet: null, calDay: 1, weekTab: 0, finder: false, grown: {}, pinned: false, clicks: 0, height: 560, center: true};
+
+/* Dates and labels */
+const today = () => Math.floor(s.now / DAY), weekOf = day => Math.floor(day / 7) * 7;
+const dateOf = day => new Date(BASE.getFullYear(), BASE.getMonth(), BASE.getDate() + day);
+const fmt = (day, options) => dateOf(day).toLocaleDateString('en-US', options);
+const shortDate = day => fmt(day, {month: 'short', day: 'numeric'});
+const longDate = day => fmt(day, {weekday: 'long', month: 'long', day: 'numeric'});
+const weekRange = start => `${shortDate(start)} – ${shortDate(start + 6)}`;
+const clock = m => { m = Math.floor(((m % DAY) + DAY) % DAY); return `${Math.floor(m / 60) % 12 || 12}:${String(m % 60).padStart(2, '0')} ${m < 720 ? 'AM' : 'PM'}`; };
+const dayName = day => day === today() ? '' : day === today() + 1 ? 'Tomorrow' : day - today() < 7 && day > today() ? fmt(day, {weekday: 'short'}) : shortDate(day);
+const when = m => `${dayName(Math.floor(m / DAY))} ${clock(m)}`.trim();
+const range = b => `${when(b.start)}–${clock(b.start + b.len)}`;
+const minutes = n => { n = Math.round(n); return n < 60 ? `${n} min` : `${Math.floor(n / 60)}h${n % 60 ? ` ${n % 60}m` : ''}`; };
+const mmss = n => { n = Math.max(0, Math.ceil(n)); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`; };
+
+/* Tasks: Focus always reads the latest task details. */
+const T = id => s.tasks[id], family = t => T(t.parent || t.id);
+const isFamily = (id, t) => family(T(id)).id === family(t).id;
+const steps = t => t.steps.map(T), nextStep = t => steps(t).find(x => !x.done);
+const startable = t => nextStep(t) || t, related = (id, t) => id === t.id || t.steps.includes(id);
+const deadline = t => t.day == null ? Infinity : t.day * DAY + (t.time ?? DAY - 1);
+const isLate = t => !t.done && deadline(t) < s.now;
+const size = t => t.done ? 0 : t.steps.length ? steps(t).reduce((n, x) => n + size(x), 0) : t.dur;
+const dot = t => `<i class="dot" style="--c:var(--${t.list.toLowerCase()})"></i>`;
+function dueText(t) {
+  if (t.day == null) return 'No deadline';
+  if (isLate(t)) { const n = today() - t.day; return `<span class="late">${n > 0 ? `${n} day${n > 1 ? 's' : ''} late` : `Was due ${clock(t.time)}`}</span>`; }
+  const name = t.day === today() ? 'today' : t.day === today() + 1 ? 'tomorrow' : shortDate(t.day);
+  return `Due ${name}${t.time != null && t.day <= today() + 1 ? `, ${clock(t.time)}` : ''}`;
+}
+const context = t => `${dot(t)}${escape(t.parent ? T(t.parent).title : t.list)}`;
+const progress = t => t.steps.length ? `${steps(t).filter(x => x.done).length}/${t.steps.length} steps` : t.progress && !t.done ? `${t.progress}% done` : '';
+const facts = list => list.filter(Boolean).join(' · ');
+const check = t => `<input type="checkbox" data-complete="${t.id}" aria-label="${escape(`${t.done ? 'Reopen' : 'Complete'} ${t.title}`)}" ${t.done ? 'checked' : ''}
+  ${!t.done && nextStep(t) ? 'disabled title="Finish the remaining steps first"' : ''}>`;
+const title = t => `<div class="name${t.done ? ' done' : ''}">${escape(t.title)}</div>`;
+
+/* Plans */
+const focusDay = day => s.days[day] || [], focusWeek = start => s.weeks[start] || [];
+const listFor = (kind, key) => (kind === 'day' ? s.days : s.weeks)[key] ||= [];
+const ends = b => b.start + b.len;
+const live = b => b.state === 'planned' && ends(b) > s.now && !T(b.task).done;
+const sessionsFor = t => s.blocks.filter(b => live(b) && related(b.task, t)).sort((a, b) => a.start - b.start);
+const blocksOn = day => s.blocks.filter(b => Math.floor(b.start / DAY) === day).sort((a, b) => a.start - b.start);
+const waiting = t => Math.max(t.snooze > s.now ? t.snooze : 0, ...sessionsFor(t).filter(b => b.later).map(b => b.start), 0);
+const activeBlock = () => s.blocks.find(b => live(b) && b.start <= s.now);
+const dueBlock = () => s.blocks.filter(b => live(b) && b.start <= s.now && !(b.snooze > s.now)).sort((a, b) => b.start - a.start)[0];
+// The first Today task that doesn't have a set time later today.
+const candidate = () => todayIDs().map(T).find(t => !t.done && !waiting(t) && !(startable(t).snooze > s.now) && !sessionsFor(t).some(b => Math.floor(b.start / DAY) === today()));
+const eventsOn = day => { const d = ((day % 7) + 7) % 7; return d === 1 ? [['ECON 400 lecture', 11 * 60, 50], ['Office hours', 13 * 60, 45]] : d === 0 || d === 2 || d === 4 ? [['COMP 110', 10 * 60 + 15, 50]] : []; };
+
+// Count each task once: use its sessions when it has any, otherwise its remaining time.
+function load(day, except) {
+  const skip = id => except && isFamily(id, except);
+  const ids = planIDs(day).filter(id => !T(id).done && !skip(id) && !planIDs(day).includes(T(id).parent) && waiting(T(id)) < (day + 1) * DAY);
+  const blocks = blocksOn(day).filter(b => live(b) && !skip(b.task)), counted = new Set();
+  let total = s.focused[day] || 0;
+  for (const id of ids) {
+    const own = blocks.filter(b => related(b.task, T(id)));
+    own.forEach(b => counted.add(b));
+    total += own.length ? own.reduce((n, b) => n + b.len, 0) : Math.max(0, size(T(id)) - (T(id).worked[day] || 0));
+  }
+  return total + blocks.filter(b => !counted.has(b)).reduce((n, b) => n + b.len, 0);
+}
+
+/* Later picks a free time without overfilling a day. If every day is full, the user chooses. */
+function laterTimes(t, moving) {
+  const len = moving ? moving.len : Math.min(240, Math.ceil(Math.max(15, size(t)) / 15) * 15);
+  const limits = [t, family(t)].map(deadline).filter(d => d > s.now), limit = Math.min(...limits, Infinity);
+  const all = [];
+  for (let day = today(); day <= today() + 7; day++) {
+    const busy = [...eventsOn(day).map(e => [day * DAY + e[1], day * DAY + e[1] + e[2]]),
+      ...blocksOn(day).filter(b => live(b) && b !== moving).map(b => [b.start, ends(b)]),
+      ...(s.session && day === today() ? [[s.now, s.now + s.session.left / 60]] : [])].sort((a, b) => a[0] - b[0]);
+    let p = Math.max(day * DAY + LATER_FROM, Math.ceil((s.now + 30) / 15) * 15);
+    while (p + len <= Math.min(day * DAY + CLOSE, limit)) {
+      const hit = busy.find(([a, b]) => p < b + 5 && a - 5 < p + len);
+      if (hit) { p = Math.ceil((hit[1] + 5) / 15) * 15; continue; }
+      all.push({start: p, len, full: load(day, t) + len > USUAL});
+      const following = busy.find(([a]) => a >= p + len);
+      if (!following) break;
+      p = Math.ceil((following[1] + 5) / 15) * 15;
+    }
+  }
+  const open = all.filter(x => !x.full);
+  return {times: (open.length ? open : all).slice(0, 3), full: !open.length && all.length > 0, skippedToday: open.length > 0 && Math.floor(open[0].start / DAY) > today() && all.some(x => x.full && Math.floor(x.start / DAY) === today())};
+}
+
+/* Reminders follow sessions, chosen delays and Today. They never go through other tasks. */
+function openPeriod() {
+  if (!s.availability) return null;
+  const m = s.now % DAY, i = PERIODS.findIndex(([a, b]) => m >= a && m < b);
+  return i < 0 ? null : `${today()}:${i}`;
+}
+const usePeriod = () => { const key = openPeriod(); if (key) s.used[key] = true; };
+function show(type, t, b = null) {
+  s.popup = {type, task: t.id, block: b?.id || null, menu: false, ask: null};
+  if (b && type === 'planned') { b.reminded = true; b.snooze = null; }
+  usePeriod(); // Any reminder uses this period's one suggestion.
+  s.log.push({at: s.now, type, title: t.title});
+}
+function updateSessions() {
+  // Work that started early counts for the session too.
+  for (const b of s.blocks) if (live(b) && b.start <= s.now && s.session?.task === b.task) b.state = 'started';
+  for (const b of s.blocks) if (b.state === 'planned' && ends(b) <= s.now && !T(b.task).done) b.state = 'missed';
+}
+function remind() {
+  if (s.popup) {
+    const b = s.blocks.find(x => x.id === s.popup.block);
+    if (T(s.popup.task).done || (s.popup.type === 'planned' && (!b || !live(b)))) closePopup();
+  }
+  updateSessions();
+  const due = s.blocks.find(b => live(b) && b.start <= s.now && !(b.snooze > s.now) && (!b.reminded || b.snooze) && s.session?.task !== b.task);
+  if (due && s.popup?.type !== 'planned') { closePopup(); return show('planned', T(due.task), due); }
+  if (s.popup || s.session || s.ending || activeBlock()) return;
+  const delayed = Object.values(s.tasks).filter(t => t.snooze && t.snooze <= s.now && !t.done).sort((a, b) => a.snooze - b.snooze)[0];
+  if (delayed) { delayed.snooze = null; return show('delay', delayed); }
+  const missed = s.blocks.find(b => b.state === 'missed' && !b.followed && Math.floor(b.start / DAY) === today() && !T(b.task).done);
+  if (missed) {
+    if (!eventsOn(today()).some(e => s.now % DAY >= e[1] && s.now % DAY < e[1] + e[2])) { missed.followed = true; return show('missed', T(missed.task), missed); }
+    return;
+  }
+  const key = openPeriod(), t = candidate();
+  if (key && !s.used[key] && t) show('suggested', startable(t));
+}
+function closePopup() {
+  if (s.popup?.ask) T(s.popup.task).draft = s.popup.ask.text;
+  s.popup = null;
+}
+
+/* Time */
+function nextEvent() {
+  const list = [], add = (time, text) => { if (time > s.now + .01) list.push({time, text}); };
+  for (const b of s.blocks) if (live(b)) {
+    add(b.start, 'planned session');
+    if (b.snooze) add(b.snooze, 'delayed session');
+    if (b.start <= s.now) add(ends(b), 'session ends');
+  }
+  for (const t of Object.values(s.tasks)) if (t.snooze && !t.done) add(t.snooze, 'chosen delay');
+  if (s.session?.running) add(s.now + s.session.left / 60, 'timer ends');
+  if (s.blocks.some(b => b.state === 'missed' && !b.followed && Math.floor(b.start / DAY) === today()))
+    for (const e of eventsOn(today())) add(today() * DAY + e[1] + e[2], 'missed session');
+  if (s.availability) PERIODS.forEach(([a], i) => { if (!s.used[`${today()}:${i}`] && candidate()) add(today() * DAY + a, 'Availability starts'); });
+  add((today() + 1) * DAY + OPEN, 'next morning');
+  return list.sort((a, b) => a.time - b.time)[0];
+}
+function advance(time) {
+  const from = today(), passed = time - s.now;
+  if (s.session?.running) {
+    s.session.left = Math.max(0, s.session.left - passed * 60);
+    if (!s.session.left) s.session.running = false;
+  }
+  if (Math.floor(time / DAY) !== from) { if (s.session) settle(); s.ending = null; closePopup(); }
+  s.now = time;
+  updateSessions(); // Find missed sessions before suggesting today's plan.
+  if (today() !== from) {
+    s.log = []; s.focused[today()] ||= 0; ui.sheet = null; ui.calDay = today(); ui.weekTab = 0; ui.grown = {};
+    for (const t of Object.values(s.tasks)) if (t.snooze && t.snooze < today() * DAY) t.snooze = null;
+    suggestToday(); peek();
+  }
+  remind();
+}
+function tick() {
+  if (!s.session?.running) return;
+  const minute = Math.floor(s.now);
+  s.session.left = Math.max(0, s.session.left - 1); s.now += 1 / 60;
+  document.querySelectorAll('[data-clock]').forEach(el => { el.textContent = mmss(s.session.left); });
+  if (!s.session.left) { s.session.running = false; render(); }
+  else if (Math.floor(s.now) !== minute) { const before = s.popup; remind(); if (before !== s.popup) render(); else { drawClock(); save(); } }
+}
+
+/* Planning offers */
+function carryover(kind, key) {
+  const store = kind === 'day' ? s.days : s.weeks, current = store[key] || [], reach = kind === 'day' ? 7 : 28;
+  const previous = Object.keys(store).map(Number).filter(k => k < key && key - k <= reach && store[k].length).sort((a, b) => b - a)[0];
+  const open = id => !T(id).done && !current.includes(id) && !s.hidden[`${kind}:${key}:${id}`];
+  const label = kind === 'week' ? (key > weekOf(today()) ? 'Unfinished this week' : previous === key - 7 ? 'Unfinished last week' : `Unfinished ${weekRange(previous)}`)
+    : previous === key - 1 ? 'Unfinished yesterday' : `Unfinished ${fmt(previous, {weekday: 'long'})}`;
+  // Tasks already scheduled today appear under Scheduled instead.
+  const scheduled = id => kind === 'day' && blocksOn(key).some(b => live(b) && related(b.task, T(id)));
+  const items = previous === undefined ? [] : store[previous].filter(id => open(id) && !scheduled(id)).map(id => ({id, label}));
+  if (kind === 'day') for (const b of s.blocks) {
+    const age = key - Math.floor(b.start / DAY);
+    if (b.state === 'missed' && age > 0 && age <= 2 && open(b.task) && !sessionsFor(T(b.task)).length && !items.some(x => x.id === b.task)) items.push({id: b.task, label: 'Missed session'});
+  }
+  return items;
+}
+// Tasks that are late or due by the end of tomorrow and don't have a plan.
+function urgent() {
+  const day = today(), offered = carryover('day', day).map(x => x.id);
+  const covered = (list, t) => list.some(id => isFamily(id, t));
+  return Object.values(s.tasks).filter(t => !t.done && deadline(t) < (day + 2) * DAY && !offered.includes(t.id) && !s.hidden[`day:${day}:${t.id}`] &&
+    !covered(focusDay(day), t) && !((isLate(t) || t.day > day) && covered(focusDay(day + 1), t)) &&
+    !s.blocks.some(b => live(b) && isFamily(b.task, t) && (isLate(t) || ends(b) <= deadline(t)))).sort((a, b) => deadline(a) - deadline(b));
+}
+
+/* Suggestions: ready without a planning step, and limited to the user's usual focus time. */
+const isSuggested = id => s.suggested.includes(id) && !focusDay(today()).includes(id);
+const todayIDs = () => s.order.filter(id => focusDay(today()).includes(id) || isSuggested(id));
+const planIDs = day => day === today() ? todayIDs() : focusDay(day);
+const weekSuggestions = key => carryover('week', key).map(x => x.id);
+const weekIDs = key => [...new Set([...focusWeek(key), ...(s.longTerm[key] || []), ...weekSuggestions(key)])].filter(id => !T(id).done);
+function suggestToday() {
+  const day = today(), key = weekOf(day), items = [], dueSoon = t => deadline(t) < (day + 2) * DAY;
+  s.suggested = []; s.order = []; s.why = {};
+  const put = (id, why, group) => {
+    if (s.hidden[`day:${day}:${id}`] && group !== 'chosen') return;
+    const same = items.find(x => x.id === id || T(x.id).parent === id || T(id).parent === x.id);
+    if (same) { if (dueSoon(T(id))) same.due = id; return; }
+    items.push({id, why, group, due: dueSoon(T(id)) ? id : null});
+  };
+  for (const id of focusDay(day)) put(id, 'In your plan', 'chosen');
+  for (const t of weekIDs(key).map(T)) {
+    const sessions = sessionsFor(t), target = startable(t);
+    if (!sessions.some(b => Math.floor(b.start / DAY) === day)) put(target.id, target === t ? 'This Week' : t.title, sessions.length ? 'later' : 'week');
+  }
+  for (const x of carryover('day', day)) put(x.id, x.label, 'carry');
+  for (const t of urgent()) put(t.id, 'Due soon or late', 'due');
+  s.order = items.filter(x => x.group === 'chosen').map(x => x.id);
+  let total = load(day);
+  const choose = x => { x.on = true; if (x.group !== 'chosen') total += size(T(x.id)); };
+  for (const x of items) if (x.group === 'chosen' || (x.due && T(x.due).day === day)) choose(x);
+  // If today is already full, add only what's due today.
+  if (total < USUAL) {
+    const first = items.find(x => x.group === 'week');
+    if (first && !first.on && !items.some(x => x.on && x.group === 'week')) choose(first);
+  }
+  for (const x of items) if (!x.on && x.group !== 'later' && total + size(T(x.id)) <= USUAL) choose(x);
+  for (const x of items) if (x.on) s.why[x.id] = x.why;
+  s.order = items.filter(x => x.on).map(x => x.id);
+  s.suggested = items.filter(x => x.on && x.group !== 'chosen').map(x => x.id);
+}
+// Acting on a task makes it part of the plan. Its row stays where it is.
+function keep(id, before = null) {
+  const list = listFor('day', today()), f = family(T(id)).id, key = weekOf(today());
+  if (before !== null || !s.order.includes(id)) {
+    s.order = s.order.filter(x => x !== id);
+    const i = before ? s.order.indexOf(before) : -1;
+    s.order.splice(i < 0 ? s.order.length : i, 0, id);
+  }
+  if (!list.includes(id)) list.push(id);
+  s.days[today()] = s.order.filter(x => list.includes(x));
+  s.suggested = s.suggested.filter(x => x !== id);
+  if (weekSuggestions(key).includes(f)) listFor('week', key).push(f);
+}
+function leaveDay(id, day) {
+  if (s.days[day]) s.days[day] = s.days[day].filter(x => x !== id);
+  if (day !== today()) return;
+  s.suggested = s.suggested.filter(x => x !== id); s.order = s.order.filter(x => x !== id);
+  s.hidden[`day:${day}:${id}`] = true;
+}
+function putDay(id, day, before = null) {
+  if (T(id).done) return;
+  if (day === today()) keep(id, before); else if (!focusDay(day).includes(id)) listFor('day', day).push(id);
+}
+const afterDeadline = (id, day) => Math.min(deadline(T(id)), deadline(family(T(id)))) < day * DAY && !isLate(T(id));
+
+/* Labels that fit the narrow rows */
+const shortClock = m => clock(m).replace(':00', '');
+const shortWhen = m => { const d = Math.floor(m / DAY); return `${d === today() ? '' : d - today() < 7 ? fmt(d, {weekday: 'short'}) + ' ' : shortDate(d) + ' '}${shortClock(m)}`; };
+// Name the day unless the session is on the row's own day.
+const timeFor = (m, day) => { const d = Math.floor(m / DAY); return d === day ? shortClock(m) : `${Math.abs(d - today()) < 7 ? fmt(d, {weekday: 'short'}) : shortDate(d)} ${shortClock(m)}`; };
+const btn = (act, label, id = '', cls = '', more = '') => `<button class="btn ${cls}" data-act="${act}" ${id ? `data-id="${id}"` : ''} ${more}>${label}</button>`;
+const aria = text => `aria-label="${escape(text)}"`;
+const PLAY = '<svg viewBox="0 0 12 14" aria-hidden="true"><path d="M2 1.5v11l9-5.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>';
+const CHEVRON = '<svg width="10" height="6" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+
+/* One row is used everywhere. "place" says where the task is, so dragging and × know what to change. */
+function row(id, place, options = {}) {
+  const t = T(id), [kind, key] = place.split(':'), suggested = (place === `day:${today()}` && isSuggested(id)) || (kind === 'week' && weekSuggestions(+key).includes(id));
+  const b = options.block || sessionsFor(t)[0], active = s.session && related(s.session.task, t), inToday = todayIDs().some(x => x === id || x === startable(t).id);
+  if (t.done) return `<div class="row done"><input type="checkbox" class="round" checked data-complete="${id}" ${aria(`Reopen ${t.title}`)}><span class="title" title="${escape(t.title)}">${escape(t.title)}</span></div>`;
+  const due = isLate(t) ? `<span class="late">${today() > t.day ? `${today() - t.day}d late` : `due ${shortClock(t.time)}`}</span>` : options.due || t.day === today() ? `due${t.time == null ? '' : ` ${shortClock(t.time)}`}` : '';
+  const rowDay = kind === 'day' ? +key : options.day ?? null;
+  const meta = due || (kind === 'week' ? progress(t) : minutes(size(t)));
+  const found = b ? null : laterTimes(t), first = found && !found.full ? found.times[0] : null;
+  const state = options.block && options.block.state !== 'planned' ? options.block.state : '';
+  const time = b ? `<button class="time" data-act="details" data-id="${id}" data-block="${b.id}" ${aria(`${t.title}, ${state || 'planned'} ${range(b)}. Change time`)} title="${state || 'Planned'} ${range(b)}">${state ? `${state} ` : '✓ '}${due && rowDay !== Math.floor(b.start / DAY) ? fmt(Math.floor(b.start / DAY), {weekday: 'short'}) : timeFor(b.start, rowDay)}</button>`
+    : first ? `<button class="pill tool" data-act="plan" data-id="${id}" data-start="${first.start}" data-len="${first.len}" ${aria(`Plan ${t.title} for ${when(first.start)}`)} title="Plan ${when(first.start)} · ${minutes(first.len)}">+ ${shortWhen(first.start)}</button>`
+    : `<button class="pill tool" data-act="details" data-id="${id}" ${aria(`Choose a time for ${t.title}`)}>Time…</button>`;
+  const listed = kind === 'day' || kind === 'week', fixed = kind === 'week' && !focusWeek(+key).includes(id) && !suggested;
+  const name = kind === 'day' ? (+key === today() ? 'Not today' : `Remove from ${fmt(+key, {weekday: 'long'})}`) : `Remove from ${+key === weekOf(today()) ? 'This Week' : 'next week'}`;
+  // Weekly priorities offer their next step. Other tasks outside Today offer themselves.
+  const next = kind === 'week' && +key === weekOf(today()) ? startable(t).id : id, canAdd = !inToday && (kind === 'week' ? +key === weekOf(today()) : !listed);
+  return `<div class="row${suggested ? ' suggested' : ''}${options.quiet ? ' quiet' : ''}" data-row="${id}" data-place="${place}" data-drag="${id}">
+    <input type="checkbox" class="round" data-complete="${id}" ${aria(`Complete ${t.title}${suggested ? ' (suggested)' : ''}`)} ${nextStep(t) ? 'disabled title="Finish the remaining steps first"' : ''}>
+    <button class="title" data-act="details" data-id="${id}" title="${escape(facts([t.title, t.parent && T(t.parent).title, suggested && `Suggested: ${s.why[id] || 'unfinished'}`]))}">${escape(t.title)}</button>
+    ${b && !due ? '' : `<span class="meta${b ? '' : ' swap'}">${meta}</span>`}${time}
+    ${canAdd ? `<button class="icon tool" data-act="to-today" data-id="${next}" ${aria(`Add ${T(next).title} to Today`)} title="${next === id ? 'Add to Today' : `Add next step: ${escape(T(next).title)}`}">+</button>` : ''}
+    ${listed && !fixed ? `<button class="icon tool" data-act="leave" data-id="${id}" data-place="${place}" ${aria(`${name}: ${t.title}`)} title="${name}">×</button>` : ''}
+    ${active ? `<span class="meta" ${aria('In session')}>●</span>` : `<button class="icon" data-act="start" data-id="${id}" ${options.block && !state ? `data-block="${options.block.id}"` : ''} ${aria(`Start ${startable(t).title}`)} title="Start">${PLAY}</button>`}</div>`;
+}
+
+function nowBar() {
+  const wrap = (label, name, meta, controls = '', cls = '') => `<section class="now ${cls}" id="now" aria-label="Now"><div class="grow"><p class="meta">${label}</p><p class="name" id="now-title" tabindex="-1" title="${name}">${name}</p>${meta ? `<p class="meta">${meta}</p>` : ''}</div>${controls}</section>`;
+  if (s.ending) return wrap('How much is done?', escape(T(s.ending.task).title), '', `<input type="range" min="0" max="100" step="5" value="${s.ending.progress}" data-end aria-label="Progress"><output>${s.ending.progress}%</output>${btn('finish', 'Save', '', 'primary')}`, 'ending');
+  if (s.session) {
+    const more = s.session.full > s.session.total ? (s.session.full - s.session.total) / 60 : 15;
+    return wrap('Working on', escape(T(s.session.task).title), '', `<span class="timer" data-clock>${mmss(s.session.left)}</span>${btn('stop', 'Stop')}${s.session.left ? btn('pause', s.session.running ? 'Pause' : 'Resume', '', 'primary') : btn('more', `+${minutes(more)}`, '', 'primary')}`);
+  }
+  const due = dueBlock();
+  if (due) return wrap(`Planned now · ${range(due)}`, escape(startable(T(due.task)).title), '', btn('start', 'Start', due.task, 'primary', `data-block="${due.id}"`));
+  const first = candidate(), upcoming = blocksOn(today()).find(b => live(b) && b.start > s.now);
+  if (first) { const t = startable(first); return wrap(isSuggested(first.id) ? 'Suggested next' : 'Next', escape(t.title), facts([t.parent ? escape(T(t.parent).title) : '', minutes(size(t))]), btn('start', 'Start', first.id, 'primary')); }
+  return upcoming ? wrap('Now', `Free until ${clock(upcoming.start)}`, `Next: ${escape(T(upcoming.task).title)}`) : wrap('Now', 'You’re done for now', 'Nothing else is planned today.');
+}
+
+/* Days */
+function dayRows(day) {
+  const place = `day:${day}`, done = Object.values(s.tasks).filter(t => t.done && t.doneAt != null && Math.floor(t.doneAt / DAY) === day).sort((a, b) => b.doneAt - a.doneAt).map(t => t.id);
+  if (day < today()) return {open: [], done};
+  const ids = planIDs(day).filter(id => !T(id).done), covers = t => ids.some(id => id === t.id || T(id).parent === t.id);
+  const blocks = blocksOn(day).filter(b => !T(b.task).done && b.state !== 'skipped' && !ids.some(id => related(b.task, T(id))));
+  const due = Object.values(s.tasks).filter(t => !t.done && t.day != null && (t.day === day || (day === today() && isLate(t))) && !covers(t) && !blocks.some(b => b.task === t.id)).sort((a, b) => deadline(a) - deadline(b));
+  return {open: [...ids.map(id => row(id, place)), ...blocks.map(b => row(b.task, 'session', {block: b, day})), ...due.map(t => row(t.id, 'due', {due: true, day, quiet: day === today()}))], done};
+}
+function daysView() {
+  const ROW = 28, MIN = 57, SUM = 22, t0 = today(), all = Array.from({length: 10}, (_, i) => t0 - 3 + i).map(day => ({day, ...dayRows(day)})), now = all[3], H = ui.height;
+  // Today grows while the other six visible days share the rest. Unfinished tasks in Today are never hidden.
+  const fit = Math.floor((H - 6 * MIN - SUM - 1) / ROW), shown = Math.min(now.open.length + now.done.length, Math.max(now.open.length, fit));
+  const todayHeight = Math.max(H / 7, SUM + shown * ROW + 1), other = Math.max(MIN, (H - todayHeight) / 6), total = load(t0), over = total > USUAL;
+  return all.map(({day, open, done}) => {
+    const rows = [...open, ...done.map(id => row(id, 'done'))], isToday = day === t0, limit = isToday ? shown : Math.max(1, Math.floor((other - 1) / ROW)), extra = rows.length > limit, grown = ui.grown[day] && extra;
+    const height = Math.max(isToday ? todayHeight : other, grown ? rows.length * ROW + 1 + (isToday ? SUM : 0) : 0);
+    const label = `${longDate(day)}, ${open.length ? `${open.length} to do` : done.length ? `${done.length} done` : 'nothing planned'}`;
+    return `<div class="day${isToday ? ' today' : day < t0 ? ' past' : ''}" data-day="${day}" ${extra ? 'data-extra' : ''} style="height:${height}px" role="group" ${aria(label)}>
+      <button class="stamp" data-act="grow" data-v="${day}" ${extra ? `aria-expanded="${!!grown}" ${aria(`${label}. Show all`)}` : 'disabled'}><span class="meta">${fmt(day, {weekday: 'short'})}</span><b>${fmt(day, {day: 'numeric'})}</b></button>
+      <div class="rows">${isToday ? `<p class="sum ${over ? 'warn' : 'meta'}" id="total">${minutes(total)} of your usual ${minutes(USUAL)}</p>` : ''}${(grown ? rows : rows.slice(0, limit)).join('')}</div></div>`;
+  }).join('');
+}
+
+/* Calendar */
+const pos = (m, len) => `top:${(m - OPEN) / (CLOSE - OPEN) * 100}%;height:${len / (CLOSE - OPEN) * 100}%`;
+function calendarView() {
+  const day = ui.calDay, items = [...eventsOn(day).map(e => ({start: e[1], len: e[2], text: e[0]})), ...blocksOn(day).map(b => ({start: b.start % DAY, len: b.len, text: T(b.task).title, b}))].sort((a, b) => a.start - b.start);
+  const lanes = []; for (const x of items) { const i = lanes.findIndex(end => end <= x.start); x.lane = i < 0 ? lanes.length : i; lanes[x.lane] = x.start + x.len; }
+  const width = x => { const n = 1 + Math.max(...items.filter(y => y.start < x.start + x.len && x.start < y.start + y.len).map(y => y.lane)); return `left:${3 + x.lane * 95 / n}%;width:${95 / n - 1}%`; };
+  return `<div class="calbar"><span id="cal-title" tabindex="-1">${fmt(day, {weekday: 'short', month: 'short', day: 'numeric'})}</span><span><button class="icon" data-act="cal-day" data-v="-1" ${aria('Previous day')}>‹</button>${btn('cal-day', 'Today', '', 'plain', 'data-v="0"')}<button class="icon" data-act="cal-day" data-v="1" ${aria('Next day')}>›</button></span></div>
+    <div class="calscroll"><div class="hours" aria-hidden="true">${Array.from({length: 14}, (_, i) => `<span style="top:${i / 13 * 100}%">${shortClock(OPEN + i * 60)}</span>`).join('')}</div>
+    <div class="timeline" id="timeline" aria-label="Schedule, 8 AM to 9 PM">${s.availability ? PERIODS.map(([a, b]) => `<div class="band" style="${pos(a, b - a)}" title="Availability"></div>`).join('') : ''}
+      ${items.map(x => { const off = x.b && (T(x.b.task).done || x.b.state !== 'planned'), note = x.b ? T(x.b.task).done ? ' · done' : x.b.state === 'planned' ? '' : ` · ${x.b.state}` : '', text = `${shortClock(x.start)} ${escape(x.text)}${note}`;
+        return x.b ? `<button class="slot${off ? ' off' : ''}" data-act="details" data-id="${x.b.task}" data-block="${x.b.id}" ${live(x.b) ? `data-drag="${x.b.task}" data-drag-block="${x.b.id}"` : ''} style="${pos(x.start, x.len)};${width(x)}" ${aria(`${x.text}, ${clock(x.start)}, ${x.len} minutes`)}>${text}</button>` : `<div class="slot event" style="${pos(x.start, x.len)};${width(x)}">${text}</div>`; }).join('')}
+      ${day === today() && s.now % DAY >= OPEN && s.now % DAY <= CLOSE ? `<div class="nowmark" style="top:${(s.now % DAY - OPEN) / (CLOSE - OPEN) * 100}%"></div>` : ''}<div class="slot preview" id="preview" hidden></div></div></div>`;
+}
+function weekView() {
+  if (ui.tab === 'calendar') {
+    const ids = planIDs(ui.calDay).filter(id => !T(id).done && !sessionsFor(T(id)).length);
+    return `<div class="bar"><span class="meta">Drag to a time</span></div><div class="list">${ids.map(id => row(id, `day:${ui.calDay}`)).join('')}</div>`;
+  }
+  const key = weekOf(today()) + 7 * ui.weekTab;
+  return `<div class="bar"><div class="seg" role="group" aria-label="Week"><button data-act="week-tab" data-v="0" aria-pressed="${!ui.weekTab}">This Week</button><button data-act="week-tab" data-v="1" aria-pressed="${!!ui.weekTab}">Next</button></div>
+    <span class="meta">${weekRange(key)}</span></div><div class="list" id="week-list">${weekIDs(key).map(id => row(id, `week:${key}`)).join('')}</div>`;
+}
+
+/* Tasks that aren't visible elsewhere, search and new tasks */
+function otherIDs() {
+  const t0 = today(), shown = new Set([...weekIDs(weekOf(t0)), ...Array.from({length: 7}, (_, i) => planIDs(t0 + i)).flat(), ...s.blocks.filter(live).map(b => b.task)]);
+  return Object.values(s.tasks).filter(t => !t.done && !t.parent && !shown.has(t.id) && !t.steps.some(id => shown.has(id)) && !(t.day != null && t.day <= t0 + 6)).map(t => t.id);
+}
+function drawFinder() {
+  const q = document.getElementById('find').value.trim(), low = q.toLowerCase(), box = document.getElementById('results');
+  const ids = q ? Object.values(s.tasks).filter(t => !t.done && `${t.title} ${t.parent ? T(t.parent).title : ''}`.toLowerCase().includes(low)).map(t => t.id) : otherIDs();
+  box.hidden = !ui.finder || !(q || ids.length);
+  box.innerHTML = box.hidden ? '' : `${ids.map(id => row(id, 'other')).join('')}${q && !ids.some(id => T(id).title.toLowerCase() === low) ? `<button class="create" data-act="create">Create “${escape(q)}” for Today</button>` : ''}`;
+  document.getElementById('others').textContent = q ? '' : `${otherIDs().length} more`;
+}
+
+/* Everything else for one task. Time and day choices save right away. Edits wait for Done. */
+function openSheet(id, blockID = null) {
+  const t = T(id);
+  ui.sheet = {id, block: blockID, draft: {day: t.day, time: t.time, dur: t.dur, progress: t.progress}, custom: null};
+}
+function sheetView() {
+  if (!ui.sheet) return '';
+  const {id, block: blockID, draft: d} = ui.sheet, t = T(id), b = s.blocks.find(x => x.id === blockID), day = today(), key = weekOf(day), found = laterTimes(t, b && live(b) ? b : undefined);
+  const place = (act, name, on) => btn(act, name, id, '', `aria-pressed="${on}"`);
+  const wheel = (field, name, text) => `<span class="wheel" tabindex="0" role="spinbutton" data-field="${field}" ${aria(name)} aria-valuetext="${text}" aria-valuenow="${d[field] ?? -1}">${text}</span>`;
+  const c = ui.sheet.custom || {day: b ? Math.floor(b.start / DAY) : found.times[0] ? Math.floor(found.times[0].start / DAY) : day, time: b ? b.start % DAY : found.times[0] ? found.times[0].start % DAY : 17 * 60};
+  return `<div class="sheet" role="dialog" aria-labelledby="sheet-title"><div><h2 id="sheet-title" tabindex="-1">${escape(t.title)}</h2><p class="meta">${facts([context(t), s.why[id] && isSuggested(id) ? `Suggested: ${escape(s.why[id])}` : '', progress(t)])}</p></div>
+    <section><h3>Plan for</h3><div class="chips">${place('set-today', 'Today', focusDay(day).includes(id))}${place('set-tomorrow', 'Tomorrow', focusDay(day + 1).includes(id))}${place('set-week', 'This Week', focusWeek(key).includes(id))}${place('set-next', 'Next week', focusWeek(key + 7).includes(id))}
+      ${todayIDs().includes(id) && todayIDs()[0] !== id ? btn('first', 'Do first', id) : ''}</div></section>
+    <section><h3>${b && live(b) ? `Move ${range(b)}` : 'Time'}${found.full ? ' · Every available day is full' : found.skippedToday ? ' · Today is full' : ''}</h3><div class="chips">${found.times.map(x => btn('plan', shortWhen(x.start), id, '', `data-start="${x.start}" data-len="${x.len}" ${b && live(b) ? `data-block="${b.id}"` : ''}`)).join('') || '<span class="meta">No free time before the deadline.</span>'}${b ? btn('unplan', 'Remove', b.id, 'plain') : ''}</div>
+      <div class="acts"><select data-custom="day" aria-label="Day">${Array.from({length: 14}, (_, i) => day + i).map(x => `<option value="${x}" ${x === c.day ? 'selected' : ''}>${x === day ? 'Today' : fmt(x, {weekday: 'short', month: 'short', day: 'numeric'})}</option>`).join('')}</select>
+        <input type="time" data-custom="time" aria-label="Time" value="${String(Math.floor(c.time / 60)).padStart(2, '0')}:${String(c.time % 60).padStart(2, '0')}">${btn('plan-custom', b && live(b) ? 'Move' : 'Plan', id)}${b ? btn('add-time', 'Add another', id, 'plain') : ''}</div><p class="late" id="time-error" role="alert"></p></section>
+    <section><div class="field"><span>Deadline</span><span>${wheel('day', 'Deadline date', d.day == null ? 'None' : shortDate(d.day))} ${d.day == null ? '' : `${wheel('time', 'Deadline time', d.time == null ? 'All day' : clock(d.time))} <button class="icon" data-act="no-date" ${aria('Remove deadline')}>×</button>`}</span></div>
+      ${t.steps.length ? `<div class="steps">${steps(t).map(x => `<label><input type="checkbox" class="round" data-complete="${x.id}" ${x.done ? 'checked' : ''}>${escape(x.title)}</label>`).join('')}</div>`
+        : `<div class="field"><span>Duration</span><span>${wheel('dur', 'Duration', minutes(d.dur))}</span></div><label class="field"><span>Progress</span><span class="acts"><input class="grow" type="range" min="0" max="100" step="5" value="${d.progress}" data-progress aria-label="Progress"><output>${d.progress}%</output></span></label>`}</section>
+    <div class="acts between">${btn('cancel-sheet', 'Cancel', '', 'plain')}${btn('done-sheet', 'Done')}</div></div>`;
+}
+
+function popup() {
+  const p = s.popup;
+  if (!p) return '';
+  const t = startable(T(p.task)), f = family(t), b = s.blocks.find(x => x.id === p.block), found = laterTimes(t, b), first = found.full ? null : found.times[0];
+  const label = p.type === 'planned' ? `<span class="planned">Planned ${range(b)}</span>` : p.type === 'missed' ? `<span class="warn">Missed ${range(b)}</span>` : p.type === 'delay' ? 'You asked to see this again' : isSuggested(p.task) ? 'Suggested for today' : 'From Today';
+  const count = f.laters >= FREE_LATERS && !p.ask ? `Put off ${f.laters} times` : '', inTime = !(p.type === 'planned' && s.now + 15 >= ends(b));
+  const laterButton = p.ask && (p.ask.start == null ? 'Later · 15 min' : `Later · ${when(p.ask.start)}`);
+  return `<section class="popup" id="popup" aria-labelledby="popup-title"><div class="body"><p class="meta">${label}${s.session ? ` · Still working on ${escape(T(s.session.task).title)}` : ''}</p>${check(t)}<h2 id="popup-title" tabindex="-1">${escape(t.title)}</h2>
+      <p class="meta">${facts([context(t), t.parent && t.day == null ? `Big task ${dueText(f).replace(/^Due/, 'due')}` : dueText(t), minutes(b ? b.len : t.dur), progress(t), count])}</p>
+      ${f.laters > FREE_LATERS && f.reason ? `<p class="reason" title="${escape(f.reason)}"><span class="meta">Last time:</span> ${escape(f.reason)}</p>` : ''}</div>
+    ${p.ask ? `<div class="ask" id="ask"><div><strong>You’ve put this off ${f.laters} times.</strong><p>Is something in the way, are you procrastinating, or is today too full?</p></div>
+      <label>Why can’t you do it now?<span class="meta">To choose Later, write one sentence.</span><textarea data-why maxlength="300">${escape(p.ask.text)}</textarea></label>
+      <div class="acts between">${btn('back', 'Back', '', 'plain')}<div class="acts">${btn('not-today', 'Not today')}${btn('confirm-later', laterButton, '', '', p.ask.text.trim() ? '' : 'disabled')}${btn('start', 'Start for 5 min', p.task, 'primary', `data-minutes="5" ${b ? `data-block="${b.id}"` : ''}`)}</div></div></div>`
+    : `<div class="acts between"><div>${p.type === 'suggested' ? btn('not-now', 'Not now', '', 'plain') : ''}</div><div class="acts"><span class="split">${first ? btn('later', `Later · ${when(first.start)}`, '', '', `data-start="${first.start}" data-len="${first.len}"`) : ''}
+        <button class="btn" data-act="menu" aria-expanded="${p.menu}" ${first ? aria('More times') : ''}>${first ? CHEVRON : 'Later…'}</button></span>${btn('start', 'Start', p.task, 'primary', b ? `data-block="${b.id}"` : '')}</div></div>
+      ${found.skippedToday && !p.menu ? '<p class="meta" id="full-note">Today is already full, so Later suggests another day.</p>' : ''}
+      ${p.menu ? `<div class="menu acts" id="later-menu"><span class="meta">${found.full ? 'Every available day is full. Choose a time, then decide what can move:' : found.times.length ? 'Free times' : 'No free time fits before the deadline.'}</span>
+        ${found.times.map(x => btn('later', when(x.start), '', '', `data-start="${x.start}" data-len="${x.len}"`)).join('')}${inTime ? btn('later', 'In 15 min') : ''}</div>` : ''}`}</section>`;
+}
+
+/* Drawing keeps keyboard focus on the same control, or moves it to a heading. */
+const keyOf = el => !el || el === document.body ? '' : ['act', 'id', 'v', 'start', 'complete', 'place', 'block', 'field'].map(k => el.dataset?.[k] ?? '').join('|');
+const $ = id => document.getElementById(id);
+function drawClock() { $('clock').textContent = `${fmt(today(), {weekday: 'short', month: 'short', day: 'numeric'})}  ${clock(s.now)}`; }
+function save() { try { localStorage.setItem(STORE, JSON.stringify({s, about})); } catch {} }
+function drawContent() {
+  if (ui.tab === 'calendar') { const top = document.querySelector('.calscroll')?.scrollTop || 0; $('content').innerHTML = calendarView(); document.querySelector('.calscroll').scrollTop = top; return; }
+  const top = $('days')?.scrollTop || 0;
+  $('content').innerHTML = '<div class="days" id="days"></div>';
+  const list = $('days'); ui.height = list.clientHeight || ui.height; list.innerHTML = daysView();
+  if (ui.center) { const t = list.querySelector('.today'); list.scrollTop = t.offsetHeight > ui.height ? t.offsetTop - list.offsetTop : t.offsetTop - list.offsetTop - (ui.height - t.offsetHeight) / 2; ui.center = false; }
+  else list.scrollTop = top;
+}
+function render() {
+  const active = document.activeElement, key = keyOf(active), area = active?.closest?.('#edge,#reminder,#time')?.id;
+  drawClock();
+  $('about').textContent = SCENES[about].about;
+  $('reminder').innerHTML = popup(); $('nowbar').innerHTML = nowBar(); $('week').innerHTML = weekView();
+  const late = Object.values(s.tasks).filter(isLate).length, done = Object.values(s.tasks).filter(t => t.done && t.doneAt >= (today() - 3) * DAY).length;
+  $('foot').innerHTML = message ? `<strong>${escape(message)}</strong><span>${undo?.block ? btn('change-time', 'Change', undo.id, '', `data-block="${undo.block}"`) : ''}${undo ? btn('undo', 'Undo') : ''}</span>` : `<span>${late ? `${late} late` : 'Nothing late'}</span><span>${done} done since ${fmt(today() - 3, {weekday: 'short'})}</span>`;
+  drawFinder(); drawContent(); $('sheet').innerHTML = sheetView();
+  $('edge').classList.toggle('open', ui.open); $('handle').setAttribute('aria-expanded', ui.open);
+  $('companion').hidden = !s.session; $('companion').innerHTML = s.session ? `<span>${escape(T(s.session.task).title)}</span><b data-clock>${mmss(s.session.left)}</b>` : '';
+  const e = nextEvent(), kinds = {planned: 'Planned session', missed: 'Missed session', delay: 'Delay you chose', suggested: 'Suggestion'};
+  $('time').innerHTML = `<span>Time</span>${btn('skip', `Skip to ${when(e.time)} · ${e.text}`)}${btn('morning', 'Next morning')}${btn('monday', 'Next Monday')}
+    <label class="acts"><input type="checkbox" id="availability" ${s.availability ? 'checked' : ''}> Availability, 10 AM–noon and 3–5 PM</label><label class="acts"><input type="checkbox" id="pinned" ${ui.pinned ? 'checked' : ''}> Keep sidebar open</label>${btn('reopen', 'Reopen app', '', 'plain')}`;
+  $('clicks').textContent = ui.clicks;
+  $('log').innerHTML = `<h2>Reminders today: ${s.log.length}</h2>${s.log.length ? `<ol>${s.log.map(x => `<li>${clock(x.at)} · ${kinds[x.type]}: ${escape(x.title)}</li>`).join('')}</ol>` : '<p class="meta">None so far.</p>'}`;
+  document.querySelectorAll('[data-act=tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.v === ui.tab));
+  document.querySelectorAll('[data-act=scene]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === about));
+  if (focusNext) { document.querySelector(focusNext)?.focus({preventScroll: true}); focusNext = null; }
+  else if (area && active !== $('find') && key.replace(/\|/g, '')) ([...document.querySelectorAll(`#${area} button,#${area} input,#${area} .wheel`)].find(x => keyOf(x) === key && !x.disabled) ||
+    document.querySelector(area === 'reminder' ? '#popup-title' : ui.sheet ? '#sheet-title' : '#now-title'))?.focus({preventScroll: true});
+  save();
+}
+
+/* Opening and closing. Pointing is enough, and the sidebar never takes focus from the current app. */
+let openTimer, closeTimer, peekTimer, growTimer, inside = false;
+const holds = () => ui.pinned || ui.sheet || drag || document.activeElement === $('find');
+function setOpen(value) {
+  clearTimeout(openTimer); clearTimeout(closeTimer); clearTimeout(peekTimer);
+  if (ui.open === value) return;
+  ui.open = value;
+  if (value) ui.center = true; else { ui.sheet = null; ui.grown = {}; ui.finder = false; ui.tab = 'plan'; if (document.activeElement === $('find')) $('find').blur(); $('find').value = ''; }
+  render();
+}
+function leaveSoon() { clearTimeout(closeTimer); closeTimer = setTimeout(() => { if (!inside && !holds()) setOpen(false); }, 380); }
+function peek() { setOpen(true); clearTimeout(peekTimer); peekTimer = setTimeout(() => { if (!inside && !holds()) setOpen(false); }, 8000); }
+$('handle').addEventListener('mouseenter', () => { inside = true; clearTimeout(closeTimer); openTimer = setTimeout(() => setOpen(true), 160); });
+$('handle').addEventListener('mouseleave', () => { inside = false; clearTimeout(openTimer); leaveSoon(); });
+$('handle').addEventListener('mousedown', e => e.preventDefault());
+$('handle').addEventListener('click', e => { setOpen(true); if (!e.detail) $('now-title').focus(); });
+$('edge').addEventListener('mouseenter', () => { inside = true; clearTimeout(closeTimer); clearTimeout(peekTimer); });
+$('edge').addEventListener('mouseleave', () => { inside = false; stopGrowing(); leaveSoon(); });
+// Keep keyboard focus in the current app unless the user needs to type or edit.
+$('edge').addEventListener('mousedown', e => { if (!e.target.closest('input:not([type=checkbox]),select,.wheel')) e.preventDefault(); });
+// Leaving a day always cancels its wait, so pointing at it again works.
+let growDay = null;
+function stopGrowing() { clearTimeout(growTimer); growDay = null; }
+$('edge').addEventListener('mouseover', e => {
+  const day = e.target.closest('[data-extra]')?.dataset.day;
+  if (drag || day === undefined || ui.grown[day]) return stopGrowing();
+  if (growDay === day) return;
+  stopGrowing(); growDay = day;
+  growTimer = setTimeout(() => { growDay = null; ui.grown[day] = true; render(); }, 500);
+});
+let finderTimer;
+$('finder').addEventListener('mouseenter', () => { if (!drag) finderTimer = setTimeout(() => { ui.finder = true; drawFinder(); drawContent(); }, 160); });
+$('finder').addEventListener('mouseleave', () => { clearTimeout(finderTimer); if (document.activeElement !== $('find') && !drag) { ui.finder = false; drawFinder(); drawContent(); } });
+$('find').addEventListener('focus', () => { ui.finder = true; drawFinder(); });
+$('find').addEventListener('blur', () => setTimeout(() => { if (!$('finder').matches(':hover') && document.activeElement !== $('find') && !$('finder').contains(document.activeElement)) { ui.finder = false; drawFinder(); } if (!inside) leaveSoon(); }, 0));
+$('find').addEventListener('input', drawFinder);
+document.addEventListener('mousedown', e => { if (ui.open && !ui.pinned && !e.target.closest('#edge,#handle,.group,#reminder')) { inside = false; setOpen(false); } });
+
+/* Changes. Undo restores plans and tasks, but keeps a running timer. */
+function change(text, action) {
+  const before = clone(s);
+  usePeriod(); // Don't suggest a task while the user is already making choices.
+  action(); message = text; undo = {before};
+  remind();
+}
+function plain(action) { undo = null; message = ''; action(); }
+function settle() {
+  usePeriod(); // Finishing work shouldn't bring up another task.
+  const t = T(s.session.task), worked = Math.floor((s.session.total - s.session.left) / 60), day = today();
+  if (worked >= REAL_WORK) family(t).laters = 0;
+  for (const x of new Set([t, family(t)])) x.worked[day] = (x.worked[day] || 0) + worked;
+  s.focused[day] = (s.focused[day] || 0) + worked; s.session = null;
+}
+function start(id, blockID, limit) {
+  const t = startable(T(id)), b = s.blocks.find(x => x.id === blockID) || s.blocks.find(x => live(x) && x.start <= s.now && related(x.task, T(id)));
+  if (s.session?.task === t.id || t.done) return;
+  if (s.session) settle();
+  const full = (b ? b.len : t.dur) * 60, left = limit ? Math.min(full, limit * 60) : full;
+  if (b) b.state = 'started'; else keep(todayIDs().find(x => x === t.id || x === t.parent) || t.id);
+  if (s.popup && (s.popup.type !== 'planned' || isFamily(s.popup.task, t))) closePopup();
+  t.snooze = null; s.ending = null; usePeriod();
+  s.session = {task: t.id, left, total: left, full, running: true};
+  remind();
+}
+function complete(id) {
+  const t = T(id);
+  if (nextStep(t)) return;
+  change(t.parent ? 'Step done' : 'Done', () => {
+    if (s.session?.task === id) settle();
+    if (s.ending?.task === id) s.ending = null;
+    if (isSuggested(id)) keep(id);
+    Object.assign(t, {done: true, doneAt: s.now, progress: 100, snooze: null}); family(t).laters = 0;
+    if (s.popup?.task === id) closePopup();
+  });
+}
+function planAt(id, time, len, blockID) {
+  const old = s.blocks.find(b => b.id === blockID); let saved;
+  change(`${old ? 'Moved to' : 'Planned'} ${when(time)}${time + len > Math.min(deadline(T(id)), deadline(family(T(id)))) && !isLate(T(id)) ? ', after its deadline' : ''}`, () => {
+    const later = Math.floor(time / DAY) !== today();
+    if (old) Object.assign(old, {start: time, len, state: 'planned', reminded: false, snooze: null, followed: false, later});
+    else s.blocks.push(block(`b${s.nextID++}`, id, time, len, {later}));
+    saved = old ? old.id : s.blocks.at(-1).id;
+    if (isSuggested(id)) keep(id);
+    if (s.popup && related(s.popup.task, T(id))) closePopup();
+  });
+  Object.assign(undo, {id, block: saved});
+}
+function askOrLater(choice) {
+  const p = s.popup, f = family(T(p.task));
+  if (f.laters < FREE_LATERS) return later(choice);
+  plain(() => { p.menu = false; p.ask = {...choice, text: T(p.task).draft}; focusNext = '[data-why]'; });
+}
+function later({start: time = null, len}, reason = '') {
+  const p = s.popup, t = startable(T(p.task)), f = family(t);
+  change(time == null ? `Back at ${clock(s.now + 15)}` : `Planned ${when(time)}`, () => {
+    const b = s.blocks.find(x => x.id === p.block);
+    if (time == null) { if (b && p.type === 'planned') b.snooze = s.now + 15; else t.snooze = s.now + 15; }
+    else if (b) Object.assign(b, {start: time, len, state: 'planned', reminded: false, snooze: null, followed: false, later: true});
+    else s.blocks.push(block(`b${s.nextID++}`, t.id, time, len, {later: true}));
+    if (isSuggested(p.task)) keep(p.task);
+    if (time != null) t.snooze = null;
+    f.laters++; if (reason) f.reason = reason;
+    T(p.task).draft = ''; s.popup = null;
+  });
+  if (reason) undo.draft = {id: p.task, text: reason};
+}
+const choosePlace = (kind, key, name) => (b, id) => {
+  const list = kind === 'day' ? focusDay(key()) : focusWeek(key()), on = list.includes(id);
+  change(on ? `Removed from ${name}` : `Added to ${name}`, () => {
+    if (kind === 'week') { s.weeks[key()] = on ? list.filter(x => x !== id) : [...list, id]; if (on) s.hidden[`week:${key()}:${id}`] = true; }
+    else if (on) leaveDay(id, key()); else putDay(id, key());
+  });
+};
+const ACTIONS = {
+  scene: b => plain(() => loadScene(b.dataset.v)),
+  tab: b => { ui.tab = b.dataset.v; ui.center = ui.tab === 'plan'; ui.calDay = today(); ui.sheet = null; },
+  close: () => { inside = false; ui.pinned = false; setOpen(false); },
+  grow: b => { ui.grown[b.dataset.v] = !ui.grown[b.dataset.v]; },
+  'week-tab': b => { ui.weekTab = +b.dataset.v; },
+  'cal-day': b => { ui.calDay = +b.dataset.v ? ui.calDay + +b.dataset.v : today(); },
+  details: (b, id, e) => { if (e.detail > 1) return; openSheet(id, b.dataset.block); if (!e.detail) focusNext = '#sheet-title'; },
+  'change-time': (b, id) => { openSheet(id, b.dataset.block); },
+  plan: (b, id) => { planAt(id, +b.dataset.start, +b.dataset.len, b.dataset.block); if (ui.sheet) ui.sheet = null; },
+  'plan-custom': (b, id) => {
+    const sheet = ui.sheet, [h, m] = document.querySelector('[data-custom=time]').value.split(':').map(Number), time = +document.querySelector('[data-custom=day]').value * DAY + h * 60 + m;
+    const old = s.blocks.find(x => x.id === sheet.block && live(x)), len = old ? old.len : Math.min(240, Math.ceil(Math.max(15, size(T(id))) / 15) * 15);
+    const problem = Number.isNaN(time) ? 'Choose a time.' : time < s.now ? 'Choose a time that hasn’t passed.' : time % DAY < OPEN || time % DAY + len > CLOSE ? 'Choose a time between 8 AM and 9 PM.' : '';
+    if (problem) { sheet.error = problem; return; }
+    planAt(id, time, len, old?.id); ui.sheet = null;
+  },
+  'add-time': () => { ui.sheet.block = null; ui.sheet.custom = null; focusNext = '#sheet-title'; },
+  unplan: (b, id) => change('Session removed', () => { s.blocks = s.blocks.filter(x => x.id !== id); ui.sheet = null; if (s.popup?.block === id) closePopup(); }),
+  'to-today': (b, id) => change('Added to Today', () => putDay(id, today())),
+  leave: (b, id) => {
+    const [kind, key] = b.dataset.place.split(':');
+    change(kind === 'day' && +key === today() ? 'Not today' : 'Removed', () => {
+      if (kind === 'day') leaveDay(id, +key);
+      else { s.weeks[key] = focusWeek(key).filter(x => x !== id); s.hidden[`week:${key}:${id}`] = true; }
+    });
+  },
+  'set-today': choosePlace('day', today, 'Today'), 'set-tomorrow': choosePlace('day', () => today() + 1, 'tomorrow'),
+  'set-week': choosePlace('week', () => weekOf(today()), 'This Week'), 'set-next': choosePlace('week', () => weekOf(today()) + 7, 'next week'),
+  first: (b, id) => change('First in Today', () => keep(id, todayIDs()[0])),
+  'no-date': () => Object.assign(ui.sheet.draft, {day: null, time: null}),
+  'cancel-sheet': () => { ui.sheet = null; },
+  'done-sheet': () => {
+    const {id, draft} = ui.sheet, t = T(id); ui.sheet = null;
+    if (['day', 'time', 'dur', 'progress'].every(k => t[k] === draft[k])) return;
+    if (!t.steps.length && draft.progress === 100) { change('Saved', () => Object.assign(t, {...draft, progress: t.progress})); return complete(id); }
+    change('Saved', () => { if (draft.progress > t.progress) family(t).laters = 0; Object.assign(t, draft); });
+  },
+  create: () => {
+    const name = $('find').value.trim(); if (!name) return;
+    change('Created for Today', () => { const id = `new${s.nextID++}`; s.tasks[id] = {...clone(T('resume')), id, title: name, done: false, progress: 0, laters: 0, worked: {}}; keep(id); });
+    $('find').value = '';
+  },
+  start: (b, id) => plain(() => start(id, b.dataset.block, +b.dataset.minutes || 0)),
+  pause: () => { s.session.running = !s.session.running; },
+  more: () => { const extra = s.session.full > s.session.total ? s.session.full - s.session.total : 900; s.session.left += extra; s.session.total += extra; s.session.running = true; },
+  stop: () => plain(() => { const id = s.session.task; settle(); s.ending = {task: id, progress: T(id).progress}; }),
+  finish: () => plain(() => {
+    const {task: id, progress: value} = s.ending; s.ending = null;
+    if (value > T(id).progress) family(T(id)).laters = 0;
+    if (value === 100) return complete(id);
+    T(id).progress = value; remind();
+  }),
+  menu: () => plain(() => { s.popup.menu = !s.popup.menu; }),
+  later: b => askOrLater(b.dataset.start ? {start: +b.dataset.start, len: +b.dataset.len} : {}),
+  'confirm-later': () => { const {text, ...choice} = s.popup.ask; if (text.trim()) later(choice, text.trim()); },
+  back: () => plain(() => { T(s.popup.task).draft = s.popup.ask.text; s.popup.ask = null; focusNext = '#popup-title'; }),
+  'not-now': () => plain(closePopup),
+  'not-today': () => {
+    const t = T(s.popup.task), b = s.blocks.find(x => x.id === s.popup.block);
+    change(b ? 'Skipped this session. Not in Today.' : 'Not today', () => {
+      leaveDay(t.id, today()); if (t.parent) leaveDay(t.parent, today());
+      if (b) Object.assign(b, {state: 'skipped', snooze: null});
+      t.snooze = null; closePopup();
+    });
+  },
+  skip: () => plain(() => advance(nextEvent().time)),
+  morning: () => plain(() => advance((today() + 1) * DAY + OPEN)),
+  monday: () => plain(() => advance((weekOf(today()) + 7) * DAY + OPEN)),
+  reopen: () => { save(); location.reload(); },
+  undo: () => {
+    if (!undo) return;
+    const current = s; s = undo.before; s.now = current.now;
+    if (s.session && current.session?.task === s.session.task) s.session = current.session;
+    else if (s.session) s.session.running = false;
+    else if (current.session) s.session = current.session;
+    if (undo.draft) T(undo.draft.id).draft = undo.draft.text;
+    if (s.popup) s.popup.ask = null;
+    if (ui.sheet && !T(ui.sheet.id)) ui.sheet = null;
+    undo = null; message = 'Undone';
+  }
+};
+document.addEventListener('click', e => {
+  if (justDragged) { justDragged = false; e.preventDefault(); return; }
+  const b = e.target.closest('[data-act]');
+  if (e.target.closest('#edge') && (b || e.target.closest('input,select,.wheel'))) { ui.clicks++; $('clicks').textContent = ui.clicks; }
+  if (!b || b.disabled) return;
+  ACTIONS[b.dataset.act](b, b.dataset.id, e); render();
+  if (ui.sheet?.error) { $('time-error').textContent = ui.sheet.error; ui.sheet.error = ''; }
+});
+document.addEventListener('change', e => {
+  const id = e.target.dataset.complete;
+  if (id) {
+    if (e.target.checked) complete(id);
+    else change('Reopened', () => { Object.assign(T(id), {done: false, doneAt: null, progress: 0}); if (T(id).parent) Object.assign(T(T(id).parent), {done: false, doneAt: null}); });
+  } else if (e.target.dataset.custom) {
+    const [h, m] = document.querySelector('[data-custom=time]').value.split(':').map(Number);
+    ui.sheet.custom = {day: +document.querySelector('[data-custom=day]').value, time: h * 60 + m}; return;
+  } else if (e.target.id === 'availability') plain(() => { s.availability = e.target.checked; remind(); });
+  else if (e.target.id === 'pinned') { ui.pinned = e.target.checked; setOpen(ui.pinned || inside); }
+  else return;
+  render();
+});
+document.addEventListener('input', e => {
+  const el = e.target;
+  if (el.matches('[data-why]')) { // Don't redraw, or typing Chinese and other composed text would be interrupted.
+    s.popup.ask.text = el.value; document.querySelector('[data-act=confirm-later]').disabled = !el.value.trim(); save();
+  } else if (el.matches('[data-end]')) { s.ending.progress = +el.value; el.parentElement.querySelector('output').textContent = `${el.value}%`; save(); }
+  else if (el.matches('[data-progress]')) { ui.sheet.draft.progress = +el.value; el.parentElement.querySelector('output').textContent = `${el.value}%`; }
+});
+function adjust(field, n) {
+  const d = ui.sheet.draft;
+  if (field === 'day') d.day = d.day == null ? today() : d.day + n;
+  if (field === 'time') d.time = d.time == null ? 17 * 60 : Math.min(DAY - 15, Math.max(0, d.time + n * 15));
+  if (field === 'dur') d.dur = Math.min(240, Math.max(5, d.dur + n * 5));
+  render();
+}
+let scrolled = 0;
+document.addEventListener('wheel', e => {
+  const el = e.target.closest?.('.wheel'); if (!el) return;
+  e.preventDefault(); scrolled += e.deltaY; if (Math.abs(scrolled) < 30) return;
+  const n = scrolled < 0 ? 1 : -1; scrolled = 0; adjust(el.dataset.field, n);
+}, {passive: false});
+document.addEventListener('keydown', e => {
+  if (e.isComposing) return;
+  const wheel = e.target.closest?.('.wheel'), n = {ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1}[e.key];
+  if (wheel && n) { e.preventDefault(); return adjust(wheel.dataset.field, n); }
+  if (e.key === 'Enter' && e.target === $('find')) {
+    const first = $('results').querySelector('[data-row]'), q = $('find').value.trim();
+    if (!q) return;
+    if (first) { const id = first.dataset.row; change('Added to Today', () => putDay(id, today())); $('find').value = ''; } else ACTIONS.create();
+    return render();
+  }
+  if (e.key !== 'Escape') return;
+  if (drag) endDrag(true);
+  else if (s.popup?.ask) { ACTIONS.back(); render(); }
+  else if (s.popup?.menu) { ACTIONS.menu(); render(); }
+  else if (ui.sheet) { const id = ui.sheet.id, keyboard = $('edge').contains(document.activeElement); ui.sheet = null; render(); if (keyboard) document.querySelector(`#edge [data-row="${id}"] .title`)?.focus(); }
+  else if (e.target === $('find')) { $('find').value = ''; $('find').blur(); }
+  else if (ui.open && !ui.pinned) { const keyboard = $('edge').contains(document.activeElement); inside = false; setOpen(false); if (keyboard) $('handle').focus(); }
+});
+
+/* Dragging follows the pointer. Hold over a tab to open it, then drop. Saved times snap to 15 minutes. */
+let drag = null, press = null, justDragged = false, springTimer, spring = null;
+const clearMarks = () => document.querySelectorAll('.over,.before').forEach(el => el.classList.remove('over', 'before'));
+document.addEventListener('pointerdown', e => {
+  justDragged = false;
+  const el = e.target.closest('[data-drag]');
+  if (!el || e.button || e.target.closest('input,.icon,.pill,.time')) return;
+  press = {x: e.clientX, y: e.clientY, id: el.dataset.drag, place: el.dataset.place || '', block: el.dataset.dragBlock || null,
+    grab: el.dataset.dragBlock ? e.clientY - el.getBoundingClientRect().top : 0}; // Keep the grabbed part of a session under the pointer.
+});
+// Scroll only after holding near an edge. Otherwise, dragging past it would move the times.
+let edgeTimer = null, edgeKey = '', lastMove = null;
+function stopScrolling() { clearTimeout(edgeTimer); clearInterval(edgeTimer); edgeTimer = null; edgeKey = ''; }
+function scrollNear(list, y) {
+  const r = list?.getBoundingClientRect(), step = !r ? 0 : y < r.top + 24 ? -5 : y > r.bottom - 24 ? 5 : 0, key = step ? `${list.className}${step}` : '';
+  if (key === edgeKey) return;
+  stopScrolling(); edgeKey = key;
+  if (step) edgeTimer = setTimeout(() => { edgeTimer = setInterval(() => { if (!drag || !list.isConnected) return stopScrolling(); list.scrollTop += step; moveDrag(lastMove); }, 30); }, 350);
+}
+document.addEventListener('pointermove', e => { lastMove = e; moveDrag(e); });
+function moveDrag(e) {
+  if (press && !drag && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 5) {
+    drag = {...press, ghost: document.body.appendChild(document.createElement('div'))};
+    drag.ghost.className = 'ghost'; drag.ghost.textContent = T(drag.id).title; stopGrowing();
+  }
+  if (!drag) return;
+  drag.ghost.style.left = `${e.clientX + 10}px`; drag.ghost.style.top = `${e.clientY + 8}px`;
+  const el = document.elementFromPoint(e.clientX, e.clientY), tab = el?.closest('[data-act=tab],[data-act=week-tab]'), preview = $('preview');
+  if (tab !== spring) {
+    clearTimeout(springTimer); spring = tab;
+    if (tab) springTimer = setTimeout(() => { if (!drag) return; const {act, v} = tab.dataset; if (act === 'tab') { ui.tab = v; ui.calDay = today(); } else ui.weekTab = +v; spring = null; render(); }, 450);
+  }
+  clearMarks(); if (preview) preview.hidden = true;
+  const list = el?.closest('.days,.calscroll');
+  scrollNear(list, e.clientY);
+  const line = el?.closest('#timeline'), day = el?.closest('.day'), week = el?.closest('#week');
+  if (line) {
+    const len = dragLength(), time = dropMinute(e, line, len);
+    preview.hidden = false; preview.style.cssText = `${pos(time, len)};left:3%;width:94%`; preview.textContent = `${clock(Math.round(time / 15) * 15)} ${T(drag.id).title}`;
+  } else if (day && +day.dataset.day >= today() && !drag.block) {
+    const target = el.closest('[data-row]');
+    if (+day.dataset.day === today() && target?.dataset.place === `day:${today()}` && target.dataset.row !== drag.id) target.classList.add('before'); else day.classList.add('over');
+  } else if (week && ui.tab === 'plan' && !drag.block) week.classList.add('over');
+  else if (tab) tab.classList.add('over');
+}
+const dragTarget = () => { const t = T(drag.id); return drag.place.startsWith('week') ? startable(t).id : drag.id; };
+const dragLength = () => { const b = s.blocks.find(x => x.id === drag.block); return b ? b.len : Math.min(240, Math.ceil(Math.max(15, size(T(dragTarget()))) / 15) * 15); };
+const dropMinute = (e, line, len) => { const r = line.getBoundingClientRect(); return Math.min(CLOSE - len, Math.max(OPEN, OPEN + (e.clientY - drag.grab - r.top) / r.height * (CLOSE - OPEN))); };
+function endDrag(cancelled = false) {
+  clearTimeout(springTimer); spring = null; stopScrolling(); drag?.ghost.remove(); clearMarks();
+  if ($('preview')) $('preview').hidden = true;
+  if (drag) justDragged = !cancelled;
+  drag = press = null;
+  setTimeout(() => { justDragged = false; }, 0);
+  if (!inside) leaveSoon();
+}
+document.addEventListener('pointerup', e => {
+  if (!drag) { press = null; return; }
+  const el = document.elementFromPoint(e.clientX, e.clientY), line = el?.closest('#timeline'), day = el?.closest('.day'), week = el?.closest('#week');
+  const {id, place, block: blockID} = drag, [kind, key] = place.split(':'), target = dragTarget(), len = dragLength();
+  inside = !!el?.closest('#edge');
+  const leaveOld = () => { if (kind === 'day') leaveDay(id, +key); };
+  if (line) {
+    const time = ui.calDay * DAY + Math.round(dropMinute(e, line, len) / 15) * 15;
+    if (time < s.now) plain(() => { message = 'Choose a time that hasn’t passed.'; }); else planAt(target, time, len, blockID);
+    ui.clicks++;
+  } else if (day && +day.dataset.day >= today() && !blockID) {
+    const to = +day.dataset.day, over = el.closest('[data-row]'), before = to === today() && over?.dataset.place === `day:${to}` && over.dataset.row !== target ? over.dataset.row : undefined;
+    if (!(kind === 'day' && +key === to && before === undefined)) {
+      change(`${to === today() ? (kind === 'day' && +key === to ? 'Moved' : 'Added to Today') : `Planned for ${fmt(to, {weekday: 'long'})}`}${afterDeadline(target, to) ? ', after its deadline' : ''}`, () => {
+        if (kind === 'day' && +key !== to) leaveOld();
+        putDay(target, to, before ?? null);
+      });
+      ui.clicks++;
+    }
+  } else if (week && ui.tab === 'plan' && !blockID) {
+    const to = weekOf(today()) + 7 * ui.weekTab;
+    if (!(kind === 'week' && +key === to)) {
+      change(`Added to ${ui.weekTab ? 'next week' : 'This Week'}`, () => {
+        leaveOld();
+        if (kind === 'week') { s.weeks[key] = focusWeek(key).filter(x => x !== id); s.hidden[`week:${key}:${id}`] = true; }
+        if (!focusWeek(to).includes(id)) listFor('week', to).push(id);
+      });
+      ui.clicks++;
+    }
+  }
+  endDrag(); render();
+});
+document.addEventListener('pointercancel', () => { if (drag) endDrag(true); press = null; });
+
+function loadScene(scene) {
+  about = scene; s = base(); SCENES[scene].make(s);
+  Object.assign(ui, {tab: 'plan', sheet: null, calDay: today(), weekTab: 0, finder: false, grown: {}, clicks: 0, center: true});
+  suggestToday(); remind();
+  if (SCENES[scene].peek) { ui.open = false; peek(); } else if (!ui.pinned) ui.open = false;
+}
+$('scenes').insertAdjacentHTML('beforeend', Object.entries(SCENES).map(([v, x]) => `<button class="btn" data-act="scene" data-v="${v}">${x.name}</button>`).join(''));
+try { const saved = JSON.parse(localStorage.getItem(STORE)); if (saved && SCENES[saved.about]) { s = saved.s; about = saved.about; ui.calDay = today(); if (s.session) s.session.running = false; } } catch {}
+if (!s) loadScene('morning');
+ticker = setInterval(tick, 1000);
+render();
+</script>
+</html>
