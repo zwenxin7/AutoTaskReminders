@@ -523,7 +523,12 @@ final class LongTermStore: ObservableObject {
                 if value.state == .needsReplan { value.state = .planned }
             } else {
                 // Unlike a class, an Anchor remains a local commitment after external deletion.
-                value.state = .needsReplan
+                // Deleting an old event must not erase what happened in that session.
+                if [.valid, .completed, .missed].contains(value.state) {
+                    guard value.calendarEventID != nil else { return }
+                } else {
+                    value.state = .needsReplan
+                }
                 value.calendarEventID = nil
             }
             value.updatedAt = Date()

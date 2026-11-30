@@ -87,6 +87,22 @@ final class CalendarPersistenceIntegrationTests: XCTestCase {
         coordinator.discardProposal()
         XCTAssertNil(coordinator.currentProposal)
     }
+    func testDeletingCalendarEventKeepsFinishedAnchorResults() async throws {
+        let stack = CoreDataStack(configuration: .inMemory()); try await stack.prepare()
+        let store = LongTermStore(coreDataStack: stack)
+        let expected: [LongTermAnchorState: LongTermAnchorState] = [.valid: .valid, .completed: .completed, .missed: .missed,
+            .planned: .needsReplan, .started: .needsReplan, .needsReplan: .needsReplan]
+        for (state, result) in expected {
+            let anchor = LongTermAnchor(planID: UUID(), weekCommitmentID: UUID(), reminderID: "test", title: state.rawValue,
+                startDate: date(), endDate: date(hour: 10), state: state, calendarEventID: "deleted", activeSeconds: 1_800)
+            XCTAssertTrue(store.saveAnchor(anchor, projectToCalendar: false))
+            for _ in 0..<2 { store.importExternalAnchorChange(id: anchor.id, snapshot: nil) }
+            let saved = try XCTUnwrap(store.anchors.first { $0.id == anchor.id })
+            XCTAssertEqual(saved.state, result, state.rawValue)
+            XCTAssertNil(saved.calendarEventID)
+            XCTAssertEqual(saved.activeSeconds, 1_800)
+        }
+    }
     func testRepeatedOccurrenceEditsAndUndoKeepOneAuthoritativeException() async throws {
         let stack = CoreDataStack(configuration: .inMemory()); try await stack.prepare()
         let store = LongTermStore(coreDataStack: stack)
