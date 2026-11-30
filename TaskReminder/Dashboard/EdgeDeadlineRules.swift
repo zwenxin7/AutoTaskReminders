@@ -10,6 +10,14 @@ struct EdgeDeadlineDay: Identifiable, Equatable {
     var rowCount: Int { tasks.count + completed.count }
 }
 
+/// A task's current or next planned time.
+struct EdgeSession: Equatable {
+    var start: Date
+    var end: Date
+    /// Set when the panel can move this session. Started and long-term sessions can't be moved here.
+    var blockID: String?
+}
+
 enum EdgeDeadlineRules {
     static let pastDayCount = 3
     static let futureDayCount = 6
@@ -62,6 +70,15 @@ enum EdgeDeadlineRules {
         return result
     }
 
+    /// Unfinished tasks missing from the days above, in priority order. Steps are left out because
+    /// they belong to a big task that is already listed.
+    static func otherTasks(_ tasks: [TaskItem], days: [EdgeDeadlineDay], now: Date) -> [TaskItem] {
+        var seen = Set(days.flatMap(\.tasks).map(\.id))
+        return TaskRanker.shared.ranked(tasks.filter {
+            !$0.isCompleted && $0.hierarchy?.parentID == nil && seen.insert($0.id).inserted
+        }, at: now)
+    }
+
     /// Whole days since the due date, or nil if the task was due today or later.
     static func daysLate(_ task: TaskItem, now: Date, calendar: Calendar = .autoupdatingCurrent) -> Int? {
         guard let deadline = DeadlineColumnRules.deadline(for: task, calendar: calendar),
@@ -72,17 +89,19 @@ enum EdgeDeadlineRules {
     }
 
     /// Each task's next current or upcoming session, including long-term sessions.
-    static func nextSessions(blocks: [DailyPlanBlock], anchors: [LongTermAnchor], now: Date) -> [String: Date] {
+    static func nextSessions(blocks: [DailyPlanBlock], anchors: [LongTermAnchor], now: Date) -> [String: EdgeSession] {
         let sessions = blocks.filter { [.pending, .started].contains($0.state) && $0.endDate > now }
-            .map { ($0.taskID, $0.startDate) } +
+            .map { ($0.taskID, EdgeSession(start: $0.startDate, end: $0.endDate,
+                                           blockID: $0.state == .pending ? $0.id : nil)) } +
             anchors.filter { [.planned, .started].contains($0.state) && $0.endDate > now }
-            .map { ($0.reminderID, $0.startDate) }
-        return Dictionary(sessions, uniquingKeysWith: min)
+            .map { ($0.reminderID, EdgeSession(start: $0.startDate, end: $0.endDate)) }
+        return Dictionary(sessions) { $1.start < $0.start ? $1 : $0 }
     }
 
     /// A planned step counts as planned time for its big task.
-    static func nextSession(for task: TaskItem, in sessions: [String: Date]) -> Date? {
-        ([task] + task.steps.filter { !$0.isCompleted }).compactMap { sessions[$0.id] }.min()
+    static func nextSession(for task: TaskItem, in sessions: [String: EdgeSession]) -> EdgeSession? {
+        ([task] + task.steps.filter { !$0.isCompleted }).compactMap { sessions[$0.id] }
+            .min { $0.start < $1.start }
     }
 
     /// Uses the shortest clear label: a time today, a weekday this week, or a date after that.
@@ -100,6 +119,27 @@ enum EdgeDeadlineRules {
         return date.formatted(style)
     }
 
+    /// Also shows the time for a session on another day.
+    static func sessionTime(_ date: Date, now: Date, calendar: Calendar = .autoupdatingCurrent) -> String {
+        let label = sessionLabel(date, now: now, calendar: calendar)
+        guard !calendar.isDate(date, inSameDayAs: now) else { return label }
+        var style = Date.FormatStyle(date: .omitted, time: .shortened)
+        style.calendar = calendar
+        style.timeZone = calendar.timeZone
+        return "\(label) \(date.formatted(style))"
+    }
+
+    /// Date-only deadlines end a fraction of a second before midnight. Formatting that directly
+    /// would round it to the next day.
+    static func deadlineLabel(_ deadline: Date, calendar: Calendar = .autoupdatingCurrent) -> String {
+        let seconds = deadline.timeIntervalSinceReferenceDate
+        let isDateOnly = seconds != seconds.rounded(.down)
+        var style = Date.FormatStyle(date: .abbreviated, time: isDateOnly ? .omitted : .shortened)
+        style.calendar = calendar
+        style.timeZone = calendar.timeZone
+        return Date(timeIntervalSinceReferenceDate: seconds.rounded(.down)).formatted(style)
+    }
+
     static func progress(_ value: Double) -> Double {
         value.isFinite ? min(1, max(0, value)) : 0
     }
@@ -110,7 +150,11 @@ enum EdgeDeadlineLayout {
     static let dateWidth: CGFloat = 43
     static let timeColumnWidth: CGFloat = 44
     static let hoverDelay: TimeInterval = 0.5
-    static let leaveDelay: TimeInterval = 0.12
+    static let otherHoverDelay: TimeInterval = 0.16
+    static let otherLeaveDelay: TimeInterval = 0.12
+    static let otherBarHeight: CGFloat = 30
+    /// Undo and Change fit in the same space as the summary, so planning doesn't move any rows.
+    static let footerHeight: CGFloat = 36
     static let animationDuration: TimeInterval = 0.34
     static let collapseDuration: TimeInterval = 0.26
 
