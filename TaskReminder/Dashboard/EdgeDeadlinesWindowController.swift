@@ -50,6 +50,7 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
     static let shared = EdgeDeadlinesWindowController()
     let presentation = EdgeDeadlinePresentation()
     let planning: EdgePlanningModel
+    let ideas: EdgeIdeasModel
 
     private let health: AppHealthState
     private let lookupTask: @MainActor (String) -> TaskItem?
@@ -76,12 +77,13 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
     private var hoverTarget: HoverTarget?
     private var dismissedHandle: UInt32?
     private var holdsOpen = false
-    /// Choosing a time needs keyboard focus, but leaving the panel afterward should still close it.
+    /// Choosing and typing need keyboard focus, but leaving the panel afterward should still close it.
     private var tookFocusForChoices = false
 
     init(
         health: AppHealthState? = nil,
         planning: EdgePlanningModel? = nil,
+        ideas: EdgeIdeasModel? = nil,
         lookupTask: @escaping @MainActor (String) -> TaskItem? = { ReminderSyncEngine.shared.task(withID: $0) },
         performStart: @escaping @MainActor (TaskItem) -> Bool = { TaskScheduler.shared.startTask($0) },
         lookupBlock: @escaping @MainActor (String) -> DailyPlanBlock? = { DailyPlanManager.shared.scheduledBlock(id: $0) },
@@ -100,6 +102,7 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
     ) {
         self.health = health ?? .shared
         self.planning = planning ?? .shared
+        self.ideas = ideas ?? .shared
         self.lookupTask = lookupTask
         self.performStart = performStart
         self.lookupBlock = lookupBlock
@@ -121,9 +124,12 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _, _ in self?.refreshAvailability() }
             .store(in: &subscriptions)
-        planning.$choices.map { $0 != nil }.combineLatest(planning.$checkingTaskID.map { $0 != nil })
+        let choosing = planning.$choices.map { $0 != nil }
+            .combineLatest(ideas.$prompt.map { $0 != nil }, ideas.$isTyping).map { $0 || $1 || $2 }
+        let busy = planning.$checkingTaskID.map { $0 != nil }.combineLatest(ideas.$holdsOpen).map { $0 || $1 }
+        choosing.combineLatest(busy)
             .removeDuplicates { $0 == $1 }
-            .sink { [weak self] choosing, checking in self?.planningChanged(choosing: choosing, checking: checking) }
+            .sink { [weak self] choosing, busy in self?.activityChanged(choosing: choosing, busy: busy) }
             .store(in: &subscriptions)
         presentation.$tab
             .sink { [weak self] tab in self?.updateKeyPolicy(for: tab) }
@@ -246,8 +252,8 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
         if notification.object as? NSWindow === drawer { closeDrawer() }
     }
 
-    private func planningChanged(choosing: Bool, checking: Bool) {
-        holdsOpen = choosing || checking
+    private func activityChanged(choosing: Bool, busy: Bool) {
+        holdsOpen = choosing || busy
         if holdsOpen { closeWork?.cancel(); closeWork = nil }
         // Check the pointer again, because it may have left while the panel was held open.
         else { hoverTarget = nil }
@@ -393,7 +399,7 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
             panel.hasShadow = true
             panel.delegate = self
             let view = EdgeDeadlineHostingView(rootView: EdgeDeadlinesView(
-                presentation: presentation, planning: planning,
+                presentation: presentation, planning: planning, ideas: ideas,
                 onStart: { [weak self] in _ = self?.startTask(id: $0) },
                 onStartCalendar: { [weak self] in _ = self?.startCalendarEntry($0) },
                 onClose: { [weak self] in self?.closeDrawer() }
@@ -410,6 +416,7 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
         if !presentation.isPresented {
             presentation.presentationID = UUID()
             presentation.actionError = nil
+            ideas.panelWillOpen()
         }
         presentation.refreshClock()
         presentation.isPresented = true
@@ -455,6 +462,7 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
         hoverTarget = nil
         presentation.isPresented = false
         planning.panelDidClose()
+        ideas.panelDidClose()
         tookFocusForChoices = false
         guard let drawer else { return }
         guard animated, drawer.isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {

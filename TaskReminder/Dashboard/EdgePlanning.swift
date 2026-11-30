@@ -20,7 +20,10 @@ final class EdgePlanningModel: ObservableObject {
     }
 
     struct Change {
-        enum Action { case scheduled(LaterChange), removed(DailyPlanBlock) }
+        enum Action {
+            case scheduled(LaterChange), removed(DailyPlanBlock)
+            case addedIdea(ReminderSyncEngine.IdeaChange, week: String)
+        }
         let taskID: String
         let action: Action
     }
@@ -33,6 +36,8 @@ final class EdgePlanningModel: ObservableObject {
     @Published private(set) var checkingTaskID: String?
 
     let coordinator: SmartLaterCoordinator
+    /// Set by Ideas, so the panel has one Undo.
+    var undoIdea: (@MainActor (ReminderSyncEngine.IdeaChange) async throws -> Void)?
     private let times = SmartLaterModel()
     private let calendarHealth: @MainActor () -> CapabilityHealth
     private let isReady: @MainActor () -> Bool
@@ -155,7 +160,27 @@ final class EdgePlanningModel: ObservableObject {
         switch change.action {
         case .scheduled(let value): error = coordinator.undo(value)
         case .removed(let block): error = coordinator.restore(block)
+        case .addedIdea(let idea, _):
+            checkingTaskID = change.taskID
+            Task {
+                var failure: String?
+                do { try await undoIdea?(idea) } catch { failure = error.localizedDescription }
+                checkingTaskID = nil
+                finishUndo(failure)
+            }
+            return
         }
+        finishUndo(error)
+    }
+
+    func didAddIdea(_ change: ReminderSyncEngine.IdeaChange, week: String) {
+        finish(Change(taskID: change.taskID, action: .addedIdea(change, week: week)))
+    }
+
+    func report(_ error: String) { fail(error) }
+    func clearMessage() { message = nil }
+
+    private func finishUndo(_ error: String?) {
         if let error { return fail(error) }
         message = .notice("Undone.")
         planDidChange()

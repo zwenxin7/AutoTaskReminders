@@ -495,6 +495,420 @@ final class IdeasTests: XCTestCase {
             XCTAssertEqual(seen.count, count, "Older ideas come up too")
         }
     }
+
+    // MARK: Sidebar
+
+    private func wait(_ seconds: Double) async throws { try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
+    private func elements(_ root: Any) -> [AnyObject] {
+        let object = root as AnyObject
+        return [object] + (object.accessibilityChildren?() ?? []).flatMap { elements($0) }
+    }
+    private func find(_ id: String, in window: NSWindow) -> AnyObject? {
+        elements(window).first { $0.accessibilityIdentifier?() == id }
+    }
+    private func press(_ id: String, in window: NSWindow, file: StaticString = #filePath, line: UInt = #line) async throws {
+        let control = try XCTUnwrap(find(id, in: window), "Missing \(id)", file: file, line: line)
+        XCTAssertTrue(control.accessibilityPerformPress?() ?? false, id, file: file, line: line)
+        try await wait(0.35)
+    }
+    private func capture(_ window: NSWindow, _ name: String) throws {
+        guard let output = ProcessInfo.processInfo.environment["TASKREMINDER_UI_OUTPUT"] else { return }
+        let host = try XCTUnwrap(window.contentView)
+        host.layoutSubtreeIfNeeded(); window.displayIfNeeded()
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+            .write(to: URL(fileURLWithPath: output).appendingPathComponent("ideas-\(name).png"))
+    }
+    private func enableAccessibility() {
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.regular)
+        for attribute in ["AXManualAccessibility", "AXEnhancedUserInterface"] {
+            NSApp.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: NSNumber(value: true), with: attribute)
+        }
+    }
+
+    @MainActor private final class Panel {
+        let later: SmartLaterCoordinatorTests.Fixture
+        let planning: EdgePlanningModel
+        let focus: FocusStore
+        let ideas: EdgeIdeasModel
+        var isReady = true
+
+        init(_ f: Fixture, now: Date, calendar: Calendar) async throws {
+            later = try await SmartLaterCoordinatorTests.Fixture(now: now, calendar: calendar)
+            planning = EdgePlanningModel(coordinator: later.later, calendarHealth: { .ready(lastSuccess: now) },
+                                         isReady: { true }, planDidChange: {})
+            let engine = f.engine!
+            focus = FocusStore(defaults: f.defaults, nowProvider: { now }, calendar: calendar,
+                makePlanner: { _ in FocusPlanner(roots: engine.topLevelTasks, now: now, calendar: calendar) },
+                isReady: { true }, goalsNeedPlanning: { _ in false }, didOfferGoals: {}, didHandleToday: {})
+            var ready: () -> Bool = { true }
+            ideas = EdgeIdeasModel(sync: engine, store: f.store, planning: planning, focus: focus,
+                                   nowProvider: { now }, calendar: calendar, isReady: { ready() })
+            ready = { [unowned self] in isReady }
+        }
+        func undo() async throws {
+            planning.undo()
+            for _ in 0..<100 where planning.checkingTaskID != nil { try await Task.sleep(nanoseconds: 10_000_000) }
+        }
+    }
+    private func withPanel(seeded: Bool = true, _ body: @MainActor (Fixture, Panel) async throws -> Void) async throws {
+        try await withFixture(seeded: seeded) { f in
+            let panel = try await Panel(f, now: at(9), calendar: calendar)
+            defer { panel.later.close() }
+            try await body(f, panel)
+        }
+    }
+
+    func testIdeasAndPlannedTimesShareOneUndoAndRowsStayStill() async throws {
+        try await withPanel { f, p in
+            p.ideas.panelWillOpen()
+            let picks = p.ideas.picks
+            XCTAssertEqual(Set(picks.map(\.id)), ["idea1", "idea2"])
+            let rows = p.ideas.rows.map(\.id)
+            XCTAssertEqual(rows, ["idea2", "idea1"], "Newest first")
+            await f.service.changeIDs(true)
+            let idea = try XCTUnwrap(picks.first { $0.id == "idea1" })
+            await p.ideas.add(idea, to: p.ideas.thisWeek)
+            await p.ideas.add(idea, to: p.ideas.thisWeek)
+            XCTAssertEqual(f.choices, [week: ["idea1-moved"]], "A second click does nothing")
+            XCTAssertEqual(p.ideas.picks, picks)
+            XCTAssertEqual(p.ideas.rows.map(\.id), rows)
+            XCTAssertEqual(p.ideas.count, 1)
+            await f.sync()
+            XCTAssertEqual(p.ideas.rows.map(\.id), rows, "A sync doesn't move rows either")
+
+            let item = TaskItem(id: "a", title: "a", reminderID: "a")
+            p.later.sync.allTasks = [item]
+            let request = try XCTUnwrap(p.planning.coordinator.request(forTaskID: "a"))
+            _ = await p.planning.schedule(DateInterval(start: at(18), duration: 1_800), for: request, isSuggested: false)
+            try await p.undo()
+            XCTAssertEqual(p.later.plan.plannedCalendarBlocks, [])
+            XCTAssertEqual(f.choices[week], ["idea1-moved"], "Only the last change is undone")
+
+            let second = try XCTUnwrap(picks.first { $0.id == "idea2" })
+            await p.ideas.add(second, to: p.ideas.nextWeek)
+            XCTAssertEqual(f.choices[nextWeek], ["idea2-moved"])
+            try await p.undo()
+            XCTAssertEqual(f.choices[nextWeek], [])
+            XCTAssertNil(p.ideas.added["idea2"])
+            XCTAssertEqual(Set(p.ideas.picks.map(\.id)), ["idea1", "idea2-moved-moved"], "Its row can be used again")
+            XCTAssertEqual(p.planning.message, .notice("Undone."))
+            p.ideas.panelDidClose()
+            XCTAssertEqual(p.ideas.rows.map(\.id), ["idea2-moved-moved"])
+            XCTAssertEqual(p.ideas.picks, [])
+        }
+    }
+
+    func testFailedUndoShowsAnErrorAndIdeasStayHiddenWhenBusyOrNotReady() async throws {
+        try await withPanel { f, p in
+            p.ideas.panelWillOpen()
+            await p.ideas.add(p.ideas.rows[0], to: p.ideas.thisWeek)
+            await f.service.fail(.move)
+            try await p.undo()
+            guard case .error? = p.planning.message else { return XCTFail("Show why Undo failed") }
+            XCTAssertNil(p.planning.checkingTaskID)
+            XCTAssertNotNil(p.ideas.added["idea2"])
+            await p.ideas.add(p.ideas.rows[1], to: p.ideas.thisWeek)
+            guard case .error? = p.planning.message else { return XCTFail("A failed + must show an error") }
+            await f.service.fail(nil)
+            p.ideas.panelDidClose()
+
+            p.isReady = false
+            p.ideas.panelWillOpen()
+            XCTAssertEqual(p.ideas.picks, [])
+            p.ideas.draft = "Keep"
+            await p.ideas.submit()
+            XCTAssertEqual(p.ideas.draft, "Keep")
+            p.ideas.panelDidClose()
+            p.isReady = true
+            await f.service.put("late", list: "inbox", due: at(8, day: 1))
+            await f.sync()
+            p.ideas.panelWillOpen()
+            XCTAssertEqual(p.ideas.picks, [], "Late work comes first")
+        }
+    }
+
+    func testDraftsSetupListChoiceDeleteAndEscape() async throws {
+        try await withPanel(seeded: false) { f, p in
+            await f.service.addList("mine", "Ideas")
+            await f.service.put("old", list: "mine")
+            await f.sync()
+            p.ideas.draft = "Learn pottery"
+            await p.ideas.submit()
+            XCTAssertNil(p.ideas.prompt, "A closed panel must not ask a question")
+            XCTAssertFalse(p.ideas.holdsOpen)
+            p.ideas.panelWillOpen()
+            p.ideas.isTyping = true
+            await p.ideas.submit()
+            XCTAssertEqual(p.ideas.prompt, .setup)
+            XCTAssertEqual(p.ideas.taskCount(in: "mine"), 1)
+            XCTAssertEqual(p.ideas.draft, "Learn pottery")
+            XCTAssertTrue(p.ideas.handleEscape())
+            XCTAssertNil(p.ideas.prompt)
+            XCTAssertTrue(p.ideas.isTyping, "The question closes first")
+            XCTAssertTrue(p.ideas.handleEscape())
+            XCTAssertFalse(p.ideas.isTyping)
+            XCTAssertFalse(p.ideas.handleEscape(), "Then Escape closes the panel")
+            p.ideas.panelDidClose()
+            XCTAssertEqual(p.ideas.draft, "Learn pottery", "Closing keeps the draft")
+
+            p.ideas.panelWillOpen()
+            await p.ideas.submit()
+            f.recurring["mine"] = "Laundry"
+            await p.ideas.setUp(listID: "mine")
+            XCTAssertNotNil(p.ideas.error)
+            XCTAssertEqual(p.ideas.prompt, .setup)
+            f.recurring = [:]
+            await f.service.fail(.createReminder)
+            await p.ideas.setUp(listID: "mine")
+            XCTAssertNil(p.ideas.prompt)
+            XCTAssertEqual(p.ideas.draft, "Learn pottery", "A failed save keeps the draft")
+            await f.service.fail(nil)
+            await p.ideas.submit()
+            XCTAssertEqual(p.ideas.draft, "")
+            await f.sync()
+            XCTAssertEqual(Set(p.ideas.rows.map(\.title)), ["Learn pottery", "old"])
+
+            await f.service.setDefault("mine")
+            await f.sync()
+            let idea = p.ideas.rows[0]
+            await p.ideas.add(idea, to: p.ideas.thisWeek)
+            XCTAssertEqual(p.ideas.prompt, .lists(idea, p.ideas.thisWeek))
+            XCTAssertEqual(f.choices, [:])
+            await p.ideas.add(idea, to: p.ideas.thisWeek, listID: "projects")
+            XCTAssertNil(p.ideas.prompt)
+            XCTAssertEqual(f.choices[week]?.count, 1)
+
+            let old = try XCTUnwrap(p.ideas.rows.first { $0.id == "old" })
+            p.ideas.show(.delete(old))
+            p.ideas.closePrompt()
+            let kept = await f.service.reminders["old"]
+            XCTAssertNotNil(kept)
+            await p.ideas.delete(old)
+            let deleted = await f.service.reminders["old"]
+            XCTAssertNil(deleted)
+        }
+    }
+
+    func testThePanelStaysOpenWhileTypingOrUsingAMenu() async throws {
+        let screen = try XCTUnwrap(NSScreen.main)
+        try await withPanel { _, p in
+            let health = AppHealthState()
+            health.setLifecycle(.running)
+            let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+            let outside = NSPoint(x: screen.frame.midX + 200, y: screen.frame.midY)
+            var pointer = EdgeDeadlinePointer(location: outside)
+            let controller = EdgeDeadlinesWindowController(health: health, planning: p.planning, ideas: p.ideas,
+                                                           screens: { [screen] }, pointerState: { pointer })
+            controller.start()
+            defer { controller.stop() }
+            try await wait(0.2)
+            let handle = try XCTUnwrap(NSApp.windows.first { !before.contains(ObjectIdentifier($0)) && $0 is InteractivePanel })
+            @MainActor func open() async throws {
+                pointer.location = NSPoint(x: handle.frame.minX + 2, y: handle.frame.midY)
+                try await wait(0.6)
+                XCTAssertTrue(controller.presentation.isPresented)
+            }
+            let holds: [(String, () -> Void, () -> Void)] = [
+                ("typing", { p.ideas.isTyping = true }, { p.ideas.isTyping = false }),
+                ("question", { p.ideas.show(.setup) }, { p.ideas.closePrompt() }),
+                ("menu", { NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: nil) },
+                 { NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: nil) })
+            ]
+            for (name, begin, end) in holds {
+                try await open()
+                begin()
+                pointer.location = outside
+                try await wait(0.9)
+                XCTAssertTrue(controller.presentation.isPresented, "Stay open: \(name)")
+                end()
+                try await wait(0.9)
+                XCTAssertFalse(controller.presentation.isPresented, "Don't get stuck open: \(name)")
+            }
+            NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: nil)
+            XCTAssertFalse(p.ideas.holdsOpen, "Other menus don't matter while the panel is closed")
+        }
+    }
+
+    func testThisWeekTasksComeFirstInOtherTasksIncludingChosenSteps() {
+        var big = TaskItem(id: "big", title: "big", reminderID: "big")
+        big.steps = [TaskItem(id: "step", title: "step", reminderID: "step")]
+        let tasks = [TaskItem(id: "a", title: "a", reminderID: "a"), TaskItem(id: "b", title: "b", reminderID: "b"), big]
+        let ids = EdgeDeadlineRules.otherTasks(tasks, days: [], now: at(9), thisWeek: ["b", "step"]).map(\.id)
+        XCTAssertEqual(Set(ids.prefix(2)), ["b", "big"])
+        XCTAssertEqual(ids.last, "a")
+    }
+
+    func testNativeControlsAddTypeAndFitInBothThemes() async throws {
+        enableAccessibility()
+        calendar = .current
+        for (width, scheme) in [(CGFloat(248), ColorScheme.light), (280, .dark)] {
+            let name = "\(Int(width))-\(scheme == .dark ? "dark" : "light")"
+            try await withPanel { f, p in
+                await f.service.put("Plan a long weekend trip to the mountains with friends", list: "ideas",
+                                    created: Date(timeIntervalSince1970: 3_000))
+                await f.sync()
+                let window = InteractivePanel(contentRect: NSRect(x: 60, y: 60, width: width, height: 760),
+                                              styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.becomesKeyOnlyIfNeeded = true
+                window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+                p.ideas.panelWillOpen()
+                let host = EdgeDeadlineHostingView(rootView: IdeasTestPanel(sync: f.engine, panel: p.planning, ideas: p.ideas,
+                    now: at(9), week: { Set(f.choices[self.week] ?? []) })
+                    .frame(width: width, height: 760).preferredColorScheme(scheme))
+                host.sizingOptions = []
+                window.contentView = host
+                window.orderFrontRegardless()
+                defer { window.close() }
+                try await wait(0.4)
+                XCTAssertFalse(window.isKeyWindow)
+                let pick = "edge-idea-pick-idea1-add"
+                let frame = try XCTUnwrap(find(pick, in: window)?.accessibilityFrame?())
+                XCTAssertLessThanOrEqual(frame.maxX, window.frame.maxX)
+                XCTAssertTrue((find(pick, in: window)?.accessibilityLabel?() ?? "").contains("to This Week"))
+                let ideasToggle = try XCTUnwrap(find("edge-ideas-toggle", in: window)?.accessibilityFrame?())
+                let otherToggle = try XCTUnwrap(find("edge-other-toggle", in: window)?.accessibilityFrame?())
+                XCTAssertLessThanOrEqual(otherToggle.maxX, ideasToggle.minX)
+                XCTAssertGreaterThanOrEqual(frame.minY, ideasToggle.maxY - 1, "The bar must not cover an idea")
+                try capture(window, "quiet-\(name)")
+
+                try await press(pick, in: window)
+                XCTAssertNotNil(find("edge-idea-pick-idea1-added", in: window))
+                XCTAssertNotNil(find("edge-plan-undo", in: window))
+                XCTAssertNil(find("edge-plan-change", in: window), "Ideas have no planned time to change")
+                try capture(window, "added-\(name)")
+                try await press("edge-other-toggle", in: window)
+                XCTAssertNotNil(find("edge-other-list", in: window))
+                try capture(window, "other-\(name)")
+                try await press("edge-ideas-toggle", in: window)
+                XCTAssertNil(find("edge-other-list", in: window), "Only one list is open")
+                XCTAssertNotNil(find(TextInputIdentifier.ideaAdd.rawValue, in: window))
+                try capture(window, "list-\(name)")
+                try await press("edge-plan-undo", in: window)
+                XCTAssertEqual(f.choices[week], [])
+                XCTAssertNil(find("edge-idea-idea1-added", in: window))
+                XCTAssertNotNil(find("edge-idea-idea1-add", in: window), "Without the pointer, the list stays open after an action")
+
+                for index in 0..<8 { _ = try await f.engine.addIdea(title: "Idea number \(index)") }
+                try await wait(0.3)
+                try capture(window, "long-\(name)")
+                p.ideas.show(.delete(p.ideas.rows[0]))
+                try await wait(0.3)
+                let delete = try XCTUnwrap(find("edge-idea-delete", in: window)?.accessibilityFrame?())
+                XCTAssertLessThanOrEqual(delete.maxX, window.frame.maxX - 8)
+                try capture(window, "delete-\(name)")
+                try await press("edge-idea-cancel", in: window)
+                await f.service.fail(.move)
+                await p.ideas.add(p.ideas.rows[0], to: p.ideas.thisWeek)
+                try await wait(0.3)
+                XCTAssertNotNil(find("edge-plan-message", in: window))
+                try capture(window, "error-\(name)")
+                await f.service.fail(nil)
+            }
+            try await withPanel(seeded: false) { f, p in
+                await f.service.addList("mine", "Ideas")
+                await f.service.put("old", list: "mine")
+                await f.sync()
+                let window = NSWindow(contentRect: NSRect(x: 60, y: 60, width: width, height: 760),
+                                      styleMask: [.borderless], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+                p.ideas.panelWillOpen()
+                let host = NSHostingView(rootView: IdeasTestPanel(sync: f.engine, panel: p.planning, ideas: p.ideas,
+                    now: at(9), week: { [] }).frame(width: width, height: 760).preferredColorScheme(scheme))
+                host.sizingOptions = []
+                window.contentView = host
+                window.orderFrontRegardless()
+                defer { window.close() }
+                try await wait(0.4)
+                try await press("edge-ideas-toggle", in: window)
+                try capture(window, "empty-\(name)")
+                p.ideas.draft = "Learn pottery"
+                await p.ideas.submit()
+                try await wait(0.3)
+                let use = try XCTUnwrap(find("edge-ideas-use-mine", in: window)?.accessibilityFrame?())
+                XCTAssertLessThanOrEqual(use.maxX, window.frame.maxX - 8)
+                try capture(window, "setup-\(name)")
+                try await press("edge-ideas-create", in: window)
+                XCTAssertEqual(p.ideas.rows.map(\.title), ["Learn pottery"])
+                XCTAssertEqual(p.ideas.draft, "")
+            }
+        }
+    }
+
+    func testClickingTheFieldTypesAndEnterSavesWhileChoosingCharactersDoesNot() async throws {
+        enableAccessibility()
+        try await withPanel { f, p in
+            let window = InteractivePanel(contentRect: NSRect(x: 60, y: 60, width: 248, height: 760),
+                                          styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.becomesKeyOnlyIfNeeded = true
+            p.ideas.panelWillOpen()
+            let host = EdgeDeadlineHostingView(rootView: IdeasTestPanel(sync: f.engine, panel: p.planning, ideas: p.ideas,
+                now: at(9), week: { [] }).frame(width: 248, height: 760))
+            host.sizingOptions = []
+            window.contentView = host
+            window.orderFrontRegardless()
+            defer { window.close() }
+            try await wait(0.4)
+            try await press("edge-ideas-toggle", in: window)
+            XCTAssertFalse(window.isKeyWindow, "Opening Ideas must not take keyboard focus")
+            XCTAssertFalse(p.ideas.isTyping)
+            // The real panel takes keyboard focus as soon as typing starts.
+            p.ideas.isTyping = true
+            window.makeKey()
+            try await wait(0.4)
+            let editor = try XCTUnwrap(window.firstResponder as? NSTextView, "The field must accept typing")
+            editor.insertText("Learn pottery", replacementRange: NSRange(location: NSNotFound, length: 0))
+            try await wait(0.2)
+            XCTAssertEqual(p.ideas.draft, "Learn pottery")
+            editor.insertNewline(nil)
+            try await wait(0.4)
+            XCTAssertEqual(p.ideas.draft, "")
+            XCTAssertTrue(p.ideas.rows.contains { $0.title == "Learn pottery" })
+            XCTAssertTrue(p.ideas.isTyping, "Ready for another idea")
+
+            guard window.isKeyWindow, let active = window.firstResponder as? NSTextView else {
+                throw XCTSkip("Another app kept keyboard focus, so input methods couldn't be checked")
+            }
+            p.ideas.draft = "学"
+            active.setMarkedText("xi", selectedRange: NSRange(location: 2, length: 0),
+                                 replacementRange: NSRange(location: NSNotFound, length: 0))
+            XCTAssertTrue(active.hasMarkedText())
+            let before = p.ideas.count
+            await p.ideas.submit()
+            XCTAssertEqual(p.ideas.count, before, "Choosing characters must not save an idea")
+        }
+    }
+}
+
+/// The real sidebar content with isolated reminders and plans.
+@MainActor
+private struct IdeasTestPanel: View {
+    @ObservedObject var sync: ReminderSyncEngine
+    @ObservedObject var planning: EdgePlanningModel
+    @ObservedObject var ideas: EdgeIdeasModel
+    let week: () -> Set<String>
+    @StateObject private var presentation: EdgeDeadlinePresentation
+
+    init(sync: ReminderSyncEngine, panel: EdgePlanningModel, ideas: EdgeIdeasModel, now: Date, week: @escaping () -> Set<String>) {
+        self.sync = sync; planning = panel; self.ideas = ideas; self.week = week
+        let state = EdgeDeadlinePresentation()
+        state.now = now; state.isPresented = true
+        _presentation = StateObject(wrappedValue: state)
+    }
+
+    var body: some View {
+        EdgeDeadlinesContent(
+            days: EdgeDeadlineRules.days(tasks: sync.planningTasks, now: presentation.now),
+            presentation: presentation, planning: planning, ideas: ideas, tasks: sync.planningTasks,
+            thisWeek: week(), sessions: [:], colors: [:], onStart: { _ in }
+        ) { Text("0 due") }
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
 }
 
 actor IdeasReminderService: ReminderServicing, ReminderIdeasServicing {

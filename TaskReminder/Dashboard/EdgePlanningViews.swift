@@ -5,7 +5,7 @@ enum EdgePlanningStyle {
     static func accent(_ scheme: ColorScheme) -> Color { Color(hex: scheme == .dark ? "#69ADFF" : "#0062C8") }
 }
 
-private struct EdgePlanningButtonStyle: ButtonStyle {
+struct EdgePlanningButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.system(size: 10.5)).foregroundColor(.textPrimary).monospacedDigit().lineLimit(1)
@@ -158,6 +158,7 @@ struct EdgePlanningFooter: View {
         case .scheduled(let value):
             return (value.original == nil ? "Planned " : "Moved to ") +
                 "\(EdgeDeadlineRules.sessionTime(value.saved.startDate, now: now)) · \(value.saved.durationMinutes) min"
+        case .addedIdea(_, let week): return "Added to \(week)"
         case .removed(let block): return "Removed \(EdgeDeadlineRules.sessionTime(block.startDate, now: now))"
         }
     }
@@ -293,63 +294,98 @@ struct EdgePlanChoicesView: View {
     }
 }
 
-/// Lists tasks that don't fit in the panel's dates. It opens over the days, so their rows don't move.
-struct EdgeOtherTasksView<Row: View>: View {
+/// Other tasks and Ideas share one bar. Their lists open over the days, so the rows don't move.
+struct EdgeBottomBar<Row: View>: View {
+    private enum Tab { case other, ideas }
+
     let tasks: [TaskItem]
     @ObservedObject var planning: EdgePlanningModel
+    @ObservedObject var ideas: EdgeIdeasModel
     let isPresented: Bool
     @ViewBuilder let row: (TaskItem) -> Row
-    @State private var isOpen = false
+    @State private var open: Tab?
     @State private var isInside = false
+    /// Keyboard and VoiceOver users never enter with the pointer, so finishing an action mustn't close their list.
+    @State private var leftWhileHeld = false
     @State private var work: DispatchWorkItem?
 
     private var listHeight: CGFloat { min(CGFloat(tasks.count), 6) * EdgeDeadlineLayout.rowHeight }
+    /// Keep the clicked row in place until its result appears.
+    private var holdsList: Bool { planning.checkingTaskID != nil || ideas.holdsOpen }
 
     var body: some View {
         VStack(spacing: 0) {
-            if isOpen {
+            if open == .other, !tasks.isEmpty {
                 Divider()
                 ScrollView(.vertical) {
                     LazyVStack(spacing: 0) { ForEach(tasks, id: \.id) { row($0) } }
                 }
                 .frame(height: listHeight)
                 .accessibilityIdentifier("edge-other-list")
+            } else if open == .ideas {
+                EdgeIdeasListView(ideas: ideas)
             }
             Divider()
-            Button { work?.cancel(); isOpen.toggle() } label: {
-                HStack {
-                    Text("Other tasks").font(.system(size: 11, weight: .medium))
-                    Spacer(minLength: 4)
-                    Text("\(tasks.count)").monospacedDigit().foregroundColor(.secondary)
-                    Image(systemName: isOpen ? "chevron.down" : "chevron.up").font(.system(size: 8)).foregroundColor(.secondary)
+            HStack(spacing: 0) {
+                if !tasks.isEmpty {
+                    toggle(.other, "Other tasks", tasks.count, "Tasks with no deadline or one more than 6 days away")
+                    Divider()
                 }
-                .font(.system(size: 10)).padding(.horizontal, 12)
-                .frame(height: EdgeDeadlineLayout.otherBarHeight - 1).contentShape(Rectangle())
+                toggle(.ideas, "Ideas", ideas.count, "Things you'd like to do someday")
             }
-            .buttonStyle(.plain)
-            .help("Tasks with no deadline or one more than 6 days away")
-            .accessibilityLabel("Other tasks, \(tasks.count)")
-            .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
-            .accessibilityIdentifier("edge-other-toggle")
+            .frame(height: EdgeDeadlineLayout.otherBarHeight - 1)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
-        .onHover(perform: hoverChanged)
-        .onChange(of: isPresented) { shown in if !shown { work?.cancel(); isOpen = false } }
-        .onChange(of: planning.checkingTaskID) { id in if id == nil && !isInside { hoverChanged(false) } }
+        .background(Color(nsColor: .windowBackgroundColor)
+            .shadow(color: .black.opacity(open == nil ? 0 : 0.12), radius: 10, y: -4))
+        .onHover { inside in
+            isInside = inside
+            leftWhileHeld = !inside && holdsList
+            if inside { work?.cancel() } else { closeSoon() }
+        }
+        .onChange(of: isPresented) { shown in if !shown { work?.cancel(); open = nil; leftWhileHeld = false } }
+        .onChange(of: holdsList) { holds in
+            guard !holds, leftWhileHeld else { return }
+            leftWhileHeld = false
+            closeSoon()
+        }
         .onDisappear { work?.cancel() }
     }
 
-    private func hoverChanged(_ inside: Bool) {
-        isInside = inside
-        work?.cancel()
-        guard inside != isOpen else { return }
-        let item = DispatchWorkItem {
-            // Keep the clicked row in place until its new time appears.
-            guard inside || planning.checkingTaskID == nil else { return }
-            isOpen = inside
+    private func toggle(_ tab: Tab, _ title: String, _ count: Int, _ help: String) -> some View {
+        let id = tab == .other ? "edge-other-toggle" : "edge-ideas-toggle"
+        return Button { work?.cancel(); open = open == tab ? nil : tab } label: {
+            HStack(spacing: 4) {
+                Text(title).font(.system(size: 11, weight: .medium)).lineLimit(1).fixedSize()
+                Spacer(minLength: 2)
+                Text("\(count)").monospacedDigit().foregroundColor(.secondary)
+                Image(systemName: open == tab ? "chevron.down" : "chevron.up").font(.system(size: 8)).foregroundColor(.secondary)
+            }
+            .font(.system(size: 10)).padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .onHover { if $0 { openSoon(tab) } }
+        .help(help)
+        .accessibilityLabel("\(title), \(count)")
+        .accessibilityValue(open == tab ? "Expanded" : "Collapsed")
+        .accessibilityIdentifier(id)
+    }
+
+    private func openSoon(_ tab: Tab) {
+        work?.cancel()
+        guard open != tab else { return }
+        schedule(after: EdgeDeadlineLayout.otherHoverDelay) { if isInside, !holdsList { open = tab } }
+    }
+
+    private func closeSoon() {
+        work?.cancel()
+        guard open != nil else { return }
+        schedule(after: EdgeDeadlineLayout.otherLeaveDelay) { if !isInside, !holdsList { open = nil } }
+    }
+
+    private func schedule(after delay: TimeInterval, _ action: @escaping () -> Void) {
+        let item = DispatchWorkItem(block: action)
         work = item
-        DispatchQueue.main.asyncAfter(deadline: .now() +
-            (inside ? EdgeDeadlineLayout.otherHoverDelay : EdgeDeadlineLayout.otherLeaveDelay), execute: item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
     }
 }

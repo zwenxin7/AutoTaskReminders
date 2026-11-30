@@ -36,6 +36,8 @@ final class EdgeDeadlinePresentation: ObservableObject {
 struct EdgeDeadlinesView: View {
     @ObservedObject var presentation: EdgeDeadlinePresentation
     @ObservedObject var planning: EdgePlanningModel = .shared
+    @ObservedObject var ideas: EdgeIdeasModel = .shared
+    @ObservedObject private var focus = FocusStore.shared
     @ObservedObject private var sync = ReminderSyncEngine.shared
     @ObservedObject private var health = AppHealthState.shared
     @ObservedObject private var themes = ListThemeStore.shared
@@ -130,8 +132,14 @@ struct EdgeDeadlinesView: View {
                 .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.07 : 0.55), lineWidth: 0.5)
                 .padding(0.5).allowsHitTesting(false)
         }
-        .onExitCommand { planning.choices == nil ? onClose() : planning.closeChoices() }
-        .onChange(of: presentation.tab) { _ in planning.closeChoices() }
+        .onExitCommand {
+            if planning.choices != nil { planning.closeChoices() }
+            else if !ideas.handleEscape() { onClose() }
+        }
+        .onChange(of: presentation.tab) { _ in
+            planning.closeChoices()
+            ideas.closePrompt()
+        }
         .task(id: CalendarQuery(isPresented: presentation.isPresented, isUsable: health.calendar.isUsable,
                                 revision: calendarRevision)) {
             if presentation.isPresented { await planning.refresh() }
@@ -148,7 +156,8 @@ struct EdgeDeadlinesView: View {
 
     private func deadlines(_ snapshot: [EdgeDeadlineDay]) -> some View {
         EdgeDeadlinesContent(
-            days: snapshot, presentation: presentation, planning: planning, tasks: sync.planningTasks,
+            days: snapshot, presentation: presentation, planning: planning, ideas: ideas, tasks: sync.planningTasks,
+            thisWeek: Set(focus.choices(in: focus.period(.week))),
             sessions: EdgeDeadlineRules.nextSessions(
                 blocks: plans.plannedCalendarBlocks, anchors: longTerm.anchors, now: presentation.now),
             colors: themes.colors, error: error, onRetryCalendar: retryCalendar, onStart: onStart
@@ -189,13 +198,15 @@ struct EdgeDeadlinesView: View {
     }
 }
 
-/// Everything below the tabs in Deadlines: the days, Other tasks, footer and time choices.
+/// Everything below the tabs in Deadlines: the days, Ideas, Other tasks, footer and choices.
 @MainActor
 struct EdgeDeadlinesContent<Summary: View>: View {
     let days: [EdgeDeadlineDay]
     @ObservedObject var presentation: EdgeDeadlinePresentation
     @ObservedObject var planning: EdgePlanningModel
+    @ObservedObject var ideas: EdgeIdeasModel = .shared
     let tasks: [TaskItem]
+    var thisWeek: Set<String> = []
     let sessions: [String: EdgeSession]
     let colors: [String: String]
     var error: String?
@@ -204,23 +215,26 @@ struct EdgeDeadlinesContent<Summary: View>: View {
     @ViewBuilder let summary: () -> Summary
 
     var body: some View {
-        let others = EdgeDeadlineRules.otherTasks(tasks, days: days, now: presentation.now)
+        let others = EdgeDeadlineRules.otherTasks(tasks, days: days, now: presentation.now, thisWeek: thisWeek)
         let showsPlanning = EdgePlanningFooter.isNeeded(planning)
         VStack(spacing: 0) {
-            EdgeDeadlineDaysView(
-                days: days, presentation: presentation, planning: planning, colors: colors,
-                sessions: sessions, onStart: onStart
-            )
-            .id(presentation.presentationID)
-            .padding(.bottom, others.isEmpty ? 0 : EdgeDeadlineLayout.otherBarHeight)
+            VStack(spacing: 0) {
+                EdgeDeadlineDaysView(
+                    days: days, presentation: presentation, planning: planning, colors: colors,
+                    sessions: sessions, onStart: onStart
+                )
+                .id(presentation.presentationID)
+                EdgeIdeaPicksView(ideas: ideas)
+            }
+            .padding(.bottom, EdgeDeadlineLayout.otherBarHeight)
             .overlay(alignment: .bottom) {
-                if !others.isEmpty {
-                    EdgeOtherTasksView(tasks: others, planning: planning, isPresented: presentation.isPresented) { task in
-                        EdgeDeadlineTaskRow(
-                            task: task, color: Color(hex: colors[task.reminderListIdentifier ?? ""] ?? "#5B8DEF"),
-                            now: presentation.now, session: EdgeDeadlineRules.nextSession(for: task, in: sessions),
-                            planning: planning, onStart: { onStart(task.id) })
-                    }
+                EdgeBottomBar(tasks: others, planning: planning, ideas: ideas,
+                              isPresented: presentation.isPresented) { task in
+                    EdgeDeadlineTaskRow(
+                        task: task, color: Color(hex: colors[task.reminderListIdentifier ?? ""] ?? "#5B8DEF"),
+                        now: presentation.now, session: EdgeDeadlineRules.nextSession(for: task, in: sessions),
+                        planning: planning, isInThisWeek: EdgeDeadlineRules.isInWeek(task, thisWeek),
+                        onStart: { onStart(task.id) })
                 }
             }
             if let error {
@@ -241,6 +255,8 @@ struct EdgeDeadlinesContent<Summary: View>: View {
         .overlay(alignment: .bottom) {
             if let choices = planning.choices {
                 EdgePlanChoicesView(choices: choices, planning: planning, now: presentation.now).id(choices.id)
+            } else if let prompt = ideas.prompt {
+                EdgeIdeaPromptView(prompt: prompt, ideas: ideas)
             }
         }
     }
@@ -427,6 +443,7 @@ private struct EdgeDeadlineTaskRow: View {
     let now: Date
     let session: EdgeSession?
     @ObservedObject var planning: EdgePlanningModel
+    var isInThisWeek = false
     let onStart: () -> Void
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -492,6 +509,8 @@ private struct EdgeDeadlineTaskRow: View {
                 .foregroundColor(dueTime < now ? .primaryRed : .secondary)
                 .fixedSize()
                 .frame(width: session == nil ? EdgeDeadlineLayout.timeColumnWidth : nil, alignment: .trailing)
+        } else if isInThisWeek, session == nil {
+            Text("This Week").font(.system(size: 9)).foregroundColor(.secondary).fixedSize()
         }
     }
 

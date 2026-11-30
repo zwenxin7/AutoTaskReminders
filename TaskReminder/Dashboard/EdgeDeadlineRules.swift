@@ -70,13 +70,20 @@ enum EdgeDeadlineRules {
         return result
     }
 
-    /// Unfinished tasks missing from the days above, in priority order. Steps are left out because
+    /// Unfinished tasks missing from the days above: This Week first, each group in priority order. Steps are left out because
     /// they belong to a big task that is already listed.
-    static func otherTasks(_ tasks: [TaskItem], days: [EdgeDeadlineDay], now: Date) -> [TaskItem] {
+    static func otherTasks(_ tasks: [TaskItem], days: [EdgeDeadlineDay], now: Date,
+                           thisWeek: Set<String> = []) -> [TaskItem] {
         var seen = Set(days.flatMap(\.tasks).map(\.id))
-        return TaskRanker.shared.ranked(tasks.filter {
+        let ranked = TaskRanker.shared.ranked(tasks.filter {
             !$0.isCompleted && $0.hierarchy?.parentID == nil && seen.insert($0.id).inserted
         }, at: now)
+        return ranked.filter { isInWeek($0, thisWeek) } + ranked.filter { !isInWeek($0, thisWeek) }
+    }
+
+    /// Choosing a step also marks its big task.
+    static func isInWeek(_ task: TaskItem, _ thisWeek: Set<String>) -> Bool {
+        thisWeek.contains(task.id) || task.steps.contains { !$0.isCompleted && thisWeek.contains($0.id) }
     }
 
     /// Whole days since the due date, or nil if the task was due today or later.
