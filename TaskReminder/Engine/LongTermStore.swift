@@ -395,6 +395,11 @@ final class LongTermStore: ObservableObject {
         do {
             let dates = newAnchors.map { Calendar.current.startOfDay(for: $0.startDate) }
             guard Set(dates).count == dates.count else { throw LongTermStoreError.duplicateAnchorDay }
+            // Applying a week again would add a second set of sessions or reset existing ones.
+            let savedWeeks = try fetchEntities("LongTermWeekEntity").map(mapWeek)
+            guard !commitments.contains(where: {
+                LongTermPlanningRules.isWeekPlanned(starting: $0.weekStart, in: savedWeeks)
+            }) else { throw LongTermPlanningError.weekAlreadyPlanned }
             let selectedPlanIDs = Set(commitments.filter(\.isActive).map(\.planID))
             let planEntities = try fetchEntities("LongTermPlanEntity")
             for entity in updateActivePool ? planEntities : [] {

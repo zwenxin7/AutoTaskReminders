@@ -531,6 +531,7 @@ enum LongTermPlanningError: LocalizedError, Equatable {
     case tooManyActivePlans
     case weeklyAnchorLimitExceeded(Int)
     case insufficientDays
+    case weekAlreadyPlanned
 
     var errorDescription: String? {
         switch self {
@@ -539,6 +540,8 @@ enum LongTermPlanningError: LocalizedError, Equatable {
         case .weeklyAnchorLimitExceeded(let count):
             return "The selected tasks require \(count) Anchors. Reduce the total to seven or less."
         case .insufficientDays: return "Not enough available time remains in the selected week for these focus blocks."
+        case .weekAlreadyPlanned:
+            return "This week is already planned. You can still drag its upcoming focus blocks to change them."
         }
     }
 }
@@ -553,6 +556,13 @@ enum LongTermPlanningRules {
         let components = calendar.dateComponents([.yearForWeekOfYear, .weekOfYear], from: date)
         return calendar.date(from: components).map(calendar.startOfDay(for:))
             ?? calendar.startOfDay(for: date)
+    }
+
+    /// A Monday saved in another time zone can differ by about a day, but never by half a week.
+    static func isWeekPlanned(starting weekStart: Date, in weeks: [LongTermWeekCommitment]) -> Bool {
+        weeks.contains {
+            $0.isConfirmed && abs($0.weekStart.timeIntervalSince(weekStart)) < 3.5 * 86_400
+        }
     }
 
     static func recommendedActivePlans(

@@ -76,6 +76,9 @@ final class LongTermCoordinator: ObservableObject {
     func prepareWeek(containing date: Date? = nil, snapshots: [CalendarEventSnapshot]? = nil) throws -> LongTermWeekProposal {
         let now = nowProvider()
         let weekStart = LongTermPlanningRules.mondayStart(for: date ?? now, calendar: calendar)
+        guard !LongTermPlanningRules.isWeekPlanned(starting: weekStart, in: store.weeks) else {
+            throw LongTermPlanningError.weekAlreadyPlanned
+        }
         let previousStart = calendar.date(byAdding: .day, value: -7, to: weekStart) ?? weekStart
         let previousWeeks = store.weeks.filter { calendar.isDate($0.weekStart, inSameDayAs: previousStart) }
         let previousAnchors = store.anchors.filter { anchor in
@@ -253,10 +256,7 @@ final class LongTermCoordinator: ObservableObject {
             return false
         }
         let weekStart = LongTermPlanningRules.mondayStart(for: date, calendar: calendar)
-        let alreadyConfirmed = store.weeks.contains {
-            calendar.isDate($0.weekStart, inSameDayAs: weekStart) && $0.isConfirmed
-        }
-        guard !alreadyConfirmed else { return false }
+        guard !LongTermPlanningRules.isWeekPlanned(starting: weekStart, in: store.weeks) else { return false }
         return UserDefaults.standard.string(forKey: weeklyReviewKey) != dayKey(weekStart)
     }
 

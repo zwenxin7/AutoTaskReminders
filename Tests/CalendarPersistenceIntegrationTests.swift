@@ -87,6 +87,38 @@ final class CalendarPersistenceIntegrationTests: XCTestCase {
         coordinator.discardProposal()
         XCTAssertNil(coordinator.currentProposal)
     }
+    func testPlannedWeekCannotBeAppliedAgain() async throws {
+        let stack = CoreDataStack(configuration: .inMemory()); try await stack.prepare()
+        let store = LongTermStore(coreDataStack: stack)
+        _ = try store.stagePlan(reminderID: "long", title: "Research", taskTypeListIdentifier: "study",
+            draft: LongTermPlanDraft(horizonDate: date(60)), now: date())
+        try stack.saveContextThrowing(); try store.reload()
+        let week = LongTermPlanningRules.mondayStart(for: date(14), calendar: calendar)
+        XCTAssertTrue(store.saveAvailabilityBlock(AvailabilityBlock(startDate: calendar.startOfDay(for: week),
+            endDate: calendar.date(bySettingHour: 23, minute: 45, second: 0, of: week)!, taskTypeListIDs: ["study"], recurrence: .daily)))
+        let coordinator = LongTermCoordinator(store: store, calendarService: CalendarFixtureService(events: []), nowProvider: { self.date() }, calendar: calendar)
+        let first = try coordinator.prepareWeek(containing: date(14), snapshots: [])
+        let other = try coordinator.prepareWeek(containing: date(14), snapshots: [])
+        XCTAssertTrue(coordinator.confirmWeek(first))
+        var finished = try XCTUnwrap(store.anchors.first { $0.id == first.anchors[0].id })
+        finished.state = .valid
+        XCTAssertTrue(store.saveAnchor(finished, projectToCalendar: false))
+        let saved = Set(store.anchors.map(\.id))
+
+        XCTAssertFalse(coordinator.confirmWeek(first), "Applying the same suggestions must not reset results")
+        XCTAssertFalse(coordinator.confirmWeek(other), "Older suggestions must not add a second set")
+        XCTAssertThrowsError(try coordinator.prepareWeek(containing: date(14), snapshots: [])) {
+            XCTAssertEqual($0 as? LongTermPlanningError, .weekAlreadyPlanned)
+        }
+        try store.reload()
+        XCTAssertEqual(Set(store.anchors.map(\.id)), saved)
+        XCTAssertEqual(store.anchors.first { $0.id == finished.id }?.state, .valid)
+        XCTAssertEqual(store.weeks.count, 1)
+
+        // The same Monday after a time-zone change is still planned; the next week isn't.
+        XCTAssertTrue(LongTermPlanningRules.isWeekPlanned(starting: week.addingTimeInterval(13 * 3600), in: store.weeks))
+        XCTAssertNoThrow(try coordinator.prepareWeek(containing: date(21), snapshots: []))
+    }
     func testDeletingCalendarEventKeepsFinishedAnchorResults() async throws {
         let stack = CoreDataStack(configuration: .inMemory()); try await stack.prepare()
         let store = LongTermStore(coreDataStack: stack)
