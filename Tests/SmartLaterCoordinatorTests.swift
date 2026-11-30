@@ -14,7 +14,7 @@ final class SmartLaterCoordinatorTests: XCTestCase {
     }
 
     /// Real plan storage, Core Data and sync engine, isolated from the app's own data.
-    @MainActor private final class Fixture {
+    @MainActor final class Fixture {
         let suite = "SmartLaterCoordinatorTests.\(UUID().uuidString)"
         let defaults: UserDefaults
         let context: SwitchableContext
@@ -311,7 +311,7 @@ final class SmartLaterCoordinatorTests: XCTestCase {
     }
 }
 
-private final class SwitchableContext: NSManagedObjectContext, @unchecked Sendable {
+final class SwitchableContext: NSManagedObjectContext, @unchecked Sendable {
     var failsSaves = false
     override func save() throws {
         if failsSaves { throw CocoaError(.fileWriteUnknown) }
@@ -319,7 +319,7 @@ private final class SwitchableContext: NSManagedObjectContext, @unchecked Sendab
     }
 }
 
-private actor LaterReminderService: ReminderServicing, ReminderStateApplying {
+actor LaterReminderService: ReminderServicing, ReminderStateApplying {
     func requestAccess() async throws -> Bool { true }
     func fetchIncompleteReminders() async throws -> [ReminderSnapshot] { [] }
     func fetchCompletedReminders(starting startDate: Date, ending endDate: Date) async throws -> [ReminderSnapshot] { [] }

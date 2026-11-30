@@ -856,6 +856,8 @@ private struct MainDashboardView: View {
     @ObservedObject private var longTermStore = LongTermStore.shared
     @ObservedObject private var achievements = AchievementStore.shared
     @ObservedObject private var quickTodos = QuickTodoStore.shared
+    @ObservedObject private var health = AppHealthState.shared
+    @Environment(\.dashboardPresentationID) private var presentationID
 
     @State private var now = Date()
 
@@ -923,6 +925,9 @@ private struct MainDashboardView: View {
         let blocks = todayBlockRows
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Spacing.lg) {
+                FocusSection(now: now)
+                    .dashboardEntrance(order: 0, pop: false)
+
                 HStack(alignment: .top, spacing: Spacing.md) {
                     DashboardInformationCard(
                         title: "Current Availability",
@@ -967,10 +972,31 @@ private struct MainDashboardView: View {
             .padding(Spacing.lg)
         }
         .background(Color.clear)
-        .onAppear { achievements.refreshMetrics() }
+        .onAppear {
+            achievements.refreshMetrics()
+            updateFocus(offersPlan: true)
+        }
         .onReceive(
             Timer.publish(every: 30, on: .main, in: .common).autoconnect()
-        ) { now = $0 }
+        ) { date in
+            let isNewDay = !Calendar.autoupdatingCurrent.isDate(date, inSameDayAs: now)
+            now = date
+            updateFocus(offersPlan: isNewDay)
+        }
+        .onChange(of: presentationID) { _ in
+            now = Date()
+            updateFocus(offersPlan: true)
+        }
+        .onChange(of: health.hasReminderSnapshot) { updateFocus(offersPlan: $0) }
+        .onChange(of: syncEngine.allTasks) { _ in FocusStore.shared.refreshPlan() }
+        .onChange(of: achievements.metrics) { _ in FocusStore.shared.refreshHistory() }
+    }
+
+    /// Suggestions open only when Dashboard opens or a new day starts, not after each sync.
+    private func updateFocus(offersPlan: Bool) {
+        if offersPlan { FocusStore.shared.refreshHistory() }
+        let hasNewPeriod = FocusStore.shared.refreshPlan()
+        if offersPlan || hasNewPeriod { FocusStore.shared.offerPlan() }
     }
 }
 
@@ -1723,6 +1749,8 @@ struct DashboardTaskRow: View {
     /// When set, this row is a planning source: it drags a plan payload onto the
     /// Calendar grid and offers the precise "Choose time" action for itself and its steps.
     private let onChooseTime: ((TaskItem) -> Void)?
+    /// Called after the details close and any edits are saved.
+    private let onCollapse: (() -> Void)?
     @Environment(\.listTheme) private var theme
     @ObservedObject private var longTermStore = LongTermStore.shared
     @ObservedObject private var miniProgress = MiniProgressController.shared
@@ -1740,8 +1768,10 @@ struct DashboardTaskRow: View {
     private enum Secondary { case priority, settings, goal, reminder }
 
     init(task: TaskItem, initiallyExpanded: Bool = false, presentation: Presentation = .dashboard,
-         onChooseTime: ((TaskItem) -> Void)? = nil, planningManager: DailyPlanManager = .shared) {
+         onChooseTime: ((TaskItem) -> Void)? = nil, planningManager: DailyPlanManager = .shared,
+         onCollapse: (() -> Void)? = nil) {
         self.task = task
+        self.onCollapse = onCollapse
         self.presentation = presentation
         self.onChooseTime = onChooseTime
         self.planningManager = planningManager
@@ -1774,6 +1804,7 @@ struct DashboardTaskRow: View {
                     .accessibilityIdentifier("dashboard-task-details-\(task.id)")
                 }
                 if let onChooseTime { PlanningTaskButton(task: task, onChooseTime: onChooseTime) }
+                FocusMenu(taskID: task.id, title: task.title)
             }
             if onChooseTime != nil {
                 if let date = TaskHierarchyRules.rankingTask(task).dueDate,
@@ -1896,6 +1927,7 @@ struct DashboardTaskRow: View {
     private func toggleDetails() {
         if editor.isExpanded, !saveEdits() { return }
         editor.toggleExpanded(using: persistEdits)
+        if !editor.isExpanded { onCollapse?() }
     }
 
     private var priorityMap: some View {

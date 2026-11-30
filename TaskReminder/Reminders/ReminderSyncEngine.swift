@@ -211,6 +211,8 @@ class ReminderSyncEngine: ObservableObject {
         transferredTaskMetadataRemover: ((String) -> Void)? = nil,
         dailyPlanTaskRemover: @escaping (String) -> Void = {
             DailyPlanManager.shared.removeTaskID($0)
+            let id = $0
+            MainActor.assumeIsolated { FocusStore.shared.forgetTask(id) }
         },
         persistenceContext: NSManagedObjectContext? = nil,
         reminderSyncModeProvider: @escaping () -> ExternalSyncExecutionMode = {

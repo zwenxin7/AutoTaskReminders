@@ -365,7 +365,9 @@ class TaskScheduler: ObservableObject {
     }
     
     func showDailyPlan() {
-        WeeklyCalendarWindowController.shared.showWindow(on: nowProvider(), view: .day, showTasks: true)
+        FocusStore.shared.refreshHistory()
+        FocusStore.shared.offerPlan(evenIfEmpty: true)
+        DashboardWindowController.shared.showWindow(showHome: true)
         DailyPlanManager.shared.markPlanShown()
     }
     

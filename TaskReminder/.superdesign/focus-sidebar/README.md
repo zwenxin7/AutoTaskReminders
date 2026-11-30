@@ -1,6 +1,6 @@
 # Plan from the sidebar
 
-Interactive proposal, created November 2026. Open `prototype.html` directly. It uses sample data and no network. **This has not been added to the Mac app.**
+Interactive proposal, created November 2026. Open `prototype.html` directly. It uses sample data and no network. **On hold:** on November 30, 2026, the user chose to build `../focus-plan/` in Dashboard first. This has not been added to the Mac app.
 
 ## Goal
 

@@ -1,8 +1,8 @@
 # Focus plan
 
-Interactive proposal, created November 2026. Open `prototype.html` directly. It uses sample data and no network. **This has not been added to the Mac app.**
+Interactive proposal, created November 2026. Open `prototype.html` directly. It uses sample data and no network.
 
-> **Newer proposal:** [Plan from the sidebar](../focus-sidebar/README.md) replaces this Dashboard planning. It removes the confirmation and lets suggestions prompt reminders. The other Focus and reminder rules here still apply unless that README changes them.
+> **Chosen on November 30, 2026, to build in Dashboard first.** Focus, planning Today and weeks, and the planned-time total are now in the Mac app's source. See [In the Mac app](#in-the-mac-app). Reminder and Later changes have not been built. [Plan from the sidebar](../focus-sidebar/README.md) is on hold.
 
 It combines the approved Focus Priorities prototype (`taskreminder-focus.html`, November 24, 2026) with reminders that follow the user's plan. It keeps the approved Dashboard layout, opens to This Week, shows next steps and keeps Upcoming Deadlines. Carryover is now part of one suggested plan instead of having its own buttons. Reminder rules, Plan next week, long-term goals in This Week, the Now line, task order, the planned-time total and the repeated Later question are new proposals. It replaces the next-task rules in `../clear-next/`.
 
@@ -62,6 +62,25 @@ The total counts each task once, along with focus time already recorded today. I
 - The first three Laters work as usual. From the fourth, Later requires a reason. Start for 5 min, Back and Not today don't.
 - **Not today** removes the task from Today and keeps it in This Week if it's there. If a session prompted the reminder, only that session is skipped. Other sessions stay. Not today doesn't add to or reset the count.
 - A big task and its steps share one count. Five minutes of work in one session, more progress or a finished task or step resets it. Undo restores the count and keeps the reason as a draft.
+
+## In the Mac app
+
+The code is in `Models/FocusPlan.swift`, `Engine/FocusStore.swift` and `Dashboard/FocusView.swift`.
+
+- **Reminders haven't changed.** Regular reminders still include tasks outside Today. The reminder and Later sections above need separate approval.
+- **Daily planning:** the automatic prompt opens Dashboard instead of Calendar. The plan also opens the first time Dashboard is shown after 6 AM, if there's something to suggest. Opening Calendar to today still counts as that day's automatic prompt, but Dashboard can still show the plan.
+- **Long-term goals:** they're still chosen and scheduled in Calendar. Planning a new week links to Calendar if its goals aren't planned. This replaces that week's separate review prompt, and daily planning goes first.
+- **Usual focus time:** this is the middle value from days with recorded focus in the past 28 days, not including today. It appears after five such days. Until then, the app uses three hours only to choose what starts selected, and doesn't show that number.
+- **Remaining time:** this is the smaller of the time left by progress and the estimate minus today's focus. Work isn't subtracted twice.
+- **Steps:** choosing one step doesn't hide another that's late or due soon. The prototype treated all steps of a task as covered.
+- **Schedule:** shows Later's free times in a popover, checks Calendar again and adds a separate session. Undo and Change work as they do for Later. Dragging a row to Calendar also works.
+- **Add task:** stays open so several tasks can be added. The Focus button in task lists and Upcoming Deadlines also offers Tomorrow and Next Week.
+- **Task details:** open below Focus in the existing editor and stay open when switching views, so unsaved edits aren't lost.
+- **Finished steps:** can be reopened. The app can't reopen other finished tasks yet.
+- **Achievement:** Today's plan complete uses Today in Focus. If Focus is empty, it still uses today's sessions.
+- **Storage:** choices are saved on this Mac only and don't sync to iPhone or other Macs. Choices and carryover decisions are saved together.
+
+`Tests/FocusTests.swift` covers the rules, storage, native controls and layouts at 948 and 1,148 pt in light and dark. The research proposal test doesn't start a timer, because Focus uses the app's existing Start function. Still check these in Xcode with real tasks: the morning prompt, Start and the timer, Schedule, dragging to Calendar, row actions on hover and with the keyboard, the desktop companion, VoiceOver and Chinese input.
 
 ## Research proposal check
 

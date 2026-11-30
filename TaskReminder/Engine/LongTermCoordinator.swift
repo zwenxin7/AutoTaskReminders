@@ -163,8 +163,9 @@ final class LongTermCoordinator: ObservableObject {
               !DailyPlanManager.shared.hasActiveCalendarBlock(at: now),
               !AlertWindowController.shared.hasBlockingPopup() else { return }
 
-        if shouldShowWeeklyReview(at: now) {
-            markWeeklyReviewShown(at: now)
+        // Planning the week in Dashboard includes this review, so let daily planning open first.
+        if !DailyPlanManager.shared.shouldShowPlanToday(), shouldShowWeeklyReview(at: now) {
+            markWeeklyReviewShown()
             AlertWindowController.shared.showLongTermWeeklyReview(
                 taskCount: store.plans.filter { $0.state != .completed }.count,
                 onReview: { WeeklyCalendarWindowController.shared.showWindow(on: self.nowProvider(), view: .week, showTasks: true) },
@@ -260,8 +261,8 @@ final class LongTermCoordinator: ObservableObject {
         return UserDefaults.standard.string(forKey: weeklyReviewKey) != dayKey(weekStart)
     }
 
-    private func markWeeklyReviewShown(at date: Date) {
-        let weekStart = LongTermPlanningRules.mondayStart(for: date, calendar: calendar)
+    func markWeeklyReviewShown() {
+        let weekStart = LongTermPlanningRules.mondayStart(for: nowProvider(), calendar: calendar)
         UserDefaults.standard.set(dayKey(weekStart), forKey: weeklyReviewKey)
     }
 

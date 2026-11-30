@@ -165,10 +165,14 @@ final class AchievementStore: ObservableObject {
         var earned = majorRecords(now: now)
 
         if let completingTaskID {
-            let planned = DailyPlanManager.shared.todayTaskIDs
-            if !planned.isEmpty && planned.allSatisfy({ id in
-                id == completingTaskID ||
-                    ReminderSyncEngine.shared.allTasks.first(where: { $0.id == id })?.isCompleted == true
+            // Today in Focus is the plan when it has choices. Otherwise, use today's sessions.
+            let focus = FocusStore.shared.choices(on: now)
+            let planned = focus.isEmpty ? DailyPlanManager.shared.todayTaskIDs : focus
+            let planner = focus.isEmpty ? nil : FocusStore.shared.planner()
+            if focus.isEmpty || focus.contains(completingTaskID), !planned.isEmpty, planned.allSatisfy({ id in
+                if id == completingTaskID { return true }
+                if let planner { return planner.tasks[id]?.isCompleted == true }
+                return ReminderSyncEngine.shared.allTasks.first(where: { $0.id == id })?.isCompleted == true
             }) {
                 earned += lightRecord(
                     key: "today-plan:\(dayKey(now))",

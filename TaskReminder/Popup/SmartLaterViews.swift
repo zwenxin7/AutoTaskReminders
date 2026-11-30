@@ -176,6 +176,7 @@ struct LaterButton: View {
 struct LaterOptionsView: View {
     let request: LaterRequest
     let slots: [DateInterval]
+    let slotsTitle: String
     let review: (DateInterval) -> (error: String?, warning: String?)
     let now: Date
     let onSelect: (_ slot: DateInterval, _ isSuggested: Bool) -> Void
@@ -184,10 +185,10 @@ struct LaterOptionsView: View {
     @State private var delayMinutes = SettingsManager.shared.settings.snoozeDelayMinutes
     @State private var delayError: String?
 
-    init(request: LaterRequest, slots: [DateInterval],
+    init(request: LaterRequest, slots: [DateInterval], slotsTitle: String = "Other free times",
          review: @escaping (DateInterval) -> (error: String?, warning: String?), now: Date,
          onSelect: @escaping (DateInterval, Bool) -> Void, onRemind: ((Int) -> String?)? = nil) {
-        self.request = request; self.slots = slots; self.review = review; self.now = now
+        self.request = request; self.slots = slots; self.slotsTitle = slotsTitle; self.review = review; self.now = now
         self.onSelect = onSelect; self.onRemind = onRemind
         let quarter: TimeInterval = 15 * 60
         let fallback = (now.addingTimeInterval(SmartLaterRules.minimumDelay).timeIntervalSinceReferenceDate / quarter)
@@ -200,7 +201,7 @@ struct LaterOptionsView: View {
         let result = review(custom)
         VStack(alignment: .leading, spacing: 10) {
             if !slots.isEmpty {
-                Text("Other free times").font(.system(size: 12, weight: .semibold))
+                Text(slotsTitle).font(.system(size: 12, weight: .semibold))
                 VStack(spacing: 4) {
                     ForEach(slots, id: \.start) { slot in
                         Button { onSelect(slot, true) } label: {

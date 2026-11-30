@@ -79,6 +79,7 @@ struct TaskStepsView: View {
                             if let onChooseTime, !step.isCompleted {
                                 PlanningTaskButton(task: step, onChooseTime: onChooseTime)
                             }
+                            if allowsEditing, !step.isCompleted { FocusMenu(taskID: step.id, title: step.title) }
                             if allowsEditing {
                                 Menu {
                                     if let onChooseTime, !step.isCompleted {
