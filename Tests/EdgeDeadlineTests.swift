@@ -107,11 +107,13 @@ final class EdgeDeadlineTests: XCTestCase {
             block("step", date(2026, 11, 10, hour: 16)), block("done-step", date(2026, 11, 10, hour: 14)),
             block("running", now.addingTimeInterval(-600), .started)
         ], anchors: [], now: now)
-        XCTAssertEqual(sessions["task"], date(2026, 11, 11))
-        XCTAssertEqual(sessions["running"], now.addingTimeInterval(-600))
+        XCTAssertEqual(sessions["task"]?.start, date(2026, 11, 11))
+        XCTAssertNotNil(sessions["task"]?.blockID)
+        XCTAssertEqual(sessions["running"]?.start, now.addingTimeInterval(-600))
+        XCTAssertNil(sessions["running"]?.blockID, "A started session can't be moved")
         var parent = TaskItem(id: "task")
         parent.steps = [TaskItem(id: "step"), TaskItem(id: "done-step", isCompleted: true)]
-        XCTAssertEqual(EdgeDeadlineRules.nextSession(for: parent, in: sessions), date(2026, 11, 10, hour: 16))
+        XCTAssertEqual(EdgeDeadlineRules.nextSession(for: parent, in: sessions)?.start, date(2026, 11, 10, hour: 16))
         XCTAssertNil(EdgeDeadlineRules.nextSession(for: TaskItem(id: "unplanned"), in: sessions))
         let labels = [date(2026, 11, 10, hour: 16), date(2026, 11, 11), date(2026, 11, 17)]
             .map { EdgeDeadlineRules.sessionLabel($0, now: now, calendar: calendar) }

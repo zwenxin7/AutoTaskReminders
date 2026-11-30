@@ -211,16 +211,28 @@ class DailyPlanManager: ObservableObject {
         }
         var plans = storedCalendarPlans
         for index in plans.indices { plans[index].blocks.removeAll { $0.id == saved.id } }
-        if let original {
-            if let index = plans.firstIndex(where: { samePlanDay($0, as: original.startDate) }) {
-                plans[index].blocks.append(original)
-                plans[index].blocks.sort { ($0.startDate, $0.id) < ($1.startDate, $1.id) }
-            } else {
-                plans.append(DailyCalendarPlan(day: calendar.startOfDay(for: original.startDate),
-                                               timeZoneIdentifier: calendar.timeZone.identifier, blocks: [original]))
-            }
-        }
+        if let original { insert(original, into: &plans) }
         return persistCalendarPlans(plans) ? nil : "The previous time could not be restored. Try again."
+    }
+
+    /// Puts back the exact session that was removed, including one whose time has started.
+    func restoreCalendarBlock(_ removed: DailyPlanBlock) -> String? {
+        guard scheduledBlock(id: removed.id) == nil else {
+            return "This session is already planned. You can edit it in Calendar."
+        }
+        var plans = storedCalendarPlans
+        insert(removed, into: &plans)
+        return persistCalendarPlans(plans) ? nil : "The session could not be restored. Try again."
+    }
+
+    private func insert(_ block: DailyPlanBlock, into plans: inout [DailyCalendarPlan]) {
+        if let index = plans.firstIndex(where: { samePlanDay($0, as: block.startDate) }) {
+            plans[index].blocks.append(block)
+            plans[index].blocks.sort { ($0.startDate, $0.id) < ($1.startDate, $1.id) }
+        } else {
+            plans.append(DailyCalendarPlan(day: calendar.startOfDay(for: block.startDate),
+                                           timeZoneIdentifier: calendar.timeZone.identifier, blocks: [block]))
+        }
     }
 
     private func validatedPlan(_ blocks: [DailyPlanBlock], on day: Date, tasks: [TaskItem], old: [DailyPlanBlock]) throws -> DailyCalendarPlan {

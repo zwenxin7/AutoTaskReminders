@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edge Panel Planning</title>
+<style>
+/* Panel sizes match EdgeDeadlineLayout: 28 px rows, a 43 px date column, 280 px wide on a 1680 px display. */
+:root{
+  --bg:#f2f2f5;--desk:#cfd6e0;--panel:#f8f8fa;--solid:#fff;--inner:#eeeef1;--text:#242428;--muted:#62626a;--line:#d6d6dc;
+  --blue:#0062c8;--soft:#dfecfb;--red:#c42e36;--event:#dcdce3;--warn:#8f4b00;--today:#edf4fd;--shadow:0 18px 50px rgba(25,28,40,.24);
+  --ui:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#1b1b1e;--desk:#2b3038;--panel:#29292c;--solid:#313135;--inner:#353539;--text:#f3f3f5;--muted:#b2b2ba;--line:#47474e;
+  --blue:#69adff;--soft:#243b57;--red:#ff7a7e;--event:#44444c;--warn:#ffb866;--today:#28313d;--shadow:0 18px 50px rgba(0,0,0,.5);color-scheme:dark}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font:13px/1.45 var(--ui)}
+main{max-width:1240px;margin:auto;padding:24px 20px 40px}
+h1,h2,h3,p{margin:0}h1{font-size:22px;letter-spacing:-.02em}h2{font-size:14px}
+button,input,select{font:inherit;color:inherit}
+button{border:1px solid var(--line);border-radius:7px;background:var(--solid);padding:5px 10px;cursor:pointer}
+button:hover:not(:disabled){background:var(--inner)}button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+.lead{color:var(--muted);max-width:72ch;margin:4px 0 16px}
+.bar{display:flex;flex-wrap:wrap;gap:10px 22px;margin-bottom:14px}
+.group{display:flex;flex-wrap:wrap;align-items:center;gap:5px}.group>span{color:var(--muted);margin-right:3px}
+.group button[aria-pressed=true]{background:var(--text);color:var(--bg);border-color:var(--text)}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:24px}
+
+/* Sample desktop */
+.desk{position:relative;height:800px;background:var(--desk);border-radius:12px;overflow:hidden}
+.menubar{height:26px;display:flex;justify-content:space-between;align-items:center;padding:0 14px;font-size:12px;background:color-mix(in srgb,var(--solid) 65%,transparent)}
+.doc{position:absolute;left:340px;right:32px;top:72px;height:420px;background:var(--solid);border-radius:10px;box-shadow:0 8px 28px rgba(25,28,40,.14);padding:34px 36px;overflow:hidden}
+.doc h2{font-size:18px;margin-bottom:12px}.doc p{margin-bottom:12px;color:var(--muted);max-width:56ch}
+.companion{position:absolute;right:16px;bottom:16px;max-width:60%;background:var(--panel);border:1px solid var(--line);border-radius:26px;padding:13px 18px;font-size:12px;font-variant-numeric:tabular-nums}
+.handle{position:absolute;left:0;top:356px;width:22px;height:88px;padding:0;border:0;background:none!important}
+.handle span{display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:center;width:20px;height:68px;margin:10px 0;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--blue)}
+.handle i{width:3px;height:22px;border-radius:2px;background:currentColor}
+
+/* Panel */
+.edge{position:absolute;left:8px;top:34px;bottom:12px;width:280px;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);overflow:hidden;visibility:hidden;opacity:0;transform:translateX(-8px);transition:opacity .14s,transform .18s,visibility 0s .18s}
+.edge.open{visibility:visible;opacity:1;transform:none;transition:opacity .18s,transform .18s}
+.edge button{font-size:11px}
+.head{height:58px;flex:none;display:flex;justify-content:space-between;align-items:center;padding:0 8px 0 13px;border-bottom:1px solid var(--line)}
+.head small{display:block;font-size:10px;color:var(--muted);margin-top:2px}
+.tabs{display:flex;gap:15px}.tabs button{border:0;border-radius:0;background:none!important;padding:2px 0;font-size:16px;letter-spacing:-.4px;color:var(--muted);border-bottom:2px solid transparent}
+.tabs button[aria-selected=true]{color:var(--text);font-weight:600;border-color:var(--blue)}
+.icon{border:0!important;background:none;padding:0!important;width:24px;height:24px;flex:none;color:var(--muted)}
+.list,.cal{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}.cal{padding:8px}
+.date{display:flex;border-bottom:1px solid var(--line);overflow:hidden;transition:height .3s cubic-bezier(.22,1,.36,1)}
+.stamp{width:43px;flex:none;border:0;border-right:1px solid var(--line);border-radius:0;background:none;padding:8px 0 0;text-align:center;display:flex;flex-direction:column;align-items:center;line-height:1.25}
+.stamp:disabled{opacity:1}.stamp small{font-size:8.5px;color:var(--muted)}.stamp b{font-size:21px;font-weight:300}
+.today .stamp,.today .stamp small{color:var(--blue)}.today .stamp{background:var(--today)}
+.rows{flex:1;min-width:0}
+.row{position:relative;display:flex;align-items:center;gap:5px;height:28px;padding:0 2px 0 8px;border-bottom:1px solid color-mix(in srgb,var(--line) 55%,transparent);font-size:11.5px}
+.row:hover{background:color-mix(in srgb,var(--blue) 5%,transparent)}
+.row.fresh{background:var(--soft)}
+.row .name{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .meta{font-size:9px;white-space:nowrap;color:var(--muted);font-variant-numeric:tabular-nums}.row .late{color:var(--red)}
+.done{color:var(--muted)}.row .tick{width:24px;text-align:center}
+.pill,.planned{flex:none;font-size:10px!important;line-height:1;height:21px;padding:0 6px;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--blue)}
+.pill{border-color:var(--blue);background:var(--soft);font-weight:500}
+.pill:hover:not(:disabled){background:var(--blue);color:var(--panel)}
+.planned{border-color:transparent;background:none;padding:0 3px}.row:hover .planned{border-color:var(--line);background:var(--solid)}
+/* Hidden until needed, but still reachable with the keyboard and VoiceOver. */
+.row:not(:hover,:has(:focus-visible),.checking) .pill{position:absolute;right:30px;opacity:0;pointer-events:none}
+.row:is(:hover,:has(:focus-visible),.checking) .swap{display:none}
+.row .icon:hover,.row:hover .icon{color:var(--blue)}
+.other{flex:none;border-top:1px solid var(--line);background:var(--panel)}
+.other>button{width:100%;height:30px;border:0;border-radius:0;background:none;display:flex;justify-content:space-between;align-items:center;padding:0 12px;font-weight:500}
+.other span{color:var(--muted);font-weight:400}
+.otherrows{max-height:170px;overflow-y:auto;border-top:1px solid var(--line)}
+.foot{height:36px;flex:none;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 6px 0 12px;font-size:10px;line-height:1.25;color:var(--muted)}
+.foot strong{color:var(--text);font-weight:500;font-variant-numeric:tabular-nums}.foot .warn{color:var(--warn)}
+.foot div{display:flex;gap:4px}.foot button{padding:3px 7px;font-size:10px}
+.sheet{position:absolute;left:0;right:0;bottom:0;max-height:calc(100% - 58px);overflow-y:auto;background:var(--solid);border-top:1px solid var(--line);box-shadow:0 -10px 26px rgba(25,28,40,.14);padding:11px 12px 12px;display:grid;gap:9px;font-size:11px}
+.sheet header{display:flex;justify-content:space-between;gap:6px}.sheet h3{font-size:13px;overflow-wrap:anywhere}.sheet .sub{color:var(--muted);font-size:10px}
+.sheet .slots{display:grid;gap:4px}.sheet .slots button{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums}
+.sheet .slots span:last-child{color:var(--muted)}
+.sheet .sec{border-top:1px solid var(--line);padding-top:9px;display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+.sheet .sec label{width:100%;color:var(--muted)}
+.sheet select,.sheet input{border:1px solid var(--line);border-radius:6px;background:var(--panel);height:27px;padding:0 5px}
+.sheet select{width:92px}.sheet input{width:70px}
+.hint{width:100%;color:var(--warn);font-size:10px}.hint:empty{display:none}
+
+/* Explanation and controls */
+.demo{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-top:10px}.demo label{display:flex;gap:6px;align-items:center}
+.side{display:grid;gap:20px;align-content:start}.sub{font-size:12px;color:var(--muted)}
+.count{display:grid;grid-template-columns:1fr auto;gap:5px 12px;margin:8px 0 6px;align-items:baseline}
+.count b{font-size:18px;font-variant-numeric:tabular-nums}
+.time{position:relative;margin-top:8px}.hour{position:absolute;left:0;right:0;border-top:1px solid var(--line);font-size:9px;color:var(--muted)}
+.item{position:absolute;left:44px;right:0;border-radius:4px;padding:0 6px;font-size:10px;line-height:13px;background:var(--event);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.item.mine{background:var(--soft);border-left:2px solid var(--blue)}.item.next{background:none;outline:1px dashed var(--blue);outline-offset:-1px;color:var(--blue);z-index:1}
+ul{margin:8px 0 0;padding-left:17px;color:var(--muted);font-size:12px}li{margin-bottom:5px}
+@media (max-width:920px){.layout{grid-template-columns:minmax(0,1fr)}.doc{left:310px;right:10px;padding:24px}}
+@media (max-width:640px){main{padding-inline:10px}.doc{left:34px}.companion{max-width:calc(100% - 50px)}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+
+<main>
+  <h1>Plan tasks from the edge panel</h1>
+  <p class="lead">Move your pointer to the blue tab on the left edge of the sample desktop. Point at a task, then click its suggested time.</p>
+  <div class="bar">
+    <div class="group" role="group" aria-label="Version"><span>Version</span>
+      <button data-mode="new">Proposed</button><button data-mode="old">Current app</button></div>
+    <div class="group" role="group" aria-label="Situation"><span>Situation</span>
+      <button data-case="normal">Normal</button><button data-case="taken">Time just taken</button>
+      <button data-case="offline">Calendar unavailable</button><button data-case="fail">Saving fails</button></div>
+  </div>
+
+  <div class="layout">
+    <div>
+      <section class="desk" aria-label="Sample Mac desktop">
+        <div class="menubar"><span>Notes</span><span>Tue Dec 1 &nbsp; 2:40 PM</span></div>
+        <div class="doc"><h2>Biology lecture 12</h2>
+          <p>Enzymes lower the energy a reaction needs to start. They aren't used up, so each one can work many times.</p>
+          <p>Temperature and pH change an enzyme's shape. Compare both curves before the lab.</p></div>
+        <div class="companion" id="companion" role="status">No focus session</div>
+        <button class="handle" id="handle" aria-label="Open deadlines panel"><span><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" aria-hidden="true"><rect x="1" y="2" width="10" height="9" rx="1.5"/><path d="M1 5h10M4 .5v3M8 .5v3"/></svg><i></i></span></button>
+        <section class="edge" id="edge" aria-label="Deadlines panel">
+          <div class="head"><div><div class="tabs" role="tablist"><button role="tab" data-tab="deadlines">Deadlines</button><button role="tab" data-tab="calendar">Calendar</button></div>
+            <small id="range"></small></div><button class="icon" id="close" aria-label="Close panel" title="Close panel · Escape">‹</button></div>
+          <div class="list" id="list"></div>
+          <div class="cal" id="cal" hidden></div>
+          <div class="other" id="other"><div class="otherrows" id="otherrows" hidden></div>
+            <button id="othertoggle" aria-controls="otherrows"></button></div>
+          <div class="foot" id="foot" role="status"></div>
+          <section class="sheet" id="sheet" role="dialog" aria-labelledby="sheet-title" hidden></section>
+        </section>
+      </section>
+      <div class="demo"><label><input type="checkbox" id="keep"> Keep the panel open</label>
+        <button id="reset">Start over</button><span class="sub" id="case-note"></span></div>
+    </div>
+    <aside class="side">
+      <section><h2>Clicks</h2>
+        <div class="count"><span>In this panel</span><b id="clicks">0</b><span>For the same new sessions in Calendar</span><b id="old-clicks">0</b></div>
+        <p class="sub" id="count-note"></p></section>
+      <section><h2>Try this</h2><ul>
+        <li>Plan several tasks in a row and watch the suggested times change.</li>
+        <li>Point at <b>Submit project proposal</b>. Only part of it fits.</li>
+        <li>Point at <b>Send signed form</b>. Nothing fits before its deadline.</li>
+        <li>Click the time on <b>Read chapter 6</b> to move or remove it.</li>
+        <li>Plan <b>Practice elasticity</b>. Its big task, <b>ECON 400 review</b>, shows the time too.</li>
+        <li>Point at <b>Other tasks</b> to see tasks with no deadline or a later one.</li></ul></section>
+      <section><h2 id="day-title"></h2><p class="sub">This explains the suggestion. It isn't part of the panel.</p><div id="day"></div></section>
+    </aside>
+  </div>
+  <p class="lead" style="font-size:12px;margin-top:16px">Uses sample data only. Nothing here changes your real tasks or calendar.</p>
+</main>
+
+<script>
+const $=id=>document.getElementById(id), DAY=1440, OPEN=480, CLOSE=1320, NOW=880, ROW=28;
+const WEEK=['Tue','Wed','Thu','Fri','Sat','Sun','Mon'];
+const EVENTS=[{s:900,e:960,t:'Team sync'},{s:DAY+540,e:DAY+630,t:'Statistics lecture'},{s:2*DAY+600,e:2*DAY+720,t:'Biology lab'}];
+/* due: the day offset. at: a deadline time on that day. Without at, the deadline is the end of the day. */
+const TASKS=[
+  {id:'lin',t:'Email Professor Lin about the extension',due:-3,min:15},
+  {id:'books',t:'Renew library books',due:-1,min:15},
+  {id:'form',t:'Send signed form',due:0,at:930,min:30},
+  {id:'proposal',t:'Submit project proposal',due:0,at:1020,min:90},
+  {id:'notes',t:"Review Monday's lecture notes",due:0,min:30},
+  {id:'lab',t:'Finish lab report',due:1,min:45},
+  {id:'step',t:'Practice elasticity',due:1,min:30,parent:'econ'},
+  {id:'dentist',t:'Book dentist appointment',due:1,min:15},
+  {id:'battery',t:'Order calculator batteries',due:1,min:15},
+  {id:'econ',t:'ECON 400 review',due:2,min:120},
+  {id:'read',t:'Read chapter 6',due:2,min:45},
+  {id:'club',t:'Draft club newsletter',due:3,min:60},
+  {id:'stats',t:'Statistics problem set',due:5,min:300},
+  {id:'bike',t:'Clean bike chain',due:6,min:30},
+  {id:'paper',t:'Outline final paper',due:13,min:90},
+  {id:'trip',t:'Plan winter trip',min:60},
+  {id:'photos',t:'Organize research photos',min:30}];
+const DONE=[{t:'Return lab goggles',d:-3},{t:'Weekly budget',d:-2},{t:'Read chapter 5',d:-1},{t:'Pay phone bill',d:-1},{t:'Morning check-in',d:0}];
+const task=id=>TASKS.find(t=>t.id===id);
+
+/* ---- Finding a time: same rules as SmartLaterRules. Minutes count from midnight on Tue, Dec 1. ---- */
+const up15=n=>Math.ceil(n/15)*15;
+const lengthFor=t=>Math.min(240,Math.max(15,up15(t.min)));
+function deadline(t){
+  const own=x=>x.due===undefined?Infinity:x.due*DAY+(x.at??DAY);
+  return Math.min(own(t),t.parent?own(task(t.parent)):Infinity);
+}
+function findTimes(min,due,busy){
+  const limit=due>NOW?Math.min(due,NOW+7*DAY):NOW+7*DAY, gaps=[];
+  for(let d=0;d*DAY<limit;d++){
+    let at=Math.max(d*DAY+OPEN,NOW+30);const close=Math.min(d*DAY+CLOSE,limit);
+    for(const b of busy.filter(b=>b.e+5>at&&b.s-5<close).sort((a,b)=>a.s-b.s)){
+      if(b.s-5>at)gaps.push({s:up15(at),e:b.s-5});
+      at=Math.max(at,b.e+5);
+    }
+    if(close>at)gaps.push({s:up15(at),e:close});
+  }
+  const full=gaps.filter(g=>g.e-g.s>=min).slice(0,3).map(g=>({s:g.s,e:g.s+min}));
+  if(full.length)return {slots:full,partial:false};
+  const part=gaps.map(g=>({s:g.s,e:g.s+Math.floor((g.e-g.s)/15)*15})).filter(g=>g.e-g.s>=15).slice(0,3);
+  return {slots:part,partial:part.length>0};
+}
+
+/* ---- Words ---- */
+const dayOf=m=>Math.floor(m/DAY);
+const weekday=d=>WEEK[((d%7)+7)%7];
+const dateText=d=>d<0?'Nov '+(31+d):'Dec '+(1+d);
+function clock(m){m=((m%DAY)+DAY)%DAY;const h=Math.floor(m/60);return (h%12||12)+':'+String(m%60).padStart(2,'0')+(h<12?' AM':' PM')}
+function range(b){const a=clock(b.s),z=clock(b.e);return (a.slice(-2)===z.slice(-2)?a.slice(0,-3):a)+'–'+z}
+const dayName=d=>d===0?'today':d===1?'tomorrow':d<7?weekday(d):dateText(d);
+const short=m=>{const d=dayOf(m);return (d===0?'':(d<7?weekday(d):dateText(d))+' ')+clock(m)};
+const cap=s=>s[0].toUpperCase()+s.slice(1);
+const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function dueText(t){const d=deadline(t);if(d===Infinity)return 'No deadline';
+  const day=t.at!==undefined?dayOf(d):dayOf(d-1);
+  return (day<0?'Was due ':'Due ')+(day>=0&&day<2?dayName(day):weekday(day)+', '+dateText(day))+(t.at!==undefined?', '+clock(t.at):'')}
+
+/* ---- State ---- */
+let mode='new',scene='normal',st,open=false,keyOpen=false,openT,closeT,expandT;
+const isNew=()=>mode==='new';
+function load(){
+  clearTimeout(openT);clearTimeout(closeT);clearTimeout(expandT);
+  st={sessions:[{id:1,task:'read',s:1035,e:1080}],nextID:2,events:[...EVENTS],expanded:new Set(),tab:'deadlines',
+      last:null,msg:'',fresh:null,checking:null,sheet:null,other:false,clicks:0,added:[],hover:null,taken:scene==='taken',gen:(st?.gen||0)+1};
+  $('companion').textContent='No focus session';$('sheet').hidden=true;render();
+}
+const busy=skip=>st.events.concat(st.sessions.filter(x=>x.id!==skip));
+const times=t=>scene==='offline'?{slots:[],partial:false}:findTimes(lengthFor(t),deadline(t),busy());
+/* A planned step counts as planned time for its big task. */
+const sessionFor=t=>st.sessions.filter(x=>x.task===t.id||task(x.task).parent===t.id).sort((a,b)=>a.s-b.s)[0];
+
+/* ---- Planning ---- */
+const copy=()=>st.sessions.map(x=>({...x}));
+function commit(change,text,fresh){
+  if(scene==='fail'){st.msg="Couldn't save, so nothing changed. Try again.";st.last=null;return false}
+  const before=copy(),added=[...st.added];change();
+  st.last={before,added,text,fresh};st.fresh=fresh;st.msg='';return true;
+}
+function add(t,slot){
+  const id=st.nextID;
+  return commit(()=>{st.nextID++;st.sessions.push({id,task:t.id,s:slot.s,e:slot.e});st.added.push(id)},'Planned '+short(slot.s)+' · '+(slot.e-slot.s)+' min',{task:t.id,session:id});
+}
+function move(x,slot){
+  return commit(()=>Object.assign(st.sessions.find(y=>y.id===x.id),{s:slot.s,e:slot.e}),'Moved to '+short(slot.s)+' · '+(slot.e-slot.s)+' min',{task:x.task,session:x.id});
+}
+/* Suggested times are checked against a fresh calendar before saving. */
+function checked(key,slot,skip,save,after){
+  if(st.checking)return;
+  const gen=st.gen;st.checking=key;render();
+  setTimeout(()=>{
+    if(gen!==st.gen)return;
+    st.checking=null;
+    if(st.taken){st.taken=false;st.events.push({s:slot.s,e:slot.s+30,t:'New meeting'})}
+    if(busy(skip).some(b=>slot.s<b.e+5&&b.s-5<slot.e)){
+      st.last=null;st.msg='That time was just taken, so nothing was planned. Choose again.';after(false);
+    }else after(save());
+    render();
+  },180);
+}
+function planTask(t,slot,keyboard){
+  checked(t.id,slot,null,()=>add(t,slot),()=>{
+    if(keyboard)requestAnimationFrame(()=>document.querySelector(`[data-row="${t.id}"] :is(.planned,.pill)`)?.focus());
+  });
+}
+function undo(){
+  const l=st.last;if(!l)return;
+  st.sessions=l.before;st.added=l.added;st.last=null;st.fresh=null;st.msg='Undone.';render();
+}
+
+/* ---- Panel ---- */
+function layoutDays(){
+  const days=[];
+  for(let d=-3;d<=6;d++)days.push({d,tasks:TASKS.filter(t=>t.due===d&&d>=0),done:DONE.filter(x=>x.d===d)});
+  days[3].tasks=TASKS.filter(t=>t.due<0).concat(days[3].tasks);
+  const h=n=>n*ROW+1,view=$('list').clientHeight,min=h(3),today=days[3];
+  const fit=Math.floor((Math.max(min,view-6*min)-1)/ROW),n=Math.min(today.tasks.length+today.done.length,Math.max(today.tasks.length,fit));
+  const todayH=Math.max(min,view/7,h(n)),dayH=Math.max(min,(view-todayH)/6);
+  return days.map(x=>{
+    const count=x.tasks.length+x.done.length,limit=x.d===0?n:3,base=x.d===0?todayH:dayH,wide=st.expanded.has(x.d)&&count>limit;
+    return {...x,canExpand:count>limit,wide,height:wide?Math.max(base,h(count)):base,limit:wide?count:limit};
+  });
+}
+function rowHTML(t){
+  const x=sessionFor(t),late=t.due<0?`<span class="meta late">${-t.due}d late</span>`:'';
+  let end;
+  if(!isNew()){
+    end=late?late+(x?`<span class="meta">· ${short(x.s)}</span>`:''):t.at!==undefined?`<span class="meta">${clock(t.at)}</span>`:'';
+  }else if(x){
+    const due=late||(t.at!==undefined?`<span class="meta">due ${clock(t.at).replace(':00','')}</span>`:'');
+    end=`<span class="swap">${due}</span><button class="planned" data-edit="${x.id}" data-for="${t.id}" title="Planned ${dayName(dayOf(x.s))}, ${range(x)} · Click to change" aria-label="${esc(t.t)}, planned ${dayName(dayOf(x.s))}, ${range(x)}. Change">✓ ${short(x.s)}</button>`;
+  }else{
+    const f=times(t),slot=f.slots[0],rest=late||(t.at!==undefined?`<span class="meta">${clock(t.at)}</span>`:'');
+    const label=st.checking===t.id?'Checking…':slot?'+ '+(f.partial?(slot.e-slot.s)+' min · ':'')+short(slot.s):'Choose time…';
+    const tip=slot?`Plan ${slot.e-slot.s} min ${dayName(dayOf(slot.s))}, ${range(slot)}`+(f.partial?`. The full ${lengthFor(t)} min doesn't fit before the deadline`:t.min>240?'. Sessions can be up to 4 hours':''):scene==='offline'?"Your calendar couldn't be checked":'No free time before the deadline';
+    end=`<span class="swap">${rest}</span><button class="pill" data-plan="${t.id}" title="${tip}" aria-label="${esc(t.t)}. ${slot?tip:'Choose a time. '+tip}" ${st.checking?'disabled':''}>${label}</button>`;
+  }
+  return `<div class="row ${st.fresh?.task===t.id?'fresh':''} ${st.checking===t.id?'checking':''}" data-row="${t.id}"><span class="name" title="${esc(t.parent?task(t.parent).t+' › '+t.t:t.t)}">${esc(t.t)}</span>${end}<button class="icon" data-start="${t.id}" aria-label="Start ${esc(t.t)}" title="Start now">▷</button></div>`;
+}
+const doneHTML=x=>`<div class="row done"><span class="name">${esc(x.t)}</span><span class="tick" aria-label="Finished">✓</span></div>`;
+function render(){
+  document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===mode));
+  document.querySelectorAll('[data-case]').forEach(b=>{b.setAttribute('aria-pressed',b.dataset.case===scene);b.disabled=!isNew()});
+  $('case-note').textContent=!isNew()?'':{normal:'',taken:'A meeting will take the first suggested time you click.',offline:"The app can't read your calendar, so it won't suggest times.",fail:'Nothing you plan can be saved.'}[scene];
+  document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===st.tab));
+  const cal=st.tab==='calendar';
+  $('range').textContent=cal?'Today · Tue, Dec 1':'Nov 28 – Dec 7';
+  $('list').hidden=cal;$('cal').hidden=!cal;$('other').hidden=cal||!isNew();
+  if(cal)timeline($('cal'),0,56);
+  const others=TASKS.filter(t=>t.due===undefined||t.due>6);
+  $('otherrows').hidden=!st.other;$('othertoggle').setAttribute('aria-expanded',st.other);
+  $('othertoggle').innerHTML=`Other tasks <span>${others.length} ${st.other?'⌄':'⌃'}</span>`;
+  $('otherrows').innerHTML=others.map(rowHTML).join('');
+  if(!cal)drawDays();
+  drawFoot();drawSide();
+}
+function drawDays(){
+  const top=$('list').scrollTop;
+  $('list').innerHTML=layoutDays().map(x=>{
+    const rows=[...x.tasks.map(rowHTML),...x.done.map(doneHTML)].slice(0,x.limit).join('');
+    const label=`${weekday(x.d)}, ${dateText(x.d)}`;
+    return `<div class="date ${x.d===0?'today':''}" data-day="${x.d}" style="height:${x.height}px"><button class="stamp" data-expand="${x.d}" ${x.canExpand?`aria-expanded="${x.wide}" aria-label="${label}, show all tasks"`:`disabled aria-label="${label}"`}><small>${weekday(x.d)}</small><b>${dateText(x.d).split(' ')[1]}</b>${x.d===0||x.d===-3?`<small>${dateText(x.d).split(' ')[0]}</small>`:''}</button><div class="rows">${rows}</div></div>`;
+  }).join('');
+  $('list').scrollTop=top;
+}
+function drawFoot(){
+  const shown=TASKS.filter(t=>t.due!==undefined&&t.due<=6),late=shown.filter(t=>t.due<0).length;
+  $('foot').innerHTML=st.last?`<strong>✓ ${st.last.text}</strong><div><button id="undo">Undo</button>${st.last.fresh?'<button id="change">Change</button>':''}</div>`
+    :st.msg?`<span class="${st.msg==='Undone.'?'':'warn'}">${st.msg}</span>`
+    :scene==='offline'&&isNew()?`<span class="warn">Your calendar couldn't be checked. You can still choose a time.</span><div><button id="retry">Retry</button></div>`
+    :`<span>${late} late · ${shown.length-late} due</span><span style="padding-right:6px">${DONE.length} done since Sat</span>`;
+}
+function timeline(host,day,px,next,from=8,to=22){
+  const y=m=>(m-day*DAY-from*60)/60*px,inDay=b=>dayOf(b.s)===day;
+  let html='';for(let h=from;h<=to;h+=2)html+=`<div class="hour" style="top:${(h-from)*px}px">${clock(h*60).replace(':00','')}</div>`;
+  const item=(b,c,t)=>`<div class="item ${c}" title="${esc(t)}, ${range(b)}" style="top:${y(b.s)}px;height:${Math.max(13,y(b.e)-y(b.s)-1)}px">${esc(t)}</div>`;
+  html+=st.events.filter(inDay).map(b=>item(b,'',b.t)).join('')+st.sessions.filter(inDay).map(b=>item(b,'mine',task(b.task).t)).join('');
+  if(next&&inDay(next))html+=item(next,'next','Suggested · '+clock(next.s));
+  host.innerHTML=`<div class="time" style="height:${(to-from)*px+16}px">${html}</div>`;
+}
+function drawSide(){
+  const t=st.hover&&task(st.hover),next=isNew()&&t&&!sessionFor(t)?times(t).slots[0]:null;
+  const recent=st.fresh&&st.sessions.find(x=>x.id===st.fresh.session),day=next?dayOf(next.s):recent?dayOf(recent.s):0;
+  $('day-title').textContent=cap(dayName(day))+' · '+weekday(day)+', '+dateText(day);
+  const ends=st.events.concat(st.sessions,next||[]).filter(b=>dayOf(b.s)===day).map(b=>Math.ceil((b.e-day*DAY)/120)*2);
+  const starts=st.events.concat(st.sessions).filter(b=>dayOf(b.s)===day).map(b=>Math.floor((b.s-day*DAY)/120)*2);
+  // Show the hours in use: today from 2 PM, and other days from 8 AM.
+  timeline($('day'),day,54,next,Math.min(day?8:14,...starts),Math.max(day?14:20,...ends));
+  const n=st.added.filter(id=>st.sessions.some(x=>x.id===id)).length;
+  $('clicks').textContent=st.clicks;$('old-clicks').textContent=n?2+2*n:0;
+  $('count-note').textContent=n?`${n} new session${n>1?'s':''}. The Calendar count includes 2 clicks to open it, then 2 per session. Changing the suggested time there takes extra steps.`
+    :isNew()?'Plan a task to compare. Every click inside the panel counts.':"You can't plan from the current panel.";
+}
+
+/* ---- Choosing or changing a time ---- */
+function openSheet(t,x,keyboard=true){
+  st.sheet={t:t.id,x:x?.id};st.other=false;drawSheet();render();
+  if(keyboard)$('sheet').querySelector('button').focus();
+}
+function closeSheet(){const id=st.sheet?.t;st.sheet=null;$('sheet').hidden=true;render();
+  if(keyOpen)document.querySelector(`[data-row="${id}"] :is(.planned,.pill)`)?.focus();else armClose()}
+function drawSheet(error=''){
+  const t=task(st.sheet.t),x=st.sessions.find(y=>y.id===st.sheet.x),owner=x?task(x.task):t,min=x?x.e-x.s:lengthFor(t);
+  const f=scene==='offline'?{slots:[]}:findTimes(min,deadline(owner),busy(x?.id)),slots=f.slots.filter(s=>!x||s.s!==x.s);
+  const more=x&&scene!=='offline'?findTimes(lengthFor(owner),deadline(owner),busy()).slots[0]:null;
+  const pre=slots[0]?.s??up15(NOW+30);
+  $('sheet').hidden=false;
+  $('sheet').innerHTML=`<header><div><h3 id="sheet-title">${esc(owner.parent?task(owner.parent).t+' › '+owner.t:owner.t)}</h3>
+    <p class="sub">${x?`Planned ${dayName(dayOf(x.s))}, ${range(x)}`:min+' min'} · ${dueText(owner)}</p></div><button class="icon" id="sheet-close" aria-label="Close">✕</button></header>
+    ${slots.length?`<div class="slots"><span>${x?'Move to another free time':'Free times'}</span>${slots.map((s,i)=>`<button data-slot="${i}"><span>${cap(dayName(dayOf(s.s)))}, ${range(s)}</span><span>${s.e-s.s} min</span></button>`).join('')}</div>`
+      :`<p class="hint">${scene==='offline'?"Your calendar couldn't be checked, so conflicts may not appear.":(x?'No other free time':'No free time')+(deadline(owner)>NOW&&deadline(owner)<NOW+7*DAY?' before the deadline.':' in the next 7 days.')+' You can still choose a time.'}</p>`}
+    <div class="sec"><label for="pick-time">Choose a time</label>
+      <select id="pick-day" aria-label="Day" title="Scroll to change the day">${[0,1,2,3,4,5,6].map(d=>`<option value="${d}" ${d===dayOf(pre)?'selected':''}>${d<2?cap(dayName(d)):weekday(d)+', '+dateText(d)}</option>`).join('')}</select>
+      <input id="pick-time" value="${clock(pre)}" title="Scroll to adjust, or type a time" autocomplete="off"><button id="pick-use">Use time</button>
+      <span class="hint" id="pick-hint" role="status"></span></div>
+    ${x?`<div class="sec">${more?`<button id="again" title="Keep this session and add another">Add another · ${short(more.s)}</button>`:''}<button id="remove">Remove</button></div>`:''}
+    <span class="hint" role="alert">${error}</span>`;
+  const day=$('pick-day'),input=$('pick-time'),finish=ok=>{if(ok)closeSheet();else{drawSheet(st.msg);drawFoot()}};
+  const save=s=>x?move(x,s):add(t,s);
+  const suggested=(slot,skip,fn)=>{if(st.checking)return;$('sheet').querySelectorAll('button:not(#sheet-close)').forEach(b=>b.disabled=true);
+    checked('sheet',slot,skip,fn,ok=>{if(st.sheet)finish(ok)})};
+  $('sheet-close').onclick=closeSheet;
+  $('sheet').querySelectorAll('[data-slot]').forEach(b=>b.onclick=()=>{const s=slots[+b.dataset.slot];suggested(s,x?.id,()=>save(s))});
+  const read=()=>{const m=/^\s*(\d{1,2}):(\d{2})\s*([ap])m?\s*$/i.exec(input.value);if(!m||+m[1]<1||+m[1]>12||+m[2]>59)return null;
+    const s=+day.value*DAY+(+m[1]%12+(m[3].toLowerCase()==='p'?12:0))*60+ +m[2];return {s,e:s+min}};
+  const check=()=>{
+    const b=read();let text='',ok=true;
+    if(!b){text='Use a time like 4:30 PM.';ok=false}
+    else if(b.s<=NOW){text='Choose a time later than now.';ok=false}
+    else if(b.e>(dayOf(b.s)+1)*DAY){text='Choose a time that ends the same day.';ok=false}
+    else{
+      const c=(scene==='offline'?st.sessions.filter(y=>y.id!==x?.id):busy(x?.id)).find(y=>b.s<y.e&&y.s<b.e),w=[];
+      if(c)w.push('Overlaps '+(c.t||task(c.task).t)+'.');
+      if(deadline(owner)>NOW&&b.e>deadline(owner))w.push('Ends after the deadline.');
+      if(b.s%DAY<OPEN||b.s%DAY>=CLOSE)w.push('Do Not Disturb will silence this reminder.');
+      if(w.length)text=w.join(' ')+' You can still use it.';
+    }
+    $('pick-hint').textContent=text;$('pick-use').disabled=!ok;
+  };
+  input.oninput=day.onchange=check;
+  input.addEventListener('wheel',e=>{e.preventDefault();const b=read();if(!b)return;const m=b.s%DAY,n=e.deltaY<0?Math.ceil(m/15)*15-15:Math.floor(m/15)*15+15;
+    input.value=clock(Math.min(1425,Math.max(0,n)));check()},{passive:false});
+  day.addEventListener('wheel',e=>{e.preventDefault();day.value=Math.min(6,Math.max(0,+day.value+(e.deltaY<0?-1:1)));check()},{passive:false});
+  $('pick-use').onclick=()=>{const b=read();if(b)finish(save(b))};
+  if(more)$('again').onclick=()=>suggested(more,null,()=>add(owner,more));
+  if(x)$('remove').onclick=()=>finish(commit(()=>{st.sessions=st.sessions.filter(y=>y.id!==x.id)},'Removed '+short(x.s),null));
+  check();
+}
+
+/* ---- Opening and closing: same delays as the app ---- */
+function setOpen(v,keyboard=false){
+  clearTimeout(openT);clearTimeout(closeT);
+  if(v&&!open){open=true;$('edge').classList.add('open');st.msg='';st.last=null;st.fresh=null;render();
+    const t=document.querySelector('.today');$('list').scrollTop=t?t.offsetTop-$('list').offsetTop-($('list').clientHeight-t.offsetHeight)/2:0}
+  else if(!v&&open){open=false;st.sheet=null;$('sheet').hidden=true;st.other=false;st.expanded.clear();st.hover=null;$('edge').classList.remove('open');render()}
+  keyOpen=v&&keyboard;if(keyOpen)document.querySelector('[data-tab=deadlines]').focus({focusVisible:true});
+}
+function armClose(){clearTimeout(closeT);closeT=setTimeout(()=>{
+  if(!keyOpen&&!st.sheet&&!st.checking&&!$('keep').checked&&!$('edge').matches(':hover')&&!$('handle').matches(':hover'))setOpen(false)},380)}
+$('handle').onpointerenter=e=>{if(e.pointerType==='mouse'){clearTimeout(closeT);openT=setTimeout(()=>setOpen(true),160)}};
+$('handle').onpointerleave=()=>{clearTimeout(openT);armClose()};
+$('handle').onclick=e=>setOpen(true,e.detail===0);
+$('edge').onpointerenter=()=>clearTimeout(closeT);
+$('edge').onpointerleave=()=>{clearTimeout(expandT);if(st.hover){st.hover=null;drawSide()}armClose()};
+$('close').onclick=()=>{const k=keyOpen;$('keep').checked=false;setOpen(false);if(k)$('handle').focus()};
+document.addEventListener('pointerdown',e=>{if(open&&!e.target.closest('#edge,#handle,.demo,.bar')&&!$('keep').checked)setOpen(false)});
+document.addEventListener('keydown',e=>{if(e.key!=='Escape'||!open)return;if(st.sheet)closeSheet();else $('close').click()});
+
+$('edge').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  st.clicks++;
+  // The second half of a double-click must not open Change on the task just planned.
+  if(e.detail>1&&b.matches('.planned')){drawSide();return}
+  const d=b.dataset,keyboard=e.detail===0;
+  if(d.plan){const t=task(d.plan),slot=times(t).slots[0];slot?planTask(t,slot,keyboard):openSheet(t,null)}
+  else if(d.edit){openSheet(task(d.for),st.sessions.find(x=>x.id===+d.edit))}
+  else if(d.start){$('companion').textContent=`${task(d.start).min}:00 · ${task(d.start).t}`;$('keep').checked=false;setOpen(false)}
+  else if(d.tab){st.tab=d.tab;render()}
+  else if(d.expand){const n=+d.expand;st.expanded.has(n)?st.expanded.delete(n):st.expanded.add(n);render();if(keyboard)document.querySelector(`[data-expand="${n}"]`).focus()}
+  else if(b.id==='othertoggle'){st.other=keyboard?!st.other:true;render()}
+  else if(b.id==='undo')undo();
+  else if(b.id==='change'){const x=st.sessions.find(y=>y.id===st.last.fresh.session);if(x)openSheet(task(x.task),x)}
+  else if(b.id==='retry'){scene='normal';st.msg='';render()}
+  else drawSide();
+});
+/* Days that open stay open until the panel closes, so rows don't move under the pointer. */
+let hoverDay=null;
+$('edge').addEventListener('pointerover',e=>{
+  const row=e.target.closest('[data-row]')?.dataset.row||null;
+  if(row!==st.hover){st.hover=row;drawSide()}
+  const day=e.target.closest('[data-day]')?.dataset.day??null;
+  if(day!==hoverDay){hoverDay=day;clearTimeout(expandT);
+    if(day!==null&&!st.expanded.has(+day)&&layoutDays().find(x=>x.d===+day).canExpand)expandT=setTimeout(()=>{st.expanded.add(+day);render()},500)}
+});
+$('other').onpointerenter=e=>{if(e.pointerType==='mouse'&&!st.other){st.other=true;render()}};
+$('other').onpointerleave=e=>{if(e.pointerType==='mouse'&&st.other&&!st.checking){st.other=false;render()}};
+document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;scene='normal';load()});
+document.querySelectorAll('[data-case]').forEach(b=>b.onclick=()=>{scene=b.dataset.case;load()});
+$('keep').onchange=()=>$('keep').checked?setOpen(true):armClose();
+$('reset').onclick=load;
+load();
+</script>
+</html>
