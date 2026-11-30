@@ -138,7 +138,9 @@ struct RecurringTasksView: View {
         isLoadingLists = true
         defer { isLoadingLists = false }
         do {
-            lists = try await fetchLists().filter(\.allowsTaskCreation).sorted {
+            lists = try await fetchLists().filter {
+                $0.allowsTaskCreation && $0.calendarIdentifier != IdeasStore.shared.list?.id
+            }.sorted {
                 $0.title.localizedStandardCompare($1.title) == .orderedAscending
             }
             listError = lists.isEmpty ? "Create a writable list in Apple Reminders, then refresh." : nil

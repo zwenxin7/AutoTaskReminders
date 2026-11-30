@@ -695,7 +695,7 @@ struct WeeklyCalendarView: View {
         guard usesLiveData else { return }
         await browsing.load(week: weekStart) { try await coordinator.calendarEvents(for: $0) }
         if let lists = try? await ReminderStore.shared.fetchAllLists() {
-            listThemes.receive(lists); taskTypeChoices = lists.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+            listThemes.receive(lists); taskTypeChoices = lists.filter { $0.calendarIdentifier != IdeasStore.shared.list?.id }.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
         }
         if let choices = try? await QuickTodoCalendarSyncService.shared.listEventCalendars(selectedIDs: store.selectedCalendarIDs) { calendarChoices = choices }
     }
