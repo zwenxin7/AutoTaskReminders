@@ -114,6 +114,7 @@ struct ReminderSnapshot: Equatable, Sendable {
     let listName: String?
     let hierarchy: TaskHierarchyMetadata?
     let phoneReference: PhoneTaskReference?
+    let creationDate: Date?
 
     init(
         id: String,
@@ -126,7 +127,8 @@ struct ReminderSnapshot: Equatable, Sendable {
         listIdentifier: String?,
         listName: String?,
         hierarchy: TaskHierarchyMetadata? = nil,
-        phoneReference: PhoneTaskReference? = nil
+        phoneReference: PhoneTaskReference? = nil,
+        creationDate: Date? = nil
     ) {
         self.id = id
         self.title = title
@@ -142,6 +144,7 @@ struct ReminderSnapshot: Equatable, Sendable {
         self.listName = listName
         self.hierarchy = hierarchy
         self.phoneReference = phoneReference
+        self.creationDate = creationDate
     }
 }
 
@@ -152,14 +155,19 @@ struct ReminderListSnapshot: Equatable, Sendable {
     let colorHex: String
     let isColorEditable: Bool
     let allowsTaskCreation: Bool
+    /// The account this list belongs to.
+    let sourceIdentifier: String?
+    let sourceTitle: String?
 
     init(calendarIdentifier: String, title: String, colorHex: String = "#5B8DEF", isColorEditable: Bool = false,
-         allowsTaskCreation: Bool = true) {
+         allowsTaskCreation: Bool = true, sourceIdentifier: String? = nil, sourceTitle: String? = nil) {
         self.calendarIdentifier = calendarIdentifier
         self.title = title
         self.colorHex = colorHex
         self.isColorEditable = isColorEditable
         self.allowsTaskCreation = allowsTaskCreation
+        self.sourceIdentifier = sourceIdentifier
+        self.sourceTitle = sourceTitle
     }
 }
 
@@ -215,7 +223,23 @@ protocol ReminderHierarchyServicing: Sendable {
     func fetchCompletedHierarchyReminders() async throws -> [ReminderSnapshot]
 }
 
+struct ReminderListCatalog: Equatable, Sendable {
+    var lists: [ReminderListSnapshot] = []
+    var defaultListID: String?
+}
+
+/// What Ideas needs beyond ordinary sync.
+protocol ReminderIdeasServicing: ReminderHierarchyServicing, ReminderStateApplying, ReminderDeleting {
+    func fetchListCatalog() async throws -> ReminderListCatalog
+    /// Creates a list in the same account as the default list.
+    func createList(named title: String) async throws -> ReminderListSnapshot
+    /// Returns the moved reminder, because its ID can change. Both lists must be in the same account.
+    func moveReminder(withID reminderID: String, toList listID: String) async throws -> ReminderSnapshot
+}
+
 enum ReminderStoreError: LocalizedError {
+    case listAccountMismatch
+    case noAccountForNewList
     case accessDenied
     case reminderFetchUnavailable
     case listNotFound
@@ -224,6 +248,8 @@ enum ReminderStoreError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
+        case .listAccountMismatch: "Choose a list in the same account as Ideas."
+        case .noAccountForNewList: "Choose a default list in Reminders settings, then try again."
         case .accessDenied: "Apple Reminders access is not granted."
         case .reminderFetchUnavailable: "Apple Reminders did not return a task list. Your existing plans were kept."
         case .listNotFound: "This Apple Reminders list no longer exists."
@@ -239,7 +265,7 @@ enum ReminderStoreError: LocalizedError {
 /// actor. The synchronous observation methods enqueue their work back onto this actor so existing
 /// app lifecycle call sites can remain synchronous.
 actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppearanceServicing,
-                     ReminderHierarchyServicing, RecurringReminderWriting {
+                     ReminderHierarchyServicing, ReminderIdeasServicing, RecurringReminderWriting {
     static let shared = ReminderStore()
 
     private let eventStore: EKEventStore
@@ -343,6 +369,51 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
         }
     }
 
+    func fetchListCatalog() async throws -> ReminderListCatalog {
+        try await eventKitGate.run { [self] in
+            guard try await requestAccessInsideTransaction() else { throw ReminderStoreError.accessDenied }
+            return ReminderListCatalog(lists: eventStore.calendars(for: .reminder).map(Self.makeListSnapshot),
+                                       defaultListID: eventStore.defaultCalendarForNewReminders()?.calendarIdentifier)
+        }
+    }
+
+    func createList(named title: String) async throws -> ReminderListSnapshot {
+        try await eventKitGate.run { [self] in
+            guard try await requestAccessInsideTransaction() else { throw ReminderStoreError.accessDenied }
+            guard let source = eventStore.defaultCalendarForNewReminders()?.source else {
+                throw ReminderStoreError.noAccountForNewList
+            }
+            let list = EKCalendar(for: .reminder, eventStore: eventStore)
+            list.title = title
+            list.source = source
+            do { try eventStore.saveCalendar(list, commit: true) }
+            catch { eventStore.reset(); throw error }
+            return Self.makeListSnapshot(list)
+        }
+    }
+
+    func moveReminder(withID reminderID: String, toList listID: String) async throws -> ReminderSnapshot {
+        try await eventKitGate.run { [self] in
+            guard try await requestAccessInsideTransaction() else { throw ReminderStoreError.accessDenied }
+            guard let reminder = eventStore.calendarItem(withIdentifier: reminderID) as? EKReminder else {
+                throw Self.notFoundError(reminderID: reminderID)
+            }
+            guard let list = eventStore.calendar(withIdentifier: listID), list.allowsContentModifications else {
+                throw ReminderStoreError.listNotFound
+            }
+            // Moving between accounts makes a copy, which can lose details.
+            guard reminder.calendar?.source?.sourceIdentifier == list.source?.sourceIdentifier else {
+                throw ReminderStoreError.listAccountMismatch
+            }
+            // Read relationships before moving, because their lookup can depend on the list.
+            let relationship = try hierarchy(for: Self.content(from: reminder))
+            reminder.calendar = list
+            do { try eventStore.save(reminder, commit: true) }
+            catch { eventStore.reset(); throw error }
+            return Self.snapshot(Self.content(from: reminder).snapshot, hierarchy: relationship)
+        }
+    }
+
     func updateListColor(withID listID: String, colorHex: String) async throws -> ReminderListSnapshot {
         try await eventKitGate.run { [self] in
             guard try await requestAccessInsideTransaction() else { throw ReminderStoreError.accessDenied }
@@ -386,7 +457,9 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
         return ReminderListSnapshot(calendarIdentifier: calendar.calendarIdentifier, title: calendar.title,
                                     colorHex: colorHex,
                                     isColorEditable: !calendar.isImmutable && calendar.allowsContentModifications,
-                                    allowsTaskCreation: calendar.allowsContentModifications)
+                                    allowsTaskCreation: calendar.allowsContentModifications,
+                                    sourceIdentifier: calendar.source?.sourceIdentifier,
+                                    sourceTitle: calendar.source?.title)
     }
 
     func createReminder(
@@ -764,7 +837,7 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
             dueDateHasTime: value.dueDateHasTime, reminderMinutesPrior: value.reminderMinutesPrior,
             isCompleted: value.isCompleted, completionDate: value.completionDate,
             listIdentifier: value.listIdentifier, listName: value.listName, hierarchy: hierarchy,
-            phoneReference: value.phoneReference)
+            phoneReference: value.phoneReference, creationDate: value.creationDate)
     }
 
     private nonisolated static func content(from reminder: EKReminder) -> Content {
@@ -789,7 +862,8 @@ actor ReminderStore: ReminderServicing, ReminderStateApplying, ReminderListAppea
             listName: reminder.calendar?.title,
             hierarchy: TaskHierarchyNotes.read(reminder.notes),
             phoneReference: reminder.calendar?.source.sourceType == .calDAV && !reminder.calendarItemExternalIdentifier.isEmpty
-                ? PhoneTaskReference(externalID: reminder.calendarItemExternalIdentifier, listName: reminder.calendar?.title ?? "") : nil
+                ? PhoneTaskReference(externalID: reminder.calendarItemExternalIdentifier, listName: reminder.calendar?.title ?? "") : nil,
+            creationDate: reminder.creationDate
         )
         return Content(snapshot: snapshot, notes: reminder.notes,
             externalIdentifier: reminder.calendarItemExternalIdentifier,

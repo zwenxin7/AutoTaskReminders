@@ -103,13 +103,15 @@ final class ReminderChangeDebouncer {
 
 @MainActor
 class ReminderSyncEngine: ObservableObject {
-    static let shared = ReminderSyncEngine(recurringTasks: .shared)
+    static let shared = ReminderSyncEngine(recurringTasks: .shared, ideasStore: .shared)
     
     @Published var allTasks: [TaskItem] = []
     /// Read-only history for analytics and the edge panel, including completions waiting to sync.
     /// Completed reminders never re-enter the active task queue.
     @Published private(set) var recentlyCompletedTasks: [TaskItem] = []
     @Published private(set) var completedHierarchyTasks: [TaskItem] = []
+    /// Reminders in the Ideas list. They never appear in `allTasks`.
+    @Published private(set) var ideas: [Idea] = []
     var topLevelTasks: [TaskItem] { TaskHierarchyRules.grouped(allTasks, completed: completedHierarchyTasks) }
     var automaticTasks: [TaskItem] { TaskHierarchyRules.automaticRoots(allTasks, completed: completedHierarchyTasks) }
     var planningTasks: [TaskItem] {
@@ -149,6 +151,9 @@ class ReminderSyncEngine: ObservableObject {
     private let reminderService: ReminderServicing
     private let listAppearanceService: (any ReminderListAppearanceServicing)?
     private let recurringTasks: RecurringTaskStore?
+    private let ideasStore: IdeasStore?
+    /// Keeps syncs and idea changes from overlapping, so a moved idea never looks like a new task.
+    private let syncGate = ReminderStoreAsyncSerialGate()
     private let listThemes: ListThemeStore
     private let dueDateWriter: ReminderDueDateWriting
     private let reminderDeleter: ReminderDeleting
@@ -173,6 +178,7 @@ class ReminderSyncEngine: ObservableObject {
         reminderService: ReminderServicing = ReminderStore.shared,
         listAppearanceService: (any ReminderListAppearanceServicing)? = nil,
         recurringTasks: RecurringTaskStore? = nil,
+        ideasStore: IdeasStore? = nil,
         listThemes: ListThemeStore? = nil,
         dueDateWriter: ReminderDueDateWriting? = nil,
         reminderDeleter: ReminderDeleting? = nil,
@@ -228,6 +234,7 @@ class ReminderSyncEngine: ObservableObject {
         self.reminderService = reminderService
         self.listAppearanceService = listAppearanceService ?? (reminderService as? any ReminderListAppearanceServicing)
         self.recurringTasks = recurringTasks
+        self.ideasStore = ideasStore
         self.listThemes = listThemes ?? .shared
         self.dueDateWriter = dueDateWriter ?? reminderService
         self.reminderDeleter = reminderDeleter ?? reminderService
@@ -290,7 +297,8 @@ class ReminderSyncEngine: ObservableObject {
 
         repeat {
             syncRequested = false
-            outcome = await performSyncPass()
+            outcome = (try? await syncGate.run { [self] in await performSyncPass() })
+                ?? .failed("Reminder synchronization was cancelled.")
             lastSyncOutcome = outcome
         } while syncRequested
 
@@ -337,10 +345,16 @@ class ReminderSyncEngine: ObservableObject {
         do {
             let reminders = try await reminderService.fetchIncompleteReminders()
             let unpreparedRecurringIDs = recurringTasks?.unpreparedReminderIDs ?? []
+            let ideaListID = await refreshIdeaList(&syncErrors)
+            let ideaListIsMissing = ideasStore?.isListMissing == true
+            recoverIdeaMove(in: reminders, &syncErrors)
+            // While the list is missing, the ideas already known stay out of the task lists.
+            let hidden = ideaListID.map { IdeaRules.ideaIDs(in: reminders, listID: $0) }
+                ?? (ideaListIsMissing ? Set(ideas.map(\.id)) : [], [])
             
             var tasks: [TaskItem] = []
             var newTasks: [TaskItem] = []
-            for fetchedReminder in reminders {
+            for fetchedReminder in reminders where !hidden.0.contains(fetchedReminder.id) && !hidden.1.contains(fetchedReminder.id) {
                 let reminder = overlayPendingState(on: fetchedReminder)
                 let reminderID = reminder.id
                 if reminder.isCompleted {
@@ -361,6 +375,10 @@ class ReminderSyncEngine: ObservableObject {
                 let task = mapToTaskItem(reminder)
                 tasks.append(task)
                 
+                // Until the Ideas list is found, a new reminder could be an idea, so don't send it to review.
+                if ideaListIsMissing, !knownReminderIDs.contains(task.id), !hasTaskMetadata(for: task.id) {
+                    continue
+                }
                 if !knownReminderIDs.contains(task.id), !hasTaskMetadata(for: task.id) {
                     knownReminderIDs.insert(task.id)
                     newTasks.append(task)
@@ -379,12 +397,20 @@ class ReminderSyncEngine: ObservableObject {
             let visibleTaskIDs = Set(tasks.map(\.id))
             newTasks.removeAll { !visibleTaskIDs.contains($0.id) }
             allTasks = tasks
+            if !ideaListIsMissing {
+                let latest = reminders.filter { hidden.0.contains($0.id) && !overlayPendingState(on: $0).isCompleted }
+                    .map(Idea.init)
+                if latest != ideas { ideas = latest }
+                // A task moved into Ideas can be reviewed again if it's moved back out.
+                knownReminderIDs.subtract(hidden.0.union(hidden.1))
+            }
             phoneTaskReferences = reminders.reduce(into: [:]) { result, snapshot in
                 if visibleTaskIDs.contains(snapshot.id) { result[snapshot.id] = snapshot.phoneReference }
             }
             if let hierarchyService = reminderService as? any ReminderHierarchyServicing {
                 do {
                     let completed = try await hierarchyService.fetchCompletedHierarchyReminders()
+                        .filter { !IdeaRules.isIdea($0, listID: ideaListID) }
                         .map { mapToTaskItem($0) }.filter(\.isCompleted)
                     let pending = completedHierarchyTasks.filter { task in
                         hasPendingCompletion(task.reminderID) && !completed.contains { $0.id == task.id }
@@ -1210,7 +1236,10 @@ class ReminderSyncEngine: ObservableObject {
         let start = calendar.date(byAdding: .day, value: -8, to: end) ?? Date().addingTimeInterval(-8 * 86400)
         let reminders: [ReminderSnapshot]
         do {
+            // Checking off an idea isn't finishing a task.
+            let ideaListID = ideasStore?.list?.id
             reminders = try await reminderService.fetchCompletedReminders(starting: start, ending: end)
+                .filter { !IdeaRules.isIdea($0, listID: ideaListID) }
         } catch {
             return ["Recently completed tasks could not be refreshed: \(error.localizedDescription)"]
         }
@@ -1404,6 +1433,204 @@ extension ReminderSyncEngine {
             durationMinutes: child.durationMinutes, difficulty: child.difficulty, progress: nil, status: .pending)
         knownReminderIDs.insert(child.id)
         requestSync(reason: .taskMutation)
+    }
+
+    // MARK: Ideas
+
+    struct IdeaChange: Equatable {
+        let idea: Idea
+        let taskID: String
+        let periodID: String
+        fileprivate let createdDetails: Bool
+    }
+
+    enum IdeaAddition: Equatable { case added, needsSetup }
+
+    private func ideaServices() throws -> (IdeasStore, any ReminderIdeasServicing) {
+        guard let ideasStore, let service = reminderService as? any ReminderIdeasServicing else { throw IdeaError.unavailable }
+        return (ideasStore, service)
+    }
+
+    /// Creates the list the first time, unless one with the same name already exists.
+    func addIdea(title: String) async throws -> IdeaAddition {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { throw IdeaError.unavailable }
+        return try await syncGate.run { [self] in try await addIdeaNow(title) }
+    }
+
+    private func addIdeaNow(_ title: String) async throws -> IdeaAddition {
+        let (store, service) = try ideaServices()
+        store.receive(try await service.fetchListCatalog())
+        guard !store.isListMissing else { return .needsSetup }
+        if store.list == nil {
+            guard store.existingLists.isEmpty, let name = store.newListTitle else { return .needsSetup }
+            try store.use(try await service.createList(named: name))
+        }
+        guard let list = store.list else { throw IdeaError.listMissing }
+        let reminder = try await service.createReminder(title: title, dueDate: nil, notes: nil,
+                                                        calendarIdentifier: list.id, hierarchy: nil)
+        ideas = ideas.filter { $0.id != reminder.id } + [Idea(reminder)]
+        return .added
+    }
+
+    /// Uses a list the user chose, or creates one if `listID` is nil.
+    func setUpIdeas(listID: String?) async throws {
+        try await syncGate.run { [self] in try await setUpIdeasNow(listID) }
+        requestSync(reason: .taskMutation)
+    }
+
+    private func setUpIdeasNow(_ listID: String?) async throws {
+        let (store, service) = try ideaServices()
+        store.receive(try await service.fetchListCatalog())
+        if let listID {
+            guard let list = store.existingLists.first(where: { $0.calendarIdentifier == listID }) else {
+                throw ReminderStoreError.listNotFound
+            }
+            try store.use(list)
+        } else {
+            guard let name = store.newListTitle else { throw IdeaError.listMissing }
+            try store.use(try await service.createList(named: name))
+        }
+    }
+
+    /// Moves the idea to a normal list and adds it to a week, without review. If that fails, moves it back.
+    func addIdeaToWeek(_ id: String, periodID: String, listID: String? = nil) async throws -> IdeaChange {
+        let change = try await syncGate.run { [self] in try await addIdeaToWeekNow(id, periodID, listID) }
+        requestSync(reason: .taskMutation)
+        return change
+    }
+
+    private func addIdeaToWeekNow(_ id: String, _ periodID: String, _ listID: String?) async throws -> IdeaChange {
+        let (store, service) = try ideaServices()
+        let (idea, list) = try await currentIdea(id, store, service)
+        let target = listID.map { id in store.targets.first { $0.calendarIdentifier == id } } ?? store.target
+        guard let target else { throw IdeaError.needsList }
+        // Never replace the record of a move that still needs to be finished.
+        guard store.move == nil else { throw IdeaError.moveNotUndone(target.title) }
+        store.begin(.init(reminderID: id, title: idea.title, createdAt: idea.createdAt,
+                          targetListID: target.calendarIdentifier, periodID: periodID))
+        let moved: ReminderSnapshot
+        do { moved = try await service.moveReminder(withID: id, toList: target.calendarIdentifier) }
+        catch { store.endMove(); throw error }
+        let createdDetails: Bool
+        do { createdDetails = try adoptIdea(moved, replacing: id, periodID: periodID) }
+        catch {
+            guard let restored = try? await service.moveReminder(withID: moved.id, toList: list.id) else {
+                throw IdeaError.moveNotUndone(target.title)
+            }
+            store.endMove()
+            ideas = ideas.filter { $0.id != id && $0.id != restored.id } + [Idea(restored)]
+            throw IdeaError.detailsNotSaved
+        }
+        store.endMove()
+        if let listID { store.rememberTarget(listID) }
+        return IdeaChange(idea: idea, taskID: moved.id, periodID: periodID, createdDetails: createdDetails)
+    }
+
+    /// Moves it back to Ideas. If that fails, it stays a task in the same week.
+    @discardableResult
+    func undoIdea(_ change: IdeaChange) async throws -> Idea {
+        let idea = try await syncGate.run { [self] in try await undoIdeaNow(change) }
+        requestSync(reason: .taskMutation)
+        return idea
+    }
+
+    private func undoIdeaNow(_ change: IdeaChange) async throws -> Idea {
+        let (store, service) = try ideaServices()
+        guard allTasks.contains(where: { $0.id == change.taskID }) else { throw IdeaError.unavailable }
+        store.receive(try await service.fetchListCatalog())
+        guard let list = store.list, !store.isListMissing else { throw IdeaError.listMissing }
+        let restored = Idea(try await service.moveReminder(withID: change.taskID, toList: list.id))
+        if change.createdDetails { deleteTaskMetadata(for: change.taskID) }
+        store.forget(change.taskID)
+        allTasks.removeAll { $0.id == change.taskID }
+        knownReminderIDs.remove(change.taskID)
+        ideas = ideas.filter { $0.id != restored.id } + [restored]
+        return restored
+    }
+
+    func deleteIdea(_ id: String) async throws {
+        try await syncGate.run { [self] in
+            let (store, service) = try await ideaServices()
+            _ = try await currentIdea(id, store, service)
+            try await service.deleteReminder(withID: id)
+            await removeDeletedIdea(id)
+        }
+        requestSync(reason: .taskMutation)
+    }
+
+    private func removeDeletedIdea(_ id: String) {
+        ideas.removeAll { $0.id == id }
+        deleteTaskMetadata(for: id)
+    }
+
+    /// Checks Reminders first, because the idea may have been moved or finished on another device.
+    private func currentIdea(_ id: String, _ store: IdeasStore,
+                             _ service: any ReminderIdeasServicing) async throws -> (Idea, IdeasStore.List) {
+        store.receive(try await service.fetchListCatalog())
+        guard let list = store.list, !store.isListMissing else { throw IdeaError.listMissing }
+        guard let reminder = try await service.fetchReminder(withID: id), !reminder.isCompleted,
+              IdeaRules.isIdea(reminder, listID: list.id) else {
+            requestSync(reason: .taskMutation)
+            throw IdeaError.unavailable
+        }
+        return (Idea(reminder), list)
+    }
+
+    /// Turns a moved idea into a task. Existing details are kept if it was a task before.
+    private func adoptIdea(_ reminder: ReminderSnapshot, replacing id: String, periodID: String) throws -> Bool {
+        let createsDetails = try !taskMetadataExists(for: reminder.id)
+        if createsDetails {
+            do {
+                try stageTaskMetadata(for: reminder.id, priority: .medium, category: .mustDo, durationMinutes: 30,
+                                      difficulty: nil, progress: nil, status: .pending)
+                try savePersistenceContext()
+            } catch {
+                persistenceContext.rollback()
+                throw error
+            }
+        }
+        knownReminderIDs.insert(reminder.id)
+        publishPreparedTask(mapToTaskItem(reminder))
+        ideas.removeAll { $0.id == id || $0.id == reminder.id }
+        ideasStore?.skipReview(reminder.id)
+        ideasStore?.choose(reminder.id, periodID)
+        return createsDetails
+    }
+
+    /// Returns the list's ID, or nil if there's no list or it can't be found.
+    private func refreshIdeaList(_ errors: inout [String]) async -> String? {
+        guard let store = ideasStore, store.list != nil,
+              let service = reminderService as? any ReminderIdeasServicing else { return nil }
+        do { store.receive(try await service.fetchListCatalog()) }
+        catch { errors.append("Your Reminders lists could not be refreshed: \(error.localizedDescription)") }
+        guard !store.isListMissing else {
+            errors.append(IdeaError.listMissing.localizedDescription)
+            return nil
+        }
+        return store.list?.id
+    }
+
+    /// Finishes adding an idea if the app quit or couldn't save after moving it.
+    private func recoverIdeaMove(in reminders: [ReminderSnapshot], _ errors: inout [String]) {
+        guard let store = ideasStore, let move = store.move else { return }
+        // Moving can change the ID, so the title, list and creation date can identify it instead.
+        let matches = reminders.filter {
+            $0.listIdentifier == move.targetListID && $0.title == move.title &&
+                abs(($0.creationDate ?? .distantPast).timeIntervalSince(move.createdAt)) < 1
+        }
+        guard let reminder = reminders.first(where: { $0.id == move.reminderID }) ?? (matches.count == 1 ? matches[0] : nil),
+              !IdeaRules.isIdea(reminder, listID: store.list?.id) else {
+            store.endMove()
+            return
+        }
+        do {
+            _ = try adoptIdea(reminder, replacing: move.reminderID, periodID: move.periodID)
+            store.endMove()
+        } catch {
+            knownReminderIDs.insert(reminder.id)
+            errors.append(IdeaError.moveNotUndone(reminder.listName ?? "").localizedDescription)
+        }
     }
 }
 

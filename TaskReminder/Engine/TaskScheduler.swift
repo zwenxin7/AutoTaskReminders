@@ -309,6 +309,15 @@ class TaskScheduler: ObservableObject {
         presentDeferredDailyPlanIfPossible()
     }
 
+    /// For ideas added to a week, which don't need review.
+    func removeFromReview(taskID: String) {
+        guard pendingClassificationTaskIDs.contains(taskID) || newTaskQueue.contains(taskID: taskID) else { return }
+        newTaskQueue.remove(taskID: taskID)
+        pendingClassificationTaskIDs.removeAll { $0 == taskID }
+        classificationSnoozeDeadlines.removeValue(forKey: taskID)
+        persistTaskState()
+    }
+
     private func finishNewTaskClassification(
         taskID: String,
         deferPresentation: Bool = false
@@ -1012,6 +1021,8 @@ class TaskScheduler: ObservableObject {
 
     private func nextEligibleClassificationTask(at now: Date) -> TaskItem? {
         newTaskQueue.tasks.first { task in
+            // It may have been moved to Ideas while waiting for review.
+            !ReminderSyncEngine.shared.ideas.contains { $0.id == task.id } &&
             ReminderSyncEngine.shared.allTasks.first(where: { $0.id == task.id })?.hierarchy?.parentID == nil &&
                 classificationIsEligible(taskID: task.id, at: now)
         }

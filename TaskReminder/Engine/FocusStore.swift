@@ -122,6 +122,25 @@ final class FocusStore: ObservableObject {
         }
     }
 
+    /// Saves a choice right away, even while that week's plan is open. Skipping the plan then keeps it.
+    func choose(_ id: String, inPeriodID periodID: String) {
+        if draft?.period.id == periodID {
+            if let index = draft?.items.firstIndex(where: { $0.id == id }) {
+                draft?.items[index].isOn = true
+                draft?.items[index].isMore = false
+            } else {
+                draft?.items.append(FocusDraft.Item(id: id, reason: "Added", isOn: true))
+            }
+        }
+        var updated = state
+        if updated.choices[periodID]?.contains(id) != true { updated.choices[periodID, default: []].append(id) }
+        updated.leftOut[periodID]?.removeAll { $0 == id }
+        guard updated != state else { return }
+        // An older Undo would also take out this choice.
+        undo = nil
+        save(updated)
+    }
+
     func remove(_ id: String, from period: FocusPeriod) {
         if draft?.period == period {
             if let index = draft?.items.firstIndex(where: { $0.id == id }) { draft?.items[index].isOn = false }
