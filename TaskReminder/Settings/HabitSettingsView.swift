@@ -7,6 +7,7 @@ struct HabitSettingsView: View {
     @State private var habits: [HabitItem] = []
     @State private var showAddHabit = false
     @State private var editingHabit: HabitItem? = nil
+    @State private var saveError: String?
     
     var body: some View {
         Group {
@@ -47,32 +48,42 @@ struct HabitSettingsView: View {
                             Image(systemName: "pencil").font(.caption)
                         }
                         .buttonStyle(.plain)
+                        .disabled(showAddHabit)
+                        .help(showAddHabit ? "Save or cancel the open habit first" : "Edit habit")
+                        .accessibilityLabel("Edit \(habit.name)")
+                        .accessibilityIdentifier("settings-habit-edit-\(habit.id.uuidString)")
                         
                         Button(action: { deleteHabit(habit) }) {
                             Image(systemName: "trash").font(.caption)
                                 .foregroundColor(.red)
                         }
                         .buttonStyle(.plain)
+                        .disabled(showAddHabit && editingHabit?.id == habit.id)
+                        .accessibilityLabel("Delete \(habit.name)")
                     }
                     .padding(.vertical, 4)
                 }
                 
-                Button("+ Add New Habit") {
-                    editingHabit = nil
-                    showAddHabit = true
-                }
-                .buttonStyle(PrimaryButtonStyle(color: .primaryGreen))
-                .accessibilityIdentifier("settings-habit-add")
-
-                if showAddHabit {
+                // The form keeps its own draft, so it must close before another habit opens.
+                if !showAddHabit {
+                    Button("+ Add New Habit") {
+                        editingHabit = nil
+                        showAddHabit = true
+                    }
+                    .buttonStyle(PrimaryButtonStyle(color: .primaryGreen))
+                    .accessibilityIdentifier("settings-habit-add")
+                } else {
                     HabitFormView(habit: editingHabit, onSave: { habit in
-                        saveHabit(habit)
-                        showAddHabit = false
-                        editingHabit = nil
-                    }, onCancel: {
-                        showAddHabit = false
-                        editingHabit = nil
-                    }, embedded: embedded)
+                        guard HabitScheduler.shared.saveDetails(of: habit, isNew: editingHabit == nil) else {
+                            saveError = "The habit couldn't be saved. It may have been deleted."
+                            return
+                        }
+                        closeForm()
+                        loadHabits()
+                    }, onCancel: closeForm, embedded: embedded)
+                    if let saveError {
+                        Text(saveError).captionStyle().foregroundColor(.primaryRed)
+                    }
                 }
                 
                 Divider()
@@ -96,6 +107,12 @@ struct HabitSettingsView: View {
         }
     }
     
+    private func closeForm() {
+        showAddHabit = false
+        editingHabit = nil
+        saveError = nil
+    }
+
     func timeString(_ minutes: Int) -> String {
         String(format: "%02d:%02d", minutes / 60, minutes % 60)
     }
@@ -107,43 +124,6 @@ struct HabitSettingsView: View {
         if let results = try? context.fetch(request) {
             habits = results.compactMap { habitEntityToItem($0) }
         }
-    }
-    
-    func saveHabit(_ item: HabitItem) {
-        let context = CoreDataStack.shared.viewContext
-        let request = NSFetchRequest<NSManagedObject>(entityName: "HabitEntity")
-        request.predicate = NSPredicate(format: "id == %@", item.id as CVarArg)
-        request.fetchLimit = 1
-        
-        let entity: NSManagedObject
-        if let existing = try? context.fetch(request).first {
-            entity = existing
-        } else {
-            let desc = NSEntityDescription.entity(forEntityName: "HabitEntity", in: context)!
-            entity = NSManagedObject(entity: desc, insertInto: context)
-            entity.setValue(item.id, forKey: "id")
-            entity.setValue(Date(), forKey: "createdAt")
-        }
-        
-        entity.setValue(item.name, forKey: "name")
-        entity.setValue(item.category.rawValue, forKey: "categoryRaw")
-        if let freqData = try? JSONEncoder().encode(item.frequency) {
-            entity.setValue(freqData, forKey: "frequencyData")
-        }
-        entity.setValue(item.preferredTimeStartMinutes, forKey: "preferredTimeStartMinutes")
-        entity.setValue(item.preferredTimeEndMinutes, forKey: "preferredTimeEndMinutes")
-        entity.setValue(item.durationMinutes, forKey: "durationMinutes")
-        entity.setValue(item.currentStreak, forKey: "currentStreak")
-        entity.setValue(item.longestStreak, forKey: "longestStreak")
-        entity.setValue(item.totalCompletions, forKey: "totalCompletions")
-        entity.setValue(item.lastCompletedDate, forKey: "lastCompletedDate")
-        if let compData = try? JSONEncoder().encode(item.completions) {
-            entity.setValue(compData, forKey: "completions")
-        }
-        entity.setValue(item.isArchived, forKey: "isArchived")
-        
-        guard CoreDataStack.shared.saveContextReportingFailure() else { return }
-        loadHabits()
     }
     
     func deleteHabit(_ item: HabitItem) {

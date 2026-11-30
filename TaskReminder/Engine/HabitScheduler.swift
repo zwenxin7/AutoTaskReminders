@@ -14,17 +14,23 @@ class HabitScheduler: ObservableObject {
     private let stateMode: SchedulerStateExecutionMode
     private let nowProvider: NowProvider
     private let calendar: Calendar
+    private let coreDataStack: CoreDataStack
+    private let celebrate: () -> Void
 
     init(
         stateStore: SchedulerStateStoring = UserDefaultsSchedulerStateStore.shared,
         stateMode: SchedulerStateExecutionMode = ReliabilityFeatureFlags.shared.schedulerStateMode,
         nowProvider: @escaping NowProvider = { Date() },
-        calendar: Calendar = .autoupdatingCurrent
+        calendar: Calendar = .autoupdatingCurrent,
+        coreDataStack: CoreDataStack = .shared,
+        celebrate: @escaping () -> Void = { AlertWindowController.shared.showCelebration(after: 0.25) }
     ) {
         self.stateStore = stateStore
         self.stateMode = stateMode
         self.nowProvider = nowProvider
         self.calendar = calendar
+        self.coreDataStack = coreDataStack
+        self.celebrate = celebrate
         self.dailyStateDate = nowProvider()
 
         if stateMode == .restore {
@@ -98,11 +104,17 @@ class HabitScheduler: ObservableObject {
         persistHabitState()
     }
     
+    /// Uses the saved habit, not the copy a popup or timer opened with, and saves only progress.
     @discardableResult
-    func completeHabit(_ habit: HabitItem) -> Bool {
-        var updatedHabit = habit
+    func completeHabit(id: UUID) -> Bool {
+        guard let habit = fetchAllActiveHabits().first(where: { $0.id == id }) else {
+            return false
+        }
         let today = nowProvider()
         let cal = calendar
+        // The popup and the timer can both report the same day's completion.
+        if let last = habit.lastCompletedDate, cal.isDate(last, inSameDayAs: today) { return true }
+        var updatedHabit = habit
         updatedHabit.completions.append(today)
         updatedHabit.totalCompletions += 1
         updatedHabit.lastCompletedDate = today
@@ -112,19 +124,41 @@ class HabitScheduler: ObservableObject {
             else if days > 1 { updatedHabit.currentStreak = 1 }
         } else { updatedHabit.currentStreak = 1 }
         updatedHabit.longestStreak = max(updatedHabit.longestStreak, updatedHabit.currentStreak)
-        guard saveHabit(updatedHabit) else { return false }
-        AlertWindowController.shared.showCelebration(after: 0.25)
+        guard saveProgress(of: updatedHabit) else { return false }
+        celebrate()
         return true
     }
-    
-    @discardableResult
-    func completeHabit(id: UUID) -> Bool {
-        guard let habit = fetchAllActiveHabits().first(where: { $0.id == id }) else {
+
+    /// Saves only what the form edits, so an open form can't undo a newer completion.
+    /// Returns false, without adding it again, if a habit being edited has since been deleted.
+    func saveDetails(of item: HabitItem, isNew: Bool) -> Bool {
+        do {
+            let entity: NSManagedObject
+            if isNew {
+                entity = NSEntityDescription.insertNewObject(
+                    forEntityName: "HabitEntity", into: coreDataStack.viewContext
+                )
+                entity.setValue(item.id, forKey: "id")
+                entity.setValue(item.createdAt, forKey: "createdAt")
+            } else {
+                guard let existing = try habitEntity(id: item.id) else { return false }
+                entity = existing
+            }
+            let frequency = try JSONEncoder().encode(item.frequency)
+            entity.setValue(item.name, forKey: "name")
+            entity.setValue(item.category.rawValue, forKey: "categoryRaw")
+            entity.setValue(frequency, forKey: "frequencyData")
+            entity.setValue(item.preferredTimeStartMinutes, forKey: "preferredTimeStartMinutes")
+            entity.setValue(item.preferredTimeEndMinutes, forKey: "preferredTimeEndMinutes")
+            entity.setValue(item.durationMinutes, forKey: "durationMinutes")
+            return coreDataStack.saveContextReportingFailure()
+        } catch {
+            coreDataStack.viewContext.rollback()
+            RuntimeStorageFailureReporter.report(error)
             return false
         }
-        return completeHabit(habit)
     }
-    
+
     func clearDailyState() {
         habitSkippedToday.removeAll()
         dailyStateDate = nowProvider()
@@ -136,12 +170,12 @@ class HabitScheduler: ObservableObject {
             for: habit,
             onStart: { [weak self] h in self?.startHabit(h) },
             onSkip: { [weak self] h in self?.skipHabitToday(h) },
-            onComplete: { [weak self] h in _ = self?.completeHabit(h) }
+            onComplete: { [weak self] h in _ = self?.completeHabit(id: h.id) }
         )
     }
     
     private func fetchAllActiveHabits() -> [HabitItem] {
-        let ctx = CoreDataStack.shared.viewContext
+        let ctx = coreDataStack.viewContext
         let req = NSFetchRequest<NSManagedObject>(entityName: "HabitEntity")
         req.predicate = NSPredicate(format: "isArchived == NO")
         guard let results = try? ctx.fetch(req) else { return [] }
@@ -169,43 +203,28 @@ class HabitScheduler: ObservableObject {
         }
     }
     
-    @discardableResult
-    private func saveHabit(_ item: HabitItem) -> Bool {
-        let ctx = CoreDataStack.shared.viewContext
+    private func habitEntity(id: UUID) throws -> NSManagedObject? {
         let req = NSFetchRequest<NSManagedObject>(entityName: "HabitEntity")
-        req.predicate = NSPredicate(format: "id == %@", item.id as CVarArg)
+        req.predicate = NSPredicate(format: "id == %@", id as CVarArg)
         req.fetchLimit = 1
-        let entity: NSManagedObject
+        return try coreDataStack.viewContext.fetch(req).first
+    }
+
+    private func saveProgress(of item: HabitItem) -> Bool {
         do {
-            if let existing = try ctx.fetch(req).first {
-                entity = existing
-            } else {
-                guard let desc = NSEntityDescription.entity(
-                    forEntityName: "HabitEntity",
-                    in: ctx
-                ) else { return false }
-                entity = NSManagedObject(entity: desc, insertInto: ctx)
-                entity.setValue(item.id, forKey: "id")
-                entity.setValue(Date(), forKey: "createdAt")
-            }
+            guard let entity = try habitEntity(id: item.id) else { return false }
+            let completions = try JSONEncoder().encode(item.completions)
+            entity.setValue(item.currentStreak, forKey: "currentStreak")
+            entity.setValue(item.longestStreak, forKey: "longestStreak")
+            entity.setValue(item.totalCompletions, forKey: "totalCompletions")
+            entity.setValue(item.lastCompletedDate, forKey: "lastCompletedDate")
+            entity.setValue(completions, forKey: "completions")
+            return coreDataStack.saveContextReportingFailure()
         } catch {
-            ctx.rollback()
+            coreDataStack.viewContext.rollback()
             RuntimeStorageFailureReporter.report(error)
             return false
         }
-        entity.setValue(item.name, forKey: "name")
-        entity.setValue(item.category.rawValue, forKey: "categoryRaw")
-        if let fd = try? JSONEncoder().encode(item.frequency) { entity.setValue(fd, forKey: "frequencyData") }
-        entity.setValue(item.preferredTimeStartMinutes, forKey: "preferredTimeStartMinutes")
-        entity.setValue(item.preferredTimeEndMinutes, forKey: "preferredTimeEndMinutes")
-        entity.setValue(item.durationMinutes, forKey: "durationMinutes")
-        entity.setValue(item.currentStreak, forKey: "currentStreak")
-        entity.setValue(item.longestStreak, forKey: "longestStreak")
-        entity.setValue(item.totalCompletions, forKey: "totalCompletions")
-        entity.setValue(item.lastCompletedDate, forKey: "lastCompletedDate")
-        if let cd = try? JSONEncoder().encode(item.completions) { entity.setValue(cd, forKey: "completions") }
-        entity.setValue(item.isArchived, forKey: "isArchived")
-        return CoreDataStack.shared.saveContextReportingFailure()
     }
 
     private func restorePersistedHabitState() {
