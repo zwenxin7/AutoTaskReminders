@@ -63,10 +63,23 @@ textarea{width:100%;min-height:56px;resize:vertical;border:1px solid var(--muted
 .cal .now{grid-column:1/-1;border:1px solid var(--blue-line);border-radius:9px}
 .now .grow{flex:1 1 220px}.now .name{font-size:16px;font-weight:600}.clock{font-size:22px;font-weight:300;font-variant-numeric:tabular-nums}
 .end{display:flex;gap:9px;align-items:center;flex:1 1 240px}.end input{flex:1;min-width:90px;accent-color:var(--blue)}output{min-width:4ch;text-align:right;font-variant-numeric:tabular-nums}
-.banner{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px 14px;padding:12px 13px;background:var(--inset);border-bottom:1px solid var(--rule)}
-.banner h3{font-size:15px}.body-pad{padding:0 13px 6px}.period{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 8px;padding:8px 0 2px}
+.body-pad{padding:0 13px 6px}.period{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 8px;padding:8px 0 2px}
 .row{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:9px;align-items:center;min-height:46px;padding:6px 0}
 .list>*+*{border-top:1px solid var(--rule)}
+.plan-head h2{font-size:16px}.plan-list{padding-top:2px}
+.choice{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:10px;align-items:center;min-height:38px;padding:5px 0}
+label.choice{cursor:pointer}label.choice:hover{background:var(--inset)}.choice:has(input:not(:checked)) .name{color:var(--muted);font-weight:400}
+/* Round and blue, so choosing a task doesn't look like marking it done. */
+.choice input{appearance:none;width:18px;height:18px;border:1.5px solid var(--muted);border-radius:50%;display:grid;place-items:center;cursor:pointer}
+.choice input:checked{background:var(--blue);border-color:var(--blue)}
+.choice input:checked::after{content:"";width:8px;height:4px;border:solid var(--on-blue);border-width:0 0 2px 2px;transform:translateY(-1px) rotate(-45deg)}
+.choice svg{display:block;color:var(--muted)}
+/* Extra actions replace the details on hover or keyboard focus. Nothing moves. */
+.task-row{display:grid;grid-template-columns:18px minmax(0,1fr) auto 27px;gap:10px;align-items:center;min-height:40px;padding:5px 0}
+.swap{display:grid;justify-items:end;align-items:center}.swap>*{grid-area:1/1}.swap>.acts{opacity:0;flex-wrap:nowrap}
+.task-row:hover .swap>.acts,.task-row:focus-within .swap>.acts{opacity:1}.task-row:hover .swap.has-acts>.meta,.task-row:focus-within .swap.has-acts>.meta{visibility:hidden}
+.task-row svg{display:block;margin:auto}.task-row>svg{color:var(--muted)}
+@media (hover:none){.swap{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px}.swap>.acts{opacity:1}.task-row:focus-within .swap.has-acts>.meta{visibility:visible}}
 .next{margin:0 0 8px 25px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 10px;padding:6px 8px 6px 11px;background:var(--inset);border-left:2px solid var(--blue-line);border-radius:0 5px 5px 0}
 .sub{border-top:1px solid var(--rule);padding:9px 0 3px}.sub h3{font-size:12px;font-weight:650;color:var(--muted)}
 .offer{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 10px;padding:7px 0}
@@ -96,7 +109,8 @@ dialog::backdrop{background:rgba(20,26,38,.35)}.dialog-body{padding:12px 13px;di
 .pick{width:100%;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px;border:0;border-radius:6px;background:none;text-align:left}.pick:hover:not(:disabled){background:var(--hover)}.pick .meta{display:block}
 @media (max-width:820px){.dash,.cal{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:560px){.board{grid-template-columns:minmax(0,1fr)}.main{padding:10px}.toolbar{grid-template-columns:1fr auto}.toolbar .meta{display:none}
-  .row{grid-template-columns:16px minmax(0,1fr)}.row>.acts{grid-column:2}.next{margin-left:0}}
+  .row{grid-template-columns:16px minmax(0,1fr)}.row>.acts{grid-column:2}.next{margin-left:0}.choice{grid-template-columns:18px minmax(0,1fr)}.choice>.meta{grid-column:2;margin-top:-8px}
+  .task-row{grid-template-columns:18px minmax(0,1fr) 27px}.task-row>.swap{grid-column:2;grid-row:2;justify-items:start;margin-top:-6px}.task-row>.icon{grid-column:3;grid-row:1}}
 </style>
 
 <div class="page">
@@ -120,7 +134,7 @@ dialog::backdrop{background:rgba(20,26,38,.35)}.dialog-body{padding:12px 13px;di
 <script>
 const DAY = 1440, BASE = new Date(2026, 10, 30); // Day 0 is Monday, November 30.
 const USUAL = 180, FREE_LATERS = 3, REAL_WORK = 5, OPEN = 8 * 60, CLOSE = 21 * 60, LATER_FROM = 9 * 60;
-const PERIODS = [[10 * 60, 12 * 60], [15 * 60, 17 * 60]], STORE = 'taskreminder-focus-plan-v1';
+const PERIODS = [[10 * 60, 12 * 60], [15 * 60, 17 * 60]], STORE = 'taskreminder-focus-plan-v2';
 const at = (day, h, m = 0) => day * DAY + h * 60 + m;
 const clone = value => JSON.parse(JSON.stringify(value));
 const escape = v => String(v).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
@@ -146,11 +160,11 @@ const base = () => ({
   // Focus saves only task IDs, by day or by the Monday that starts each week.
   days: {0: ['labor'], 1: []}, weeks: {'-7': ['resume'], 0: ['proposal']}, longTerm: {0: ['gre'], 7: ['gre']},
   blocks: usualBlocks(), hidden: {}, used: {}, focused: {1: 0}, now: at(1, 9, 30), availability: true,
-  popup: null, session: null, ending: null, planning: null, page: 'dashboard', period: 'week', calDay: 1, editing: null, expanded: {}, log: [], nextID: 10
+  popup: null, session: null, ending: null, planning: null, draft: null, page: 'dashboard', period: 'week', calDay: 1, editing: null, expanded: {}, log: [], nextID: 10
 });
 const SCENES = {
-  plan: {name: 'Plan the day', make: s => { s.now = at(1, 8); s.planning = 'today'; s.period = 'today'; },
-    about: 'Focus opens once each morning. Your weekly priorities come first, followed by unfinished tasks, today’s sessions and urgent tasks without a plan. Add a step from This Week, then click Done.'},
+  plan: {name: 'Plan the day', make: s => { s.now = at(1, 8); s.planning = 'today'; },
+    about: 'Focus opens once each morning with a suggested plan that fits your usual focus time. Click a row to change it, then click Use this plan. Nothing is saved until then.'},
   day: {name: 'Planned day', make: s => { s.days[1] = ['question', 'labor']; s.hidden['day:1:books'] = s.hidden['day:1:reflection'] = true; },
     about: 'Today has two tasks without a set time and one 2 PM session. Skip to the next event and watch the log: you get at most one suggestion in each Availability period, and only for tasks in Today.'},
   full: {name: 'Too much today', make: s => { s.days[1] = ['proposal', 'labor', 'slides', 'reflection']; s.period = 'today'; s.hidden['day:1:books'] = true; },
@@ -163,7 +177,7 @@ const SCENES = {
     s.now = at(6, 17); s.calDay = 6; s.weeks[0] = ['proposal', 'resume']; s.days = {5: ['papers']}; s.focused = {6: 0};
     for (const id of ['question', 'econ', 'reflection', 'books']) Object.assign(s.tasks[id], {done: true, progress: 100});
     s.blocks = [block('b4', 'gre', at(9, 16), 60)];
-  }, about: 'It’s Sunday. Choose Plan next week, add your priorities, then go to next Monday. They become This Week, and you choose what else to carry over.'}
+  }, about: 'It’s Sunday. Click Plan next week, change anything you like, then save. Go to next Monday: those choices become This Week, and the app goes straight to planning your day.'}
 };
 
 let s, about = '', undo = null, message = '', dialogInfo = null, focusNext = null, ticker, dragging = null;
@@ -268,14 +282,17 @@ function show(type, t, b = null) {
   usePeriod(); // Any reminder uses this period's one suggestion.
   s.log.push({at: s.now, type, title: t.title});
 }
+function updateSessions() {
+  // Work that started early counts for the session too.
+  for (const b of s.blocks) if (live(b) && b.start <= s.now && s.session?.task === b.task) b.state = 'started';
+  for (const b of s.blocks) if (b.state === 'planned' && ends(b) <= s.now && !T(b.task).done) b.state = 'missed';
+}
 function remind() {
   if (s.popup) {
     const b = s.blocks.find(x => x.id === s.popup.block);
     if (T(s.popup.task).done || (s.popup.type === 'planned' && (!b || !live(b)))) closePopup();
   }
-  // Work that started early counts for the session too.
-  for (const b of s.blocks) if (live(b) && b.start <= s.now && s.session?.task === b.task) b.state = 'started';
-  for (const b of s.blocks) if (b.state === 'planned' && ends(b) <= s.now && !T(b.task).done) b.state = 'missed';
+  updateSessions();
   const due = s.blocks.find(b => live(b) && b.start <= s.now && !(b.snooze > s.now) && (!b.reminded || b.snooze) && s.session?.task !== b.task);
   if (due && s.popup?.type !== 'planned') { closePopup(); return show('planned', T(due.task), due); }
   if (s.popup || s.session || s.ending || s.planning || activeBlock()) return;
@@ -321,11 +338,13 @@ function advance(time) {
     s.ending = null; closePopup();
   }
   s.now = time;
+  updateSessions(); // Find missed sessions before building the morning plan.
   if (today() !== from) {
     s.log = []; s.editing = null; s.page = 'dashboard'; s.calDay = today(); s.focused[today()] ||= 0;
-    s.planning = weekOf(today()) !== weekOf(from) ? 'week' : 'today';
-    s.period = s.planning;
     for (const t of Object.values(s.tasks)) if (t.snooze && t.snooze < today() * DAY) t.snooze = null;
+    // If the week is already planned and nothing is left to decide, go straight to Today.
+    const key = weekOf(today()), newWeek = key !== weekOf(from);
+    if (newWeek && (!focusWeek(key).length || carryover('week', key).length)) openPlan('week', true); else openPlan('today');
   }
   remind();
 }
@@ -363,6 +382,60 @@ function urgent() {
     !s.blocks.some(b => live(b) && isFamily(b.task, t) && (isLate(t) || ends(b) <= deadline(t)))).sort((a, b) => deadline(a) - deadline(b));
 }
 
+/* One draft for Today, This Week or next week. It changes nothing until the user confirms it. */
+const planPlace = kind => kind === 'today' ? ['day', today()] : ['week', weekOf(today()) + (kind === 'next' ? 7 : 0)];
+const inDraft = (kind, key) => { if (!s.planning) return false; const place = planPlace(s.planning); return place[0] === kind && place[1] === +key; };
+const picks = () => s.draft.items.filter(x => x.on && !T(x.id).done).map(x => x.id);
+function todayDraft() {
+  const day = today(), items = [];
+  const dueSoon = t => deadline(t) < (day + 2) * DAY;
+  // If a task is there for several reasons, show it once. Its due date is the most useful reason.
+  const put = (id, why, group) => {
+    const same = items.find(x => x.id === id || T(x.id).parent === id || T(id).parent === x.id);
+    if (same) { if (dueSoon(T(id)) && same.group !== 'chosen') { same.due = id; } return; }
+    items.push({id, why, group, due: dueSoon(T(id)) ? id : null});
+  };
+  for (const id of focusDay(day)) if (!T(id).done) put(id, 'Already in Today', 'chosen');
+  const key = weekOf(day), week = [...new Set([...focusWeek(key), ...(s.longTerm[key] || [])])].map(T).filter(t => !t.done);
+  for (const t of week) {
+    const sessions = sessionsFor(t), target = startable(t);
+    if (sessions.some(b => Math.floor(b.start / DAY) === day)) continue; // Already under today's sessions.
+    put(target.id, target === t ? (focusWeek(key).includes(t.id) ? 'This Week' : 'Long-term goal') : t.title, sessions.some(b => weekOf(Math.floor(b.start / DAY)) === key) ? 'later' : 'week');
+  }
+  for (const x of carryover('day', day)) put(x.id, x.label, 'carry');
+  for (const t of urgent()) put(t.id, '', 'due');
+
+  // Include work that can't wait and one weekly priority. Add the rest only if it fits.
+  let total = load(day);
+  const choose = x => { x.on = true; if (x.group !== 'chosen') total += size(T(x.id)); };
+  for (const x of items) if (x.group === 'chosen' || (x.due && T(x.due).day === day)) choose(x);
+  const first = items.find(x => x.group === 'week');
+  if (first && !first.on && !items.some(x => x.on && x.group === 'week')) choose(first);
+  for (const x of items) if (!x.on && x.group !== 'later' && total + size(T(x.id)) <= USUAL) choose(x);
+  // Never hide late work or work due soon.
+  return items.map(x => ({id: x.id, why: x.why, due: x.due, on: !!x.on, more: !x.on && !x.due}));
+}
+function weekDraft(kind) {
+  const key = planPlace(kind)[1];
+  return [...focusWeek(key).filter(id => !T(id).done).map(id => ({id, why: 'Already chosen', on: true})),
+    ...carryover('week', key).map(x => ({id: x.id, why: x.label, on: true}))];
+}
+function openPlan(kind, chain = false) {
+  Object.assign(s, {planning: kind, page: 'dashboard', period: kind === 'today' ? 'today' : 'week', editing: null});
+  s.draft = {items: kind === 'today' ? todayDraft() : weekDraft(kind), more: false, chain};
+}
+function closePlan() { s.planning = null; s.draft = null; }
+function draftLoad() {
+  const day = today(), saved = s.days[day];
+  s.days[day] = picks(); const total = load(day);
+  if (saved) s.days[day] = saved; else delete s.days[day];
+  return total;
+}
+function addToDraft(id) {
+  const x = s.draft.items.find(x => x.id === id);
+  if (x) Object.assign(x, {on: true, more: false}); else s.draft.items.push({id, why: 'Added', on: true});
+}
+
 /* Views */
 const btn = (act, label, id = '', cls = '', more = '') => `<button class="btn ${cls}" data-act="${act}" ${id ? `data-id="${id}"` : ''} ${more}>${label}</button>`;
 const aria = text => `aria-label="${escape(text)}"`;
@@ -370,7 +443,7 @@ const PLAY = '<svg viewBox="0 0 12 14" aria-hidden="true"><path d="M2 1.5v11l9-5
 const CHEVRON = '<svg width="10" height="6" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
 
 function nowLine() {
-  if (s.planning) return '';
+  if (s.planning && s.page === 'dashboard' && !s.session && !s.ending) return '';
   const wrap = (label, name, meta, acts = '') => `<section class="now" id="now" aria-label="Now"><div class="grow"><p class="meta">${label}</p><p class="name" id="now-title" tabindex="-1">${name}</p>${meta ? `<p class="meta">${meta}</p>` : ''}</div>${acts}</section>`;
   if (s.ending) return wrap('Session finished', escape(T(s.ending.task).title), '', `<label class="end">How much is done?<input type="range" min="0" max="100" step="5" value="${s.ending.progress}" data-end aria-label="Progress"><output>${s.ending.progress}%</output></label>${btn('finish', 'Save', '', 'primary')}`);
   if (s.session) {
@@ -380,7 +453,6 @@ function nowLine() {
   }
   const due = dueBlock();
   if (due) { const t = T(due.task); return wrap(`Planned now · ${range(due)}`, escape(startable(t).title), context(startable(t)), btn('start', 'Start', t.id, 'primary', `data-block="${due.id}"`)); }
-  if (s.page === 'dashboard' && s.period === 'next') return '';
   const upcoming = blocksOn(today()).find(b => live(b) && b.start > s.now), first = candidate();
   if (first) { const t = startable(first); return wrap('First in Today', escape(t.title), facts([context(t), minutes(size(t)), upcoming && `Next session ${clock(upcoming.start)}`]), btn('start', 'Start', first.id, 'primary')); }
   if (upcoming) return wrap('Now', `Free until ${clock(upcoming.start)}`, `Next: ${escape(T(upcoming.task).title)}`, focusDay(today()).length ? '' : btn('plan-today', 'Plan today'));
@@ -388,22 +460,34 @@ function nowLine() {
   if (chosen.length) return wrap('Now', chosen.every(t => t.done) ? 'Everything in Today is done' : 'Nothing else planned today', chosen.every(t => t.done) ? 'You can stop here or add something else.' : 'Your remaining tasks are set for later.');
   return wrap('Now', 'Nothing chosen for today', 'The app won’t suggest tasks until you choose some.', btn('plan-today', 'Plan today'));
 }
-function banner() {
-  if (!s.planning) return '';
-  const week = s.planning === 'week';
-  return `<div class="banner" id="planning"><div><h3 id="planning-title" tabindex="-1">${week ? 'Start with this week' : 'Plan your day'}</h3>
-    <p class="meta">${week ? 'Choose what you want to move forward, then plan today.' : 'Choose what you can realistically do. Everything else can wait.'}</p></div>
-    ${week ? btn('next-plan', 'Next: Today', '', 'tint') : btn('done-plan', 'Done', '', 'tint')}</div>`;
+const CLOCK = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 4.5V8l2.4 1.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
+const GOAL = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="8" r="2.2" fill="currentColor"/></svg>';
+function planView() {
+  const kind = s.planning, [place, key] = planPlace(kind), d = s.draft, items = d.items.filter(x => !T(x.id).done), isToday = kind === 'today';
+  const choice = x => { const t = T(x.id);
+    return `<label class="choice"><input type="checkbox" data-pick="${x.id}" ${x.on ? 'checked' : ''} ${aria(`${t.title}, ${isToday ? 'do today' : kind === 'next' ? 'focus on next week' : 'focus on this week'}`)}>
+      <span class="name">${escape(t.title)}</span><span class="meta">${facts([x.due && x.why !== 'Already in Today' ? dueText(T(x.due)) : escape(x.why), isToday ? minutes(size(t)) : progress(t)])}</span></label>`; };
+  const fixed = isToday ? blocksOn(key).filter(b => live(b) && !items.some(x => x.on && related(b.task, T(x.id)))).map(b => [T(b.task).title, `${clock(b.start)} · ${minutes(b.len)}`])
+    : (s.longTerm[key] || []).filter(id => !T(id).done && !items.some(x => x.id === id)).map(id => [T(id).title, 'Long-term goal']);
+  const shown = items.filter(x => !x.more), more = items.filter(x => x.more), total = isToday ? draftLoad() : 0, over = total > USUAL;
+  const summary = isToday ? `<p class="${over ? 'warn' : 'meta'}" id="total">${minutes(total)} of your usual ${minutes(USUAL)}${over ? '. Unselect what can wait.' : ''}</p>` : `<p class="meta">${weekRange(key)}</p>`;
+  return `<div class="head plan-head"><div><h2 id="planning-title" tabindex="-1">${isToday ? 'Plan your day' : kind === 'next' ? 'Plan next week' : 'Plan this week'}</h2>${summary}</div>
+      <div class="acts">${btn('skip-plan', kind === 'next' ? 'Cancel' : 'Skip', '', 'plain')}${btn('use-plan', isToday ? 'Use this plan' : d.chain ? 'Next' : 'Save', '', s.session || s.ending ? 'tint' : 'primary')}</div></div>
+    <div class="body-pad plan-list"><div class="list" id="plan-list">${shown.map(choice).join('')}
+      ${fixed.map(([name, why]) => `<div class="choice fixed">${isToday ? CLOCK : GOAL}<span class="name">${escape(name)}</span><span class="meta">${why}</span></div>`).join('')}
+      ${d.more ? more.map(choice).join('') : ''}</div>${shown.length || fixed.length ? '' : `<p class="empty">Add what matters ${isToday ? 'today' : kind === 'next' ? 'next week' : 'this week'}.</p>`}
+      <div class="period">${btn('pick', '+ Add task', '', 'plain', `data-kind="${place}" data-key="${key}"`)}${more.length ? btn('more-plan', d.more ? 'Show less' : `${more.length} more`, '', 'plain', `aria-expanded="${d.more}"`) : ''}</div></div>`;
 }
 const plannedText = t => { const list = sessionsFor(t); return list.length ? `<span class="planned">Planned ${when(list[0].start)}${list.length > 1 ? ` +${list.length - 1}` : ''}</span>` : t.snooze > s.now ? `<span class="planned">Back at ${clock(t.snooze)}</span>` : ''; };
 function todayRow(id, index) {
-  const t = T(id), step = nextStep(t), active = s.session && related(s.session.task, t);
-  return `<div class="row" data-row="${id}">${check(t)}<div class="grow">${title(t)}<div class="meta">${facts([context(t), dueText(t), progress(t), t.done ? '' : minutes(size(t)), plannedText(t)])}</div>
-      ${step ? `<div class="meta">Next: ${escape(step.title)}</div>` : ''}</div>
-    <div class="acts">${t.done ? '' : `${btn('schedule', 'Schedule', startable(t).id, '', aria(`Schedule ${startable(t).title}`))}
-      ${active ? '<span class="meta">In session</span>' : `<button class="icon" data-act="start" data-id="${id}" ${aria(`Start ${startable(t).title}`)} title="Start">${PLAY}</button>`}
-      ${index ? `<button class="icon" data-act="first" data-id="${id}" ${aria(`Move ${t.title} to the top`)} title="Move to top">↑</button>` : ''}`}
-      ${remove(t, 'day', today(), 'Today')}</div></div>`;
+  const t = T(id), step = nextStep(t), target = step || t, active = s.session && related(s.session.task, t);
+  const reason = plannedText(t) || (deadline(t) < (today() + 2) * DAY ? dueText(t) : t.parent ? escape(T(t.parent).title) : step ? `Next: ${escape(step.title)}` : '');
+  return `<div class="task-row" data-row="${id}">${check(t)}${title(t)}
+    <div class="swap has-acts"><span class="meta">${t.done ? 'Done' : facts([reason, progress(t), minutes(size(t))])}</span><div class="acts">
+      ${t.done ? '' : btn('schedule', 'Schedule', target.id, '', aria(`Schedule ${target.title}`))}
+      ${index && !t.done ? `<button class="icon" data-act="first" data-id="${id}" ${aria(`Move ${t.title} to the top`)} title="Move to top">↑</button>` : ''}
+      ${remove(t, 'day', today(), 'Today')}</div></div>
+    ${t.done ? '' : active ? `<span class="meta" title="In session" ${aria('In session')}>●</span>` : `<button class="icon" data-act="start" data-id="${id}" ${aria(`Start ${target.title}`)} title="Start">${PLAY}</button>`}</div>`;
 }
 const remove = (t, kind, key, name) => `<button class="icon" data-act="remove" data-id="${t.id}" data-kind="${kind}" data-key="${key}" ${aria(`Remove ${t.title} from ${name}`)} title="Remove from ${name}">×</button>`;
 function weekRow(id, key) {
@@ -414,42 +498,26 @@ function weekRow(id, key) {
       <div class="acts">${step ? '' : add}${goal ? '' : remove(t, 'week', key, current ? 'This Week' : 'next week')}</div></div>
     ${step && !t.done ? `<div class="next"><div class="grow"><span class="meta">Next step · ${minutes(step.dur)}</span><div class="name">${escape(step.title)}</div></div>${add}</div>` : ''}</div>`;
 }
-// Show weekly priorities before carryover and urgent work, so they aren't crowded out.
-function fromWeek() {
-  const day = today(), ids = focusDay(day), offered = carryover('day', day).map(x => x.id), key = weekOf(day);
-  const items = [...new Set([...focusWeek(key), ...(s.longTerm[key] || [])])].map(T).filter(t => !t.done).map(t => ({t, target: startable(t)}))
-    .filter(({t, target}) => ![t.id, target.id].some(id => ids.includes(id) || offered.includes(id)) && !blocksOn(day).some(b => live(b) && related(b.task, t)));
-  return s.planning && items.length ? `<div class="sub" id="from-week"><h3>From This Week</h3><div class="list">${items.map(({t, target}) => `<div class="offer"><div class="grow"><div class="name">${escape(target.title)}</div>
-    <span class="meta">${facts([target === t ? context(t) : `${context(target)} · Next step`, minutes(size(target)), plannedText(target)])}</span></div>
-    ${btn('focus', 'Add to Today', target.id, 'tint', `data-kind="day" data-key="${day}" ${aria(`Add ${target.title} to Today`)}`)}</div>`).join('')}</div></div>` : '';
-}
-function offers(kind, key) {
-  const items = carryover(kind, key);
-  return items.length ? `<div class="sub" data-section="carry"><h3>Carry over?</h3><div class="list">${items.map(({id, label}) => `<div class="offer"><div class="grow"><span class="meta">${label}</span><div class="name">${escape(T(id).title)}</div></div>
-    <div class="acts">${btn('carry', kind === 'day' ? 'Move to Today' : key > weekOf(today()) ? 'Add to next week' : 'Carry into This Week', id, '', `data-kind="${kind}" data-key="${key}" ${aria(`Carry over ${T(id).title}`)}`)}
-    ${btn('hide', 'Leave', id, 'plain', `data-kind="${kind}" data-key="${key}" ${aria(`Leave ${T(id).title}`)}`)}</div></div>`).join('')}</div></div>` : '';
+// Outside planning, unfinished work takes one quiet line.
+function review(kind, key) {
+  const n = carryover(kind, key).length;
+  return n ? `<div class="offer" data-section="review"><span class="meta">${n} unfinished task${n === 1 ? '' : 's'} from ${kind === 'day' ? 'earlier' : 'last week'}</span>${btn('review', 'Review', '', 'plain', `data-v="${kind === 'day' ? 'today' : 'week'}"`)}</div>` : '';
 }
 function todayView() {
-  const day = today(), ids = focusDay(day), risks = s.planning ? urgent() : [], total = load(day), over = total > USUAL;
+  const day = today(), ids = focusDay(day), total = load(day), over = total > USUAL;
   const extra = blocksOn(day).filter(b => b.state !== 'skipped' && !ids.some(id => related(b.task, T(id))));
   const state = b => T(b.task).done ? 'Done' : b.state === 'missed' ? 'Missed' : b.state === 'started' ? (s.session?.task === b.task ? 'In session' : 'Started') : '';
   return `<div class="period"><span class="meta">${longDate(day)}</span>${btn('pick', '+ Add task', '', 'plain', `data-kind="day" data-key="${day}" ${aria('Add task to Today')}`)}</div>
-    <div class="list" id="today-list">${ids.map(todayRow).join('') || '<p class="empty">Choose what to work on today.</p>'}</div>
-    ${fromWeek()}${offers('day', day)}
-    ${extra.length ? `<div class="sub" id="scheduled"><h3>Scheduled</h3><div class="list">${extra.map(b => `<div class="offer"><div class="grow"><div class="name${T(b.task).done ? ' done' : ''}">${escape(T(b.task).title)}</div><span class="meta">${facts([range(b), state(b)])}</span></div>
-      ${T(b.task).done ? '' : btn('focus', 'Add to Today', b.task, '', `data-kind="day" data-key="${day}" ${aria(`Add ${T(b.task).title} to Today`)}`)}</div>`).join('')}</div></div>` : ''}
-    ${risks.length ? `<div class="sub" id="urgent"><h3>Due soon or late, with no plan</h3><div class="list">${risks.map(t => `<div class="offer"><div class="grow"><div class="name">${escape(t.title)}</div><span class="meta">${facts([dueText(t), minutes(size(t))])}</span></div>
-      <div class="acts">${btn('focus', 'Today', t.id, '', `data-kind="day" data-key="${day}" ${aria(`Add ${t.title} to Today`)}`)}
-      ${isLate(t) || t.day > day ? btn('focus', 'Tomorrow', t.id, '', `data-kind="day" data-key="${day + 1}" ${aria(`Plan ${t.title} for tomorrow`)}`) : ''}
-      ${btn('hide', 'Leave', t.id, 'plain', `data-kind="day" data-key="${day}" ${aria(`Leave ${t.title}`)}`)}</div></div>`).join('')}</div></div>` : ''}
+    <div class="list" id="today-list">${ids.map(todayRow).join('')}${extra.map(b => `<div class="task-row session">${CLOCK}${title(T(b.task))}<div class="swap"><span class="meta">${facts([clock(b.start), state(b), minutes(b.len)])}</span></div></div>`).join('')
+      || '<p class="empty">Choose what to work on today.</p>'}</div>
+    ${review('day', day)}
     ${total ? `<p class="total ${over ? 'warn' : 'meta'}" id="total">${minutes(total)} for today · You usually focus for ${minutes(USUAL)}${over ? '. Choose what can wait.' : ''}</p>` : ''}`;
 }
-function weekView(key) {
-  const current = key === weekOf(today()), ids = [...new Set([...focusWeek(key), ...(s.longTerm[key] || [])])];
-  return `<div class="period"><span class="meta">${current ? '' : 'Next week · '}${weekRange(key)}</span><div class="acts">
-      ${btn('pick', '+ Add task', '', 'plain', `data-kind="week" data-key="${key}" ${aria(`Add task to ${current ? 'This Week' : 'next week'}`)}`)}
-      ${s.planning ? '' : btn('period', current ? 'Plan next week' : 'Back to This Week', '', 'plain', `data-v="${current ? 'next' : 'week'}"`)}</div></div>
-    <div class="list" id="week-list">${ids.map(id => weekRow(id, key)).join('') || `<p class="empty">Choose what to move forward ${current ? 'this' : 'next'} week.</p>`}</div>${offers('week', key)}`;
+function weekView() {
+  const key = weekOf(today()), ids = [...new Set([...focusWeek(key), ...(s.longTerm[key] || [])])];
+  return `<div class="period"><span class="meta">${weekRange(key)}</span><div class="acts">${btn('pick', '+ Add task', '', 'plain', `data-kind="week" data-key="${key}" ${aria('Add task to This Week')}`)}
+      ${btn('plan-next', 'Plan next week', '', 'plain')}</div></div>
+    <div class="list" id="week-list">${ids.map(id => weekRow(id, key)).join('') || '<p class="empty">Choose what to move forward this week.</p>'}</div>${review('week', key)}`;
 }
 function board() {
   const labels = t => facts([dueText(t), progress(t), focusDay(today()).includes(t.id) && 'Today', focusWeek(weekOf(today())).includes(t.id) && 'This Week', focusWeek(weekOf(today()) + 7).includes(t.id) && 'Next week']);
@@ -469,11 +537,10 @@ function deadlines() {
       <button class="icon" data-act="choose" data-id="${t.id}" ${aria(`Add ${t.title} to Focus`)} title="Add to Focus">+</button></div>`).join('')}</div></div>`).join('') || '<p class="empty">No upcoming deadlines.</p>'}</div></aside>`;
 }
 function dashboard() {
-  const key = weekOf(today()) + (s.period === 'next' ? 7 : 0);
-  return `<div class="dash"><div class="col"><section class="card focus" id="focus" aria-labelledby="focus-title">${nowLine()}
-      <div class="head"><h2 id="focus-title" tabindex="-1">Focus priorities</h2><div class="seg" role="group" aria-label="Focus period">
-        <button data-act="period" data-v="today" aria-pressed="${s.period === 'today'}">Today</button><button data-act="period" data-v="week" aria-pressed="${s.period !== 'today'}">This Week</button></div></div>
-      ${banner()}<div class="body-pad">${s.period === 'today' ? todayView() : weekView(key)}</div></section>${board()}</div>${deadlines()}</div>`;
+  const normal = () => `<div class="head"><h2 id="focus-title" tabindex="-1">Focus priorities</h2><div class="seg" role="group" aria-label="Focus period">
+      <button data-act="period" data-v="today" aria-pressed="${s.period === 'today'}">Today</button><button data-act="period" data-v="week" aria-pressed="${s.period === 'week'}">This Week</button></div></div>
+    <div class="body-pad">${s.period === 'today' ? todayView() : weekView()}</div>`;
+  return `<div class="dash"><div class="col"><section class="card focus" id="focus" aria-labelledby="${s.planning ? 'planning-title' : 'focus-title'}">${nowLine()}${s.planning ? planView() : normal()}</section>${board()}</div>${deadlines()}</div>`;
 }
 
 const pos = (m, len) => `top:${(m - OPEN) / (CLOSE - OPEN) * 100}%;height:${len / (CLOSE - OPEN) * 100}%`;
@@ -531,7 +598,7 @@ function popup() {
 }
 
 /* Drawing keeps keyboard focus on the same control, or moves it to a heading. */
-const keyOf = el => !el || el === document.body ? '' : ['act', 'id', 'v', 'kind', 'key', 'start', 'complete'].map(k => el.dataset?.[k] ?? '').join('|');
+const keyOf = el => !el || el === document.body ? '' : ['act', 'id', 'v', 'kind', 'key', 'start', 'complete', 'pick'].map(k => el.dataset?.[k] ?? '').join('|');
 function drawClock() { document.getElementById('clock').textContent = `${longDate(today())} · ${clock(s.now)}`; }
 function save() { try { localStorage.setItem(STORE, JSON.stringify({s, about})); } catch {} }
 function render() {
@@ -549,7 +616,7 @@ function render() {
   document.querySelectorAll('[data-act=scene]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === about));
   if (focusNext) { document.querySelector(focusNext)?.focus({preventScroll: true}); focusNext = null; }
   else if (!inDialog && area && key.replace(/\|/g, '')) ([...document.querySelectorAll(`#${area} button,#${area} input`)].find(x => keyOf(x) === key && !x.disabled) ||
-    document.querySelector(area === 'reminder' ? '#popup-title,#now-title,#focus-title' : s.page === 'calendar' ? '#cal-title' : '#focus-title'))?.focus({preventScroll: true});
+    document.querySelector(area === 'reminder' ? '#popup-title,#now-title,#focus-title' : s.page === 'calendar' ? '#cal-title' : '#planning-title,#focus-title'))?.focus({preventScroll: true});
   save();
 }
 
@@ -581,7 +648,7 @@ function start(id, blockID, limit) {
   const full = (b ? b.len : t.dur) * 60, left = limit ? Math.min(full, limit * 60) : full;
   if (b) b.state = 'started';
   if (s.popup && (s.popup.type !== 'planned' || isFamily(s.popup.task, t))) closePopup();
-  t.snooze = null; s.ending = null; s.planning = null; usePeriod();
+  t.snooze = null; s.ending = null; usePeriod();
   s.session = {task: t.id, left, total: left, full, running: true};
   remind();
 }
@@ -615,25 +682,44 @@ function later({start: time = null, len}, reason = '') {
 }
 const ACTIONS = {
   scene: b => plain(() => load_(b.dataset.v)),
-  page: b => plain(() => { s.page = b.dataset.v; s.editing = null; if (s.page === 'calendar') s.calDay = s.period === 'next' ? weekOf(today()) + 7 : today(); }),
+  page: b => plain(() => { s.page = b.dataset.v; s.editing = null; if (s.page === 'calendar') s.calDay = s.planning === 'next' ? weekOf(today()) + 7 : today(); }),
   period: b => plain(() => { s.period = b.dataset.v; focusNext = b.closest('.seg') ? null : '#focus-title'; }),
   pick: b => openDialog({type: 'pick', kind: b.dataset.kind, key: +b.dataset.key}),
   choose: (b, id) => openDialog({type: 'choose', id}),
   'close-dialog': () => document.querySelector('dialog').close(),
   focus: (b, id) => {
     const {kind, key} = b.dataset;
-    change(`Added to ${placeName(kind, key)}`, () => add(kind, +key, id));
+    if (inDraft(kind, key)) plain(() => addToDraft(id));
+    else change(`Added to ${placeName(kind, key)}`, () => add(kind, +key, id));
     if (b.closest('dialog')) document.querySelector('dialog').close();
   },
-  carry: (b, id) => change(`Added to ${placeName(b.dataset.kind, b.dataset.key)}`, () => { add(b.dataset.kind, +b.dataset.key, id); s.hidden[`${b.dataset.kind}:${b.dataset.key}:${id}`] = true; }),
-  hide: (b, id) => change('Left out of the plan', () => { s.hidden[`${b.dataset.kind}:${b.dataset.key}:${id}`] = true; }),
   remove: (b, id) => { const {kind, key} = b.dataset; change(`Removed from ${placeName(kind, key)}`, () => {
     const store = kind === 'day' ? s.days : s.weeks; store[key] = store[key].filter(x => x !== id); }); },
   first: (b, id) => change('Moved to the top of Today', () => { s.days[today()] = [id, ...focusDay(today()).filter(x => x !== id)]; }),
   expand: (b, id) => { s.expanded[id] = !s.expanded[id]; },
-  'plan-today': () => plain(() => { s.planning = 'today'; s.period = 'today'; s.page = 'dashboard'; focusNext = '#planning-title'; }),
-  'next-plan': () => plain(() => { s.planning = 'today'; s.period = 'today'; focusNext = '#planning-title'; }),
-  'done-plan': () => plain(() => { s.planning = null; usePeriod(); remind(); focusNext = '#now-title'; }),
+  'plan-today': () => plain(() => { openPlan('today'); focusNext = '#planning-title'; }),
+  'plan-next': () => plain(() => { openPlan('next'); focusNext = '#planning-title'; }),
+  review: b => plain(() => { openPlan(b.dataset.v); focusNext = '#planning-title'; }),
+  'more-plan': () => plain(() => {
+    // A chosen task stays visible when the list closes.
+    if (s.draft.more) for (const x of s.draft.items) if (x.on) x.more = false;
+    s.draft.more = !s.draft.more;
+  }),
+  'use-plan': () => {
+    const kind = s.planning, chain = s.draft.chain, [place, key] = planPlace(kind), chosen = picks();
+    change({today: 'Today is planned', week: 'This week is planned', next: 'Next week is planned'}[kind], () => {
+      // Unselected carryover has been decided, so don't ask again for this period.
+      for (const x of carryover(place, key)) if (!chosen.includes(x.id)) s.hidden[`${place}:${key}:${x.id}`] = true;
+      const finished = kind === 'next' ? [] : (place === 'day' ? focusDay(key) : focusWeek(key)).filter(id => T(id).done);
+      (place === 'day' ? s.days : s.weeks)[key] = [...chosen, ...finished];
+      if (chain) openPlan('today'); else closePlan();
+    });
+    undo.plan = true; focusNext = chain ? '#planning-title' : kind === 'today' ? '#now-title' : '#focus-title';
+  },
+  'skip-plan': () => plain(() => {
+    if (s.draft.chain) { openPlan('today'); focusNext = '#planning-title'; return; }
+    closePlan(); usePeriod(); remind(); focusNext = '#focus-title';
+  }),
   schedule: (b, id) => plain(() => {
     const day = s.page === 'calendar' ? s.calDay : today(), x = laterTimes(T(id)).times.find(x => Math.floor(x.start / DAY) === day);
     const fallback = day === today() ? Math.min(CLOSE - 30, Math.max(LATER_FROM, Math.ceil((s.now % DAY + 15) / 15) * 15)) : LATER_FROM;
@@ -673,13 +759,15 @@ const ACTIONS = {
   undo: () => {
     if (!undo) return;
     const current = s; s = undo.before; s.now = current.now;
-    for (const k of ['page', 'period', 'calDay', 'editing', 'planning']) s[k] = current[k];
+    // Undoing a plan reopens it for changes.
+    for (const k of ['page', 'period', 'calDay', 'editing', ...(undo.plan ? [] : ['planning'])]) if (!(undo.plan && k !== 'calDay')) s[k] = current[k];
+    if (!s.planning) s.draft = null;
     if (s.session && current.session?.task === s.session.task) s.session = current.session;
     else if (s.session) s.session.running = false;
     else if (current.session) s.session = current.session;
     if (undo.draft) T(undo.draft.id).draft = undo.draft.text;
     if (s.popup) s.popup.ask = null;
-    undo = null; message = 'Change undone'; focusNext = s.popup ? '#popup-title' : null;
+    undo = null; message = 'Change undone'; focusNext = s.popup ? '#popup-title' : s.planning ? '#planning-title' : null;
   }
 };
 document.addEventListener('click', e => {
@@ -689,8 +777,9 @@ document.addEventListener('click', e => {
   ACTIONS[b.dataset.act](b, b.dataset.id); render();
 });
 document.addEventListener('change', e => {
-  const id = e.target.dataset.complete;
-  if (id) {
+  const id = e.target.dataset.complete, pick = e.target.dataset.pick;
+  if (pick) plain(() => { s.draft.items.find(x => x.id === pick).on = e.target.checked; });
+  else if (id) {
     if (e.target.checked) complete(id);
     else change('Reopened', () => { T(id).done = false; T(id).progress = 0; if (T(id).parent) T(T(id).parent).done = false; });
   } else if (e.target.id === 'availability') plain(() => { s.availability = e.target.checked; remind(); });
@@ -760,24 +849,24 @@ function openDialog(info) {
     d.innerHTML = `${head(`Add to ${placeName(info.kind, info.key)}`)}<div class="dialog-body"><input class="field" type="search" data-search placeholder="Search tasks and steps" aria-label="Search tasks and steps" autofocus><div class="results"></div></div>`;
     results('');
   } else {
-    const week = weekOf(today()), places = [['day', today(), 'Today'], ['week', week, 'This Week'], ['week', week + 7, 'Next week']];
-    d.innerHTML = `${head(T(info.id).title)}<div class="dialog-body">${places.map(([kind, key, name]) => { const has = (kind === 'day' ? focusDay(key) : focusWeek(key)).includes(info.id);
+    const week = weekOf(today()), places = [['day', today(), 'Today'], ['day', today() + 1, 'Tomorrow'], ['week', week, 'This Week'], ['week', week + 7, 'Next week']];
+    d.innerHTML = `${head(T(info.id).title)}<div class="dialog-body">${places.map(([kind, key, name]) => { const has = (inDraft(kind, key) ? picks() : kind === 'day' ? focusDay(key) : focusWeek(key)).includes(info.id);
       return `<button class="pick" data-act="focus" data-id="${info.id}" data-kind="${kind}" data-key="${key}" ${has ? 'disabled' : ''}>${has ? `In ${name}` : `Add to ${name}`}</button>`; }).join('')}</div>`;
   }
   d.showModal();
 }
 function results(query) {
-  const {kind, key} = dialogInfo, q = query.trim().toLowerCase(), list = kind === 'day' ? focusDay(key) : focusWeek(key);
+  const {kind, key} = dialogInfo, q = query.trim().toLowerCase(), list = inDraft(kind, key) ? picks() : kind === 'day' ? focusDay(key) : focusWeek(key);
   document.querySelector('.results').innerHTML = Object.values(s.tasks).filter(t => !t.done && `${t.title} ${t.list} ${t.parent ? T(t.parent).title : ''}`.toLowerCase().includes(q)).map(t => `<button class="pick" data-act="focus" data-id="${t.id}" data-kind="${kind}" data-key="${key}" ${list.includes(t.id) ? 'disabled' : ''}>
     <span>${escape(t.title)}<span class="meta">${facts([context(t), dueText(t)])}</span></span><span class="meta">${list.includes(t.id) ? 'Added' : '+'}</span></button>`).join('') || '<p class="empty">No matching tasks.</p>';
 }
 document.querySelector('dialog').addEventListener('close', () => {
-  ([...document.querySelectorAll('#main button')].find(b => keyOf(b) === opener) || document.getElementById('focus-title'))?.focus({preventScroll: true});
+  ([...document.querySelectorAll('#main button')].find(b => keyOf(b) === opener) || document.querySelector('#planning-title,#focus-title'))?.focus({preventScroll: true});
 });
 
-function load_(scene) { about = scene; s = base(); SCENES[scene].make(s); remind(); }
+function load_(scene) { about = scene; s = base(); SCENES[scene].make(s); if (s.planning) openPlan(s.planning); remind(); }
 document.getElementById('scenes').insertAdjacentHTML('beforeend', Object.entries(SCENES).map(([v, x]) => `<button class="btn" data-act="scene" data-v="${v}">${x.name}</button>`).join(''));
-try { const saved = JSON.parse(localStorage.getItem(STORE)); if (saved && SCENES[saved.about]) { s = saved.s; about = saved.about; if (s.session) s.session.running = false; s.editing = null; s.page = 'dashboard'; s.period = s.planning || 'week'; } } catch {}
+try { const saved = JSON.parse(localStorage.getItem(STORE)); if (saved && SCENES[saved.about]) { s = saved.s; about = saved.about; if (s.session) s.session.running = false; s.editing = null; s.page = 'dashboard'; s.period = s.planning === 'today' ? 'today' : 'week'; } } catch {}
 if (!s) load_('plan');
 ticker = setInterval(tick, 1000);
 render();

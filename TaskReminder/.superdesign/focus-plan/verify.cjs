@@ -20,6 +20,8 @@ const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
     const skip = () => page.click('[data-act=skip]');
     const button = name => page.getByRole('button', { name, exact: true });
     const row = id => page.locator(`#focus [data-row="${id}"]`);
+    const pick = name => page.locator('#plan-list').getByRole('checkbox', { name: new RegExp('^' + name) });
+    const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('taskreminder-focus-plan-v2')).s);
     const reminders = async () => +(await text('#log h2')).match(/\d+$/)[0];
     const deadlineText = () => text('.board');
     const check = async (name, scene, fn) => {
@@ -40,7 +42,7 @@ const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
       await button('Add Choose a research question to Today').click();
       assert.match(await row('proposal').innerText(), /In Today/);
       await view('today');
-      assert.match(await row('question').innerText(), /Write research proposal[\s\S]*No deadline/);
+      assert.match(await row('question').innerText(), /Choose a research question\s+Write research proposal · 30 min/); assert.doesNotMatch(await row('question').innerText(), /[Dd]ue/);
       await button('Start Choose a research question').click();
       assert.equal(await text('#now-title'), 'Choose a research question'); assert.equal(await text('#now [data-clock]'), '30:00');
       await page.clock.runFor(60000); assert.equal(await text('#now [data-clock]'), '29:00');
@@ -74,9 +76,9 @@ const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
       await view('today'); await button('Schedule Choose a research question').click(); await page.keyboard.press('Enter');
       await page.click('[data-act=page][data-v=dashboard]'); await view('today');
       await button('Remove Choose a research question from Today').click();
-      assert.match(await text('#scheduled'), /Choose a research question/, 'Removing from Focus keeps the session');
+      assert.match(await text('#today-list .session'), /Choose a research question/, 'Removing from Focus keeps the session');
       assert.equal(await text('#deadlines'), before); assert.match(await deadlineText(), /Due Jan 12/);
-      await page.click('[data-act=undo]'); assert.match(await text('#today-list'), /Choose a research question/);
+      await page.click('[data-act=undo]'); assert.equal(await row('question').count(), 1);
       await page.click('[data-act=page][data-v=calendar]');
       await page.locator('.slot', { hasText: 'Choose a research question' }).click(); await page.click('[data-act=remove-block]');
       await page.click('[data-act=page][data-v=dashboard]'); await view('today');
@@ -92,6 +94,17 @@ const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
       await page.locator('.board').getByLabel('Reopen Draft the outline').click();
       assert.equal(await proposal.isDisabled(), true); assert.match(await row('proposal').innerText(), /2\/3 steps[\s\S]*Draft the outline/);
     });
+    await check('Today stays on one line per task, with extra actions by mouse or keyboard', 'day', async () => {
+      await view('today'); await page.mouse.move(2, 2);
+      const acts = row('labor').locator('.acts'), opacity = () => acts.evaluate(e => getComputedStyle(e).opacity), before = await row('labor').boundingBox();
+      assert.ok(before.height <= 42); assert.equal(await opacity(), '0');
+      assert.equal(await row('labor').getByRole('button', { name: /^Start/ }).isVisible(), true);
+      await row('labor').hover(); assert.equal(await opacity(), '1'); assert.deepEqual(await row('labor').boundingBox(), before, 'Nothing moves');
+      await page.mouse.move(2, 2); assert.equal(await opacity(), '0');
+      await row('labor').getByRole('checkbox').focus(); await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), 'Schedule'); assert.equal(await opacity(), '1');
+      assert.match(await text('#today-list .session'), /Review ECON 400 practice set\s+2:00 PM · 30 min/);
+    });
     await check('Moving a task to the top changes the first task', 'day', async () => {
       assert.equal(await text('#now-title'), 'Choose a research question');
       await view('today'); await button('Move Read one paper on labor markets to the top').click();
@@ -106,64 +119,120 @@ const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
     });
 
     /* Planning */
-    await check('One morning view handles carryover, urgent work and sessions', 'plan', async () => {
-      assert.equal(await text('#planning-title'), 'Plan your day'); assert.equal(await count('#now'), 0); assert.equal(await count('.primary'), 0);
-      assert.match(await text('#focus [data-section=carry]'), /Unfinished yesterday\s+Read one paper on labor markets/);
-      const urgent = await text('#urgent'); assert.match(urgent, /Return library books\s+2 days late/); assert.match(urgent, /COMP 110 reflection\s+Due today, 11:59 PM/);
-      assert.match(await text('#scheduled'), /Review ECON 400 practice set\s+2:00 PM–2:30 PM/);
-      await button('Carry over Read one paper on labor markets').click();
-      await button('Plan Return library books for tomorrow').click();
-      assert.equal(await button('Plan Submit COMP 110 reflection for tomorrow').count(), 0, 'Work due today is not offered for tomorrow');
-      await button('Leave Submit COMP 110 reflection').click();
-      assert.equal(await count('#urgent'), 0);
-      const sections = (await text('#focus')).split('\n').filter(x => ['From This Week', 'Carry over?', 'Scheduled'].includes(x));
-      assert.deepEqual(sections, ['From This Week', 'Scheduled'], 'Weekly priorities come first');
-      assert.match(await text('#from-week'), /Choose a research question\s+Write research proposal · Next step · 30 min[\s\S]*Prepare for the GRE/);
-      await button('Add Choose a research question to Today').click();
-      assert.doesNotMatch(await text('#from-week'), /proposal/, 'Adding one step must not immediately offer another');
-      assert.match(await text('#total'), /^1h 35m for today/);
-      await page.click('[data-act=done-plan]');
-      assert.equal(await page.evaluate(() => document.activeElement.id), 'now-title'); assert.equal(await text('#now-title'), 'Read one paper on labor markets');
-      assert.equal(await reminders(), 0);
+    await check('One click saves a suggested plan that fits', 'plan', async () => {
+      assert.equal(await text('#planning-title'), 'Plan your day'); assert.equal(await text('#total'), '2h 10m of your usual 3h');
+      const rows = (await page.locator('#plan-list .choice').allInnerTexts()).map(x => x.replace(/\s+/g, ' ').trim());
+      assert.deepEqual(rows, ['Choose a research question Write research proposal · 30 min', 'Read one paper on labor markets Unfinished yesterday · 35 min',
+        'Return library books 2 days late · 15 min', 'Submit COMP 110 reflection Due today, 11:59 PM · 20 min', 'Review ECON 400 practice set 2:00 PM · 30 min']);
+      assert.equal(await count('#plan-list input:checked'), 4); assert.equal(await count('#plan-list button'), 0, 'Rows need no buttons');
+      assert.deepEqual(await page.locator('#focus button').allInnerTexts(), ['Skip', 'Use this plan', '+ Add task', '1 more']);
+      const height = (await page.locator('#focus').boundingBox()).height; assert.ok(height <= 330, `Planning is ${height} px tall`);
+      assert.deepEqual((await saved()).days[1], [], 'Nothing is saved until confirmed');
+      await page.click('[data-act=use-plan]');
+      assert.deepEqual((await saved()).days[1], ['question', 'labor', 'books', 'reflection']);
+      assert.deepEqual((await saved()).weeks[0], ['proposal'], 'Weekly priorities stay in place');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'now-title'); assert.equal(await text('#now-title'), 'Choose a research question');
+      assert.match(await text('#total'), /^2h 10m for today/); assert.equal(await reminders(), 0);
+    });
+    await check('Clicking anywhere on a row changes the plan, and unselected tasks wait', 'plan', async () => {
+      await page.locator('#plan-list .choice', { hasText: 'Read one paper' }).locator('.meta').click();
+      await page.locator('#plan-list .choice', { hasText: 'Return library books' }).click();
+      assert.equal(await pick('Read one paper').isChecked(), false); assert.equal(await text('#total'), '1h 20m of your usual 3h');
+      await page.click('[data-act=use-plan]');
+      assert.deepEqual((await saved()).days[1], ['question', 'reflection']); assert.equal(await count('[data-section=review]'), 0, 'Do not ask again today');
+      assert.match(await text('#deadlines'), /Return library books/); assert.equal(await page.locator('.board .name.done').count(), 0, 'Unselecting does not finish or delete a task');
       await page.click('[data-act=morning]');
-      assert.match(await text('#today-list'), /Return library books/, 'Tomorrow becomes Today');
-      assert.match(await text('#focus [data-section=carry]'), /Unfinished yesterday[\s\S]*Choose a research question/);
+      assert.match(await text('#plan-list'), /Return library books\s+3 days late/, 'Late work returns tomorrow');
+      assert.doesNotMatch(await text('#plan-list'), /Read one paper/, 'Unselected carryover does not keep returning');
     });
-    await check('Next week is chosen early and becomes This Week on Monday', 'week', async () => {
+    await check('Extra tasks stay one click away, and chosen ones stay visible', 'plan', async () => {
+      assert.doesNotMatch(await text('#plan-list'), /GRE/);
+      await button('1 more').click(); assert.equal(await pick('Prepare for the GRE').isChecked(), false);
+      await pick('Prepare for the GRE').click(); assert.equal(await text('#total'), '3h 10m of your usual 3h. Unselect what can wait.');
+      await button('Show less').click(); assert.equal(await pick('Prepare for the GRE').isChecked(), true);
+      await page.click('[data-act=use-plan]'); assert.ok((await saved()).days[1].includes('gre'), 'Going over the usual time is allowed');
+    });
+    await check('Adding from anywhere changes the draft first', 'plan', async () => {
+      await button('+ Add task').click(); await page.locator('.pick', { hasText: 'Update résumé' }).click();
+      assert.equal(await pick('Update résumé').isChecked(), true); assert.equal(await text('#total'), '2h 40m of your usual 3h');
+      await button('Add Prepare for the GRE to Focus').click(); await page.locator('dialog').getByText('Add to Today').click();
+      assert.equal(await pick('Prepare for the GRE').isChecked(), true);
+      assert.deepEqual((await saved()).days[1], []);
+      await button('Add Prepare presentation slides and practice explaining the main result clearly to Focus').first().click();
+      await page.locator('dialog').getByText('Add to Tomorrow').click(); assert.deepEqual((await saved()).days[2], ['slides']);
+      await page.click('[data-act=use-plan]'); assert.deepEqual((await saved()).days[1].sort(), ['books', 'gre', 'labor', 'question', 'reflection', 'resume']);
+    });
+    await check('Skip saves nothing, and unfinished tasks take one line', 'plan', async () => {
+      await button('Skip').click(); assert.deepEqual((await saved()).days[1], []); assert.equal(await count('#planning-title'), 0);
+      assert.equal(await text('#now-title'), 'Free until 2:00 PM');
+      await view('today'); assert.match(await text('[data-section=review]'), /1 unfinished task from earlier/);
+      await button('Review').click(); assert.equal(await pick('Read one paper').isChecked(), true);
+    });
+    await check('Undo reopens the plan with the same choices', 'plan', async () => {
+      await pick('Return library books').click(); await page.click('[data-act=use-plan]'); await page.click('[data-act=undo]');
+      assert.equal(await text('#planning-title'), 'Plan your day'); assert.equal(await pick('Return library books').isChecked(), false);
+      assert.equal(await pick('Read one paper').isChecked(), true); assert.deepEqual((await saved()).days[1], []);
+    });
+    await check('Replanning keeps existing choices and finished tasks', 'day', async () => {
+      await view('today'); await row('labor').getByRole('checkbox').click();
+      await page.click('[data-act=morning]'); await button('Skip').click(); await view('today');
+      await button('Add task to Today').click(); await page.locator('.pick', { hasText: 'Update résumé' }).click();
+      await row('resume').getByRole('checkbox').click();
+      await button('Add task to Today').click(); await page.locator('.pick', { hasText: 'Draft the outline' }).click();
+      await button('Review').click(); assert.match(await text('#plan-list'), /Draft the outline\s+Already in Today/);
+      await page.click('[data-act=use-plan]'); const ids = (await saved()).days[2];
+      assert.ok(ids.includes('outline') && ids.includes('resume'));
+    });
+    await check('Starting a session keeps the plan being edited', 'plan', async () => {
+      await skip();
+      assert.match(await text('#popup'), /Planned 2:00 PM/); await pick('Return library books').click();
+      await page.click('#popup [data-act=start]');
+      assert.equal(await text('#now [data-clock]'), '30:00'); assert.equal(await pick('Return library books').isChecked(), false, 'Starting keeps the draft');
+      assert.equal(await count('#focus .primary'), 1);
+    });
+    await check('Next week saves in one click and becomes This Week on Monday', 'week', async () => {
       await button('Plan next week').click();
-      assert.match(await text('#focus .period'), /Next week · Dec 7 – Dec 13/); assert.equal(await count('#now'), 0, 'Planning next week should not ask for work today');
-      assert.match(await text('#week-list'), /Prepare for the GRE[\s\S]*Long-term goal · 1 session planned/);
-      assert.equal(await count('#focus [data-row=gre] [data-act=remove]'), 0, 'Long-term goals come from their own plan');
-      await button('Add task to next week').click(); await page.locator('.pick', { hasText: 'Prepare presentation slides' }).click();
-      assert.match(await text('#focus [data-section=carry]'), /Unfinished this week/);
-      await button('Carry over Write research proposal').click();
-      assert.equal(await page.locator('#week-list').getByText('Add to Today').count(), 0, 'Next week must not change Today');
-      await button('Back to This Week').click();
-      assert.doesNotMatch(await text('#week-list'), /presentation slides/);
+      assert.equal(await text('#planning-title'), 'Plan next week'); assert.match(await text('#focus .plan-head'), /Dec 7 – Dec 13/); assert.equal(await count('#now'), 0);
+      assert.match(await text('#plan-list'), /Write research proposal\s+Unfinished this week[\s\S]*Update résumé\s+Unfinished this week[\s\S]*Prepare for the GRE\s+Long-term goal/);
+      assert.equal(await page.locator('#plan-list .fixed input').count(), 0, 'Long-term goals come from their own plan');
+      await pick('Update résumé').click(); await button('+ Add task').click(); await page.locator('.pick', { hasText: 'Prepare presentation slides' }).click();
+      assert.equal((await saved()).weeks[7], undefined);
+      await button('Save').click(); assert.deepEqual((await saved()).weeks[7], ['proposal', 'slides']);
+      assert.doesNotMatch(await text('#week-list'), /presentation slides/, 'This Week does not change');
+      await button('Plan next week').click(); assert.match(await text('#plan-list'), /Write research proposal\s+Already chosen/); await button('Cancel').click();
       await page.click('[data-act=monday]');
-      assert.equal(await text('#planning-title'), 'Start with this week');
-      const week = await text('#week-list');
-      for (const name of [/presentation slides/, /Write research proposal/, /Prepare for the GRE/]) assert.match(week, name);
-      assert.doesNotMatch(week, /Update résumé/);
-      assert.match(await text('#focus [data-section=carry]'), /Unfinished last week\s+Update résumé/);
-      await button('Carry over Update résumé').click(); assert.match(await text('#week-list'), /Update résumé/);
-      await page.click('[data-act=next-plan]'); assert.equal(await text('#planning-title'), 'Plan your day');
-      assert.match(await text('#from-week'), /Find three relevant papers|Prepare presentation slides/);
+      assert.equal(await text('#planning-title'), 'Plan your day', 'A planned week goes straight to today');
+      assert.match(await text('#plan-list'), /Prepare presentation slides[^\n]*\s+Due tomorrow/); assert.match(await text('#plan-list'), /Find three relevant papers/);
+      await page.click('[data-act=use-plan]'); await view('week');
+      assert.match(await text('#week-list'), /Write research proposal[\s\S]*Prepare presentation slides[\s\S]*Prepare for the GRE/); assert.doesNotMatch(await text('#week-list'), /résumé/);
       assert.equal(await reminders(), 0);
     });
-    await check('Closed planning stays closed that day and can be reopened', 'empty', async () => {
-      assert.equal(await text('#now-title'), 'Free until 2:00 PM'); assert.equal(await count('#now .primary'), 0);
-      await page.click('[data-act=plan-today]'); assert.equal(await text('#planning-title'), 'Plan your day');
-      await page.click('[data-act=done-plan]'); await skip(); assert.equal(await count('#planning'), 0);
+    await check('An unplanned week takes two clicks: Next, then Use this plan', 'week', async () => {
+      await page.click('[data-act=monday]'); assert.equal(await text('#planning-title'), 'Plan this week');
+      assert.equal(await count('#plan-list input:checked'), 2);
+      await button('Next').click(); assert.deepEqual((await saved()).weeks[7], ['proposal', 'resume']); assert.equal(await text('#planning-title'), 'Plan your day');
+      await button('Use this plan').click(); assert.ok((await saved()).days[7].includes('papers'));
+      await page.click('[data-act=undo]'); assert.equal(await text('#planning-title'), 'Plan your day');
     });
-    await check('Done clears planning choices and Undo stays on screen', 'plan', async () => {
-      assert.deepEqual((await text('#focus')).split('\n').filter(x => /^(From This Week|Carry over\?|Scheduled|Due soon or late, with no plan)$/.test(x)),
-        ['From This Week', 'Carry over?', 'Scheduled', 'Due soon or late, with no plan']);
+    await check('Last week’s unfinished task can be reviewed without planning today', 'day', async () => {
+      assert.match(await text('[data-section=review]'), /1 unfinished task from last week/);
+      await button('Review').click(); assert.equal(await text('#planning-title'), 'Plan this week');
+      await button('Save').click(); assert.equal(await count('#planning-title'), 0); assert.match(await text('#week-list'), /Update résumé/);
+      assert.equal(await count('[data-section=review]'), 0);
+    });
+    await check('Closed planning stays closed that day, and Undo stays on screen', 'empty', async () => {
+      assert.equal(await text('#now-title'), 'Free until 2:00 PM'); assert.equal(await count('#now .primary'), 0);
       assert.equal((await page.locator('#status').boundingBox()).height, 0);
-      await button('Add Choose a research question to Today').click();
+      await button('Plan today').click(); await button('Skip').click(); await skip(); assert.equal(await count('#planning-title'), 0);
+      await page.locator('#popup').getByRole('checkbox').click();
       const undo = await page.locator('[data-act=undo]').boundingBox(); assert.ok(undo.y >= 0 && undo.y + undo.height <= 1000);
-      await page.click('[data-act=done-plan]');
-      assert.equal(await count('#urgent'), 0); assert.equal(await count('#from-week'), 0); assert.match(await text('#deadlines'), /Return library books/);
+    });
+    await check('A busy day keeps due work visible but leaves optional work for later', 'full', async () => {
+      await page.click('[data-act=morning]');
+      const before = await text('#plan-list');
+      assert.match(before, /COMP 110 reflection\s+Unfinished|COMP 110 reflection\s+1 day late/);
+      assert.match(await text('#total'), /of your usual 3h$/, 'The suggestion fits');
+      assert.match(await text('#focus .period'), /more/);
     });
     await check('Reopening keeps the plan, returns to This Week and pauses the timer', 'day', async () => {
       await view('today'); await button('Move Read one paper on labor markets to the top').click();
@@ -200,7 +269,7 @@ const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
     });
     await check('Changing the plan during Availability does not trigger a suggestion', 'putoff', async () => {
       await page.click('[data-act=not-now]');
-      await page.click('[data-act=morning]'); await page.click('[data-act=done-plan]');
+      await page.click('[data-act=morning]'); await page.click('[data-act=skip-plan]');
       // Reach 10:15 AM while working, then stop.
       await button('Add task to Today').click(); await page.locator('.pick', { hasText: 'Update résumé' }).click();
       await page.clock.runFor(1000); assert.equal(await count('#popup'), 0);
@@ -238,7 +307,7 @@ const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
       while (!/2:00 PM/.test(await text('#clock'))) await skip();
       assert.match(await text('#popup'), /Planned 2:00 PM–2:30 PM · Still working on Choose a research question/);
       await page.click('#popup [data-act=start]'); assert.match(await text('#now-title'), /ECON 400/); assert.equal(await text('#now [data-clock]'), '30:00');
-      assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('taskreminder-focus-plan-v1')).s.focused[1]), 6, 'Time worked on the first task is kept');
+      assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('taskreminder-focus-plan-v2')).s.focused[1]), 6, 'Time worked on the first task is kept');
     });
     await check('A missed session asks once, after the calendar event', 'empty', async () => {
       await page.click('[data-act=page][data-v=calendar]');
@@ -252,7 +321,7 @@ const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
     });
     await check('A session missed after hours moves into morning planning without a popup', 'empty', async () => {
       await page.click('[data-act=morning]');
-      assert.equal(await count('#popup'), 0); assert.match(await text('#focus [data-section=carry]'), /Missed session\s+Review ECON 400 practice set/);
+      assert.equal(await count('#popup'), 0); assert.match(await text('#plan-list'), /Review ECON 400 practice set\s+Missed session/);
     });
     await check('A short delay during a session returns before it ends', 'empty', async () => {
       await skip(); await page.click('#popup [data-act=menu]'); await button('In 15 min').click();
@@ -327,11 +396,11 @@ const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
       assert.equal(await text('#now [data-clock]'), '5:00'); await page.clock.runFor(120000);
       await page.click('[data-act=stop]'); await page.click('[data-act=finish]');
       await page.click('#now [data-act=start]'); await page.clock.runFor(240000); await page.click('[data-act=stop]'); await page.click('[data-act=finish]');
-      assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('taskreminder-focus-plan-v1')).s.tasks.proposal.laters), 3);
+      assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('taskreminder-focus-plan-v2')).s.tasks.proposal.laters), 3);
       await page.click('[data-act=scene][data-v=putoff]'); await page.click('#popup [data-act=later]'); await page.click('#ask [data-act=start]');
       await page.clock.runFor(301000); assert.equal(await text('#now [data-act=more]'), 'Keep going · 25 min');
       await page.click('[data-act=more]'); assert.equal(await text('#now [data-clock]'), '25:00'); await page.click('[data-act=stop]');
-      assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('taskreminder-focus-plan-v1')).s.tasks.proposal.laters), 0);
+      assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('taskreminder-focus-plan-v2')).s.tasks.proposal.laters), 0);
     });
 
     /* Calendar, Undo and keyboard */
@@ -405,7 +474,7 @@ const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
       };
       for (const scene of scenes) {
         await page.click(`[data-act=scene][data-v=${scene}]`); await inspect(scene);
-        if (scene === 'plan') { await view('week'); await inspect('plan-week'); }
+        if (scene === 'plan') { await button('1 more').click(); await pick('Prepare for the GRE').click(); await inspect('plan-more'); await page.click('[data-act=use-plan]'); await inspect('plan-used'); }
         if (scene === 'day') {
           await view('today'); await inspect('day-today'); await button('Show steps for Write research proposal').click(); await inspect('day-steps');
           await skip(); await inspect('day-reminder'); await page.click('#popup [data-act=start]'); await inspect('day-session'); await page.click('[data-act=stop]'); await inspect('day-progress');

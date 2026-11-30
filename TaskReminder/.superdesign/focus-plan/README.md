@@ -2,7 +2,7 @@
 
 Interactive proposal, created November 2026. Open `prototype.html` directly. It uses sample data and no network. **This has not been added to the Mac app.**
 
-It combines the approved Focus Priorities prototype (`taskreminder-focus.html`, November 24, 2026) with reminders that follow the user's plan. It keeps the approved Dashboard layout, opens to This Week, shows next steps, offers one-click carryover and keeps Upcoming Deadlines. Reminder rules, Plan next week, long-term goals in This Week, the Now line, task order, the planned-time total and the repeated Later question are new proposals. It replaces the next-task rules in `../clear-next/`.
+It combines the approved Focus Priorities prototype (`taskreminder-focus.html`, November 24, 2026) with reminders that follow the user's plan. It keeps the approved Dashboard layout, opens to This Week, shows next steps and keeps Upcoming Deadlines. Carryover is now part of one suggested plan instead of having its own buttons. Reminder rules, Plan next week, long-term goals in This Week, the Now line, task order, the planned-time total and the repeated Later question are new proposals. It replaces the next-task rules in `../clear-next/`.
 
 ## Each part has one job
 
@@ -17,8 +17,9 @@ It combines the approved Focus Priorities prototype (`taskreminder-focus.html`, 
 ## Focus
 
 - **Saved data:** Focus saves task IDs in order, by day or by the Monday that starts the week. Titles, steps, progress, deadlines and sessions come from the task or Calendar. Changing Focus, a deadline or a session never changes the other two.
-- **Adding tasks:** use Add task, Focus… in the task lists or + in Upcoming Deadlines. All accept tasks and steps. Adding only requires choosing the task.
+- **Adding tasks:** use Add task, Focus… in the task lists or + in Upcoming Deadlines. All accept tasks and steps. Adding only requires choosing the task. Focus… also offers Tomorrow. While a plan is open, tasks added to that day or week go into its draft.
 - **Steps:** This Week shows the next unfinished step. Finishing it shows the following step but never adds that step to Today.
+- **Today rows:** each task takes one line at normal Dashboard widths, with its most useful detail and Start. Schedule, move to top and remove replace the details on hover or keyboard focus, so nothing moves. They stay visible on touch screens. Sessions join the same list with a clock icon.
 - **Plan next week:** choices are saved under next Monday's date, so they become This Week automatically. This doesn't add a third tab.
 - **Long-term goals:** goals chosen in the long-term plan appear in This Week automatically. They can't be removed there, and their data stays separate.
 - **Now line:** shows the current timer, a session that's due, the first Today task without a set time today, or free time. It has the only highlighted button in the app window. Reminders are separate windows with their own highlighted button.
@@ -26,15 +27,20 @@ It combines the approved Focus Priorities prototype (`taskreminder-focus.html`, 
 
 ## Planning
 
-Focus opens once each day. On a new week, it starts with This Week, then moves to Today. Today shows, in order:
+Focus opens once each day with **one suggested list**. If the suggestions look right, Use this plan is the only click needed.
 
-1. Tasks already chosen for today
-2. Weekly priorities and their next steps
-3. Unfinished tasks and recently missed sessions to carry over
-4. Other sessions scheduled for today
-5. Late tasks and tasks due by the end of tomorrow that don't have a plan. They can be added to Today, or to Tomorrow when that still meets the deadline. Late tasks can also move to Tomorrow.
+- **Change the plan:** click anywhere on a row to select or unselect it. Round blue marks mean chosen, and square checkboxes mean done. Nothing is saved until the user confirms.
+- **Why each task is there:** a short label replaces the old sections, such as the big task, "Unfinished yesterday" or "2 days late". A task with several reasons appears once. Being late or due soon comes first, except for tasks already in Today.
+- **What is selected first:** tasks already in Today, tasks due today and at least one weekly priority without a session this week. These stay selected even if they go over the usual focus time.
+- **What else is selected:** other weekly priorities without a session this week, carryover, late tasks and tasks due tomorrow, in that order, if they fit. Today's sessions always count toward the total.
+- **What is hidden:** other unselected suggestions are under "1 more". Late tasks and tasks due by the end of tomorrow always stay visible. Tasks with another session this week aren't selected unless they're due today. A task chosen under "more" stays visible when that list closes.
+- **Unselected tasks:** they aren't deleted or finished. Late or due-soon tasks appear again in the next plan if they still need one. Carryover isn't offered again for that period. Leave and Tomorrow buttons are no longer needed.
+- **Use this plan:** replaces unfinished Today choices with the selected tasks and keeps finished ones. Undo reopens the plan with the same choices.
+- **Skip:** saves nothing. Unfinished tasks then take one line with Review. During Monday planning, Skip on the week goes to Today.
+- **Weeks:** Plan next week and Monday planning use the same list. Current choices and unfinished priorities start selected, and long-term goals can't be changed there. If next week was planned early and nothing is left to decide, Monday goes straight to planning Today. Otherwise it takes two clicks: Next, then Use this plan.
+- **Timers:** starting a session while planning keeps the draft. The timer controls stay available, and Use this plan is no longer highlighted.
 
-Done hides sections 2 and 5. Late and upcoming deadlines stay in Upcoming Deadlines. Planning doesn't open again that day unless the user chooses Plan today.
+In the sample, planning each task took at least five clicks before. Accepting the suggestion now takes one. The planning card is about 300 px tall instead of about 665 px.
 
 The total counts each task once, along with focus time already recorded today. It compares this with the user's usual focus time but never blocks a choice. The sample uses three hours. The app should show this only after it has enough history, and the number is only a guide.
 
@@ -69,10 +75,11 @@ Other tests cover carryover, new days and weeks, reopening, removing tasks and k
 ## Decide after trying it
 
 1. Is one suggestion per Availability period right, or should Today tasks never be suggested?
-2. Does the planning order help without making the list too long?
+2. Does the suggestion choose the right tasks? Check which ones you often change.
 3. Should changing the plan use up the period's suggestion? This is quieter, but could leave out a useful one.
-4. Should the planned-time total count work already finished today? The prototype does.
-5. Should Not today also be available in the first three reminders? Adding it would make those reminders more crowded.
+4. Should unfinished tasks start selected? They do if they fit, which saves clicks but may make it easier to keep carrying them over. Nothing is added without confirmation.
+5. Should the planned-time total count work already finished today? The prototype does.
+6. Should Not today also be available in the first three reminders? Adding it would make those reminders more crowded.
 
 ## What this prototype leaves out
 
@@ -86,6 +93,8 @@ Other tests cover carryover, new days and weeks, reopening, removing tasks and k
 
 ## Before building it in the Mac app
 
+- Keep the draft separate from saved Focus choices. Save the confirmed plan and carryover decisions together, or save neither. Update session statuses before building the morning plan, or missed sessions will be left out. If tasks change while the plan is open, update the draft without losing the user's choices.
+- Check that VoiceOver distinguishes choosing a task from finishing it. Keep extra row actions available without hover.
 - Give Focus its own storage. Don't use `todayTaskIDs`: it can come from Calendar blocks, be replaced when a plan is saved, and be cleared on a new day. The achievement for finishing today's plan also needs to use Focus.
 - Keep `LongTermWeekCommitment` as the source for weekly long-term goals, and combine its review with planning. Both already use Monday–Sunday weeks.
 - Combine the daily Calendar prompt and weekly long-term review into one planning view, rather than adding another prompt.
@@ -100,4 +109,4 @@ Build and test in this order: Focus, planning ahead, reminders, then planned tim
 
 ## Checks
 
-`PLAYWRIGHT=/path/to/playwright node verify.cjs` covers 34 flows. It also checks every situation and key screen at 1240, 820 and 390 px in light and dark. These checks cover sideways scrolling, text size, contrast and highlighted buttons. The run also checks for script errors and network requests. The task picker is tested only in flows, not in the layout checks. Set `SHOTS=/output/folder` for screenshots.
+`PLAYWRIGHT=/path/to/playwright node verify.cjs` covers 44 flows, including saving the suggested plan in one click. It also checks every situation and key screen at 1240, 820 and 390 px in light and dark. These checks cover sideways scrolling, text size, contrast and highlighted buttons. The run also checks for script errors and network requests. The task picker is tested only in flows, not in the layout checks. Set `SHOTS=/output/folder` for screenshots.
