@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Done on the Calendar</title>
+<style>
+/* Sidebar sizes match EdgeCalendarView: 56 px hours, a 37 px time column, 26 px shortest block.
+   Everything outside .edge belongs to the demo. */
+:root{--page:#f0f1f4;--desk:#cfd6e0;--panel:#f7f7f8;--surface:#fff;--inset:#e9eaef;--rule:#d9dbe1;--grid:rgba(0,0,0,.07);--text:#242428;--muted:#5c5e68;
+  --blue:#0059b8;--on-blue:#fff;--now:#e5484d;--fill:14%;--done:27%;--ink:black;--shadow:0 16px 44px rgba(25,28,40,.24);color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--page:#17181b;--desk:#2b3038;--panel:#27282b;--surface:#313236;--inset:#3b3c42;--rule:#47494f;--grid:rgba(255,255,255,.09);--text:#f3f3f5;--muted:#b4b6bf;
+  --blue:#84bbff;--on-blue:#0b1d31;--now:#ff7b7f;--fill:20%;--done:38%;--ink:white;--shadow:0 16px 44px rgba(0,0,0,.5);color-scheme:dark}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;padding:20px 16px 40px;background:var(--page);color:var(--text);font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+h1,h2,p,ul{margin:0}h1{font-size:22px;margin-bottom:3px}h2{font-size:14px;margin-bottom:6px}
+button{font:inherit;color:inherit;cursor:pointer}:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+.page{max-width:860px;margin:auto;display:grid;gap:16px}.lead{color:var(--muted);font-size:14px;max-width:70ch}
+.layout{display:grid;grid-template-columns:auto minmax(0,1fr);gap:28px;align-items:start}
+.desk{padding:14px 28px 14px 8px;border-radius:12px;background:var(--desk);overflow:hidden;max-width:100%}
+.side{display:grid;gap:20px}.acts{display:flex;flex-wrap:wrap;gap:6px}.note{color:var(--muted);font-size:12px;margin-top:6px}
+.btn{min-height:28px;padding:4px 10px;border:1px solid var(--rule);border-radius:6px;background:var(--surface);font-size:12px}
+.btn:hover{background:var(--inset)}.btn.primary{background:var(--blue);border-color:transparent;color:var(--on-blue);font-weight:600}
+.btn[aria-pressed=true]{background:var(--text);color:var(--panel);border-color:var(--text)}
+.card{padding:12px 14px;border:1px solid var(--rule);border-radius:10px;background:var(--surface);display:grid;gap:8px}
+.card b{font-weight:600}.row{display:flex;justify-content:space-between;gap:10px;align-items:baseline}.num{font-variant-numeric:tabular-nums}
+
+/* Sidebar */
+.edge{position:relative;width:var(--w,284px);max-width:100%;height:800px;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--rule);border-radius:12px;background:var(--panel);box-shadow:var(--shadow);user-select:none}
+.edge button{border:0;background:none;padding:0}
+.head{flex:none;height:45px;padding:0 13px;display:flex;align-items:center;gap:15px;border-bottom:.5px solid var(--rule);font-size:16px;letter-spacing:-.4px}
+.head span{color:var(--muted)}.head strong{font-weight:600;padding:3px 0;border-bottom:2px solid var(--blue)}.head i{margin-left:auto;font-style:normal;color:var(--muted)}
+.nav{flex:none;height:35px;padding:0 10px;display:flex;align-items:center;gap:4px;border-bottom:.5px solid var(--rule)}
+.nav .date{flex:1;min-width:0;line-height:1.2;white-space:nowrap}.nav .date b{display:block;font-size:11px;font-weight:500}
+.nav .sum{display:flex;align-items:center;gap:3px;font-size:9px;color:var(--muted)}
+.nav button{height:26px;min-width:24px;font-size:10px}.nav button.arrow{font-size:15px}
+.allday{flex:none;display:flex;border-bottom:.5px solid var(--rule);padding:5px 8px 5px 0}.allday>span{width:37px;flex:none;text-align:center;font-size:8px;color:var(--muted);padding-top:6px}
+.allday>div{flex:1;min-width:0;display:grid;gap:3px}
+.allday button{display:flex;align-items:center;gap:4px;height:23px;padding:0 6px;border-radius:3px;font-size:10px;text-align:left;background:color-mix(in srgb,var(--c) 13%,transparent)}
+.ell{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.scroll{flex:1;overflow-y:auto;position:relative}.time{position:relative;height:1364px}
+.hour{position:absolute;left:0;right:0;display:flex;align-items:center;gap:4px;font-size:8px;color:var(--muted);transform:translateY(-50%);margin-top:5px}
+.hour span{width:33px;text-align:right;white-space:nowrap}.hour::after{content:"";flex:1;height:.5px;background:var(--grid)}
+.item{position:absolute;margin-top:5px;overflow:hidden;border-radius:3px;text-align:left;display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;line-height:1.25;
+  transition:top .34s cubic-bezier(.22,1,.36,1),height .34s cubic-bezier(.22,1,.36,1),left .2s,width .2s}
+.edge .item{padding:5px 6px;background:color-mix(in srgb,var(--c) var(--fill),var(--panel));box-shadow:inset 2px 0 0 color-mix(in srgb,var(--c) 70%,transparent),inset 0 0 0 .5px color-mix(in srgb,var(--c) 40%,transparent)}
+.item .t{display:flex;align-items:center;gap:4px;font-size:11px;position:relative}.item .s{font-size:9px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px;position:relative}
+.item .short{font-size:9px;color:var(--muted);flex:none}
+.edge .item.done,.edge .item.worked{background:color-mix(in srgb,var(--c) var(--done),var(--panel));box-shadow:inset 3px 0 0 var(--c),inset 0 0 0 .5px color-mix(in srgb,var(--c) 55%,transparent)}
+.item.done .s,.item.done .short,.item.worked .s,.item.worked .short,.item.live .s{color:color-mix(in srgb,var(--text) 82%,transparent)}
+.item.done .s b{font-weight:600;color:var(--text)}
+/* Beside another item, the time wraps instead of being cut off. */
+.item.narrow .s{white-space:normal}
+.edge .item.live{z-index:4}/* The fill's edge marks now, so the red line doesn't cross the text. */
+/* Work so far is filled to the red line. The rest of the planned time is only outlined. */
+.edge .item.live{background:color-mix(in srgb,var(--c) 5%,var(--panel));box-shadow:inset 0 0 0 .5px color-mix(in srgb,var(--c) 45%,transparent)}
+.item .sofar{position:absolute;left:0;top:0;width:100%;background:color-mix(in srgb,var(--c) var(--done),var(--panel));box-shadow:inset 3px 0 0 var(--c)}
+/* Points in time: no fill, so their height doesn't look like time spent. */
+.edge .item.point{background:var(--panel);box-shadow:none;border:.5px dashed color-mix(in srgb,var(--c) 70%,transparent);padding:4px 6px}
+.edge .item.point.fin{border-style:solid}
+.edge .item.group{background:var(--inset);box-shadow:none}
+.check{flex:none;display:inline-grid;place-items:center;width:14px;height:14px;border-radius:50%;background:color-mix(in srgb,var(--c) 82%,var(--ink));color:var(--panel)}
+.check svg{width:8px;height:8px}.check.plain{background:none;color:color-mix(in srgb,var(--c) 70%,var(--ink));width:10px}
+.check.sm{width:9px;height:9px;background:none;color:var(--muted)}
+.check.pop{animation:pop .42s cubic-bezier(.3,1.5,.5,1)}@keyframes pop{from{transform:scale(0)}}
+.nowline{position:absolute;left:33px;right:0;height:1px;margin-top:5px;background:var(--now);pointer-events:none;z-index:3;transition:top .34s cubic-bezier(.22,1,.36,1)}.nowline::before{content:"";position:absolute;left:-2px;top:-1.5px;width:4px;height:4px;border-radius:50%;background:var(--now)}
+.sheet{position:absolute;left:0;right:0;bottom:0;z-index:5;padding:12px;border-top:.5px solid var(--rule);background:var(--panel);box-shadow:0 -8px 24px rgba(0,0,0,.1);display:grid;gap:7px;font-size:11px}
+.sheet .row{align-items:center}.sheet h3{margin:0;font-size:13px;font-weight:500;overflow-wrap:anywhere}.sheet .kind{display:flex;gap:5px;align-items:center;font-size:10px;color:var(--muted)}
+.sheet dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:3px 12px}.sheet dt{color:var(--muted)}.sheet dd{margin:0;text-align:right}
+.sheet .close{width:24px;height:24px}.sheet .btn{border:1px solid var(--rule);background:var(--surface);min-height:26px;padding:3px 9px}.sheet .btn.primary{background:var(--blue);border-color:transparent}
+.sheet .pick{display:flex;gap:7px;padding:7px 0;border-top:.5px solid var(--rule);text-align:left;align-items:center}
+.wheel{display:inline-flex;align-items:center;border:1px solid transparent;border-radius:6px}.wheel:hover,.wheel:focus-within{border-color:var(--rule);background:var(--surface)}
+.wheel output{min-width:60px;text-align:center}.wheel button{width:24px;height:24px;color:var(--blue)}
+@media (max-width:700px){.layout{grid-template-columns:minmax(0,1fr)}.edge{height:640px}.desk{padding:10px}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+<main class="page">
+  <header><h1>Done on the Calendar</h1>
+    <p class="lead">Finished tasks stay on the sidebar Calendar at the times you really worked, with a check. Prototype with sample data.</p></header>
+  <div class="layout">
+    <div class="desk"><section class="edge" id="edge" aria-label="Sidebar Calendar"></section></div>
+    <div class="side">
+      <section><h2>Try it</h2><div class="card" id="timer"></div>
+        <div class="acts" style="margin-top:8px" aria-label="Skip ahead"><button class="btn" data-skip="5">+5 min</button><button class="btn" data-skip="15">+15 min</button><button class="btn" data-skip="30">+30 min</button><button class="btn" data-skip="60">+1 hour</button></div>
+        <p class="note">Start, skip ahead, then finish. You can also click any block in the sidebar.</p></section>
+      <section><h2>Examples</h2><div class="acts" id="scenes"></div><p class="note" id="about"></p></section>
+      <section><h2>Compare</h2><div class="acts" id="modes"><button class="btn" data-mode="new">Prototype</button><button class="btn" data-mode="old">App today</button></div></section>
+      <section><h2>Sidebar width</h2><div class="acts" id="widths"><button class="btn" data-w="248">248</button><button class="btn" data-w="284">284</button><button class="btn" data-w="360">360</button></div></section>
+    </div>
+  </div>
+  <div id="say" role="status" style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)"></div>
+</main>
+<script>
+const H=56, BREAK=15, RED='#e8605f', BLUE='#4f8fe0', $=s=>document.querySelector(s);
+const at=(h,m=0)=>h*60+m, esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const clock=(m,ap=true)=>`${Math.floor(m/60)%12||12}:${String(m%60).padStart(2,'0')}${ap?(m%1440<720?' AM':' PM'):''}`;
+const range=(a,b)=>`${clock(a,(a<720)!==(b<720))} – ${clock(b)}`;
+const dur=m=>m<60?`${m} min`:`${Math.floor(m/60)}h${m%60?` ${m%60}m`:''}`;
+const DAYS={'-1':'Mon, Nov 30',0:'Tue, Dec 1',1:'Wed, Dec 2'};
+const tick='<svg viewBox="0 0 8 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.3 4.3 3.2 6.2 6.8 2"/></svg>';
+
+// work: recorded [start, end] runs. end is null while the timer runs. done: when the task was finished.
+const task=(id,title,c,o={})=>({id,title,c,day:0,work:[],plans:[],due:null,done:null,session:false,plan:null,added:null,...o});
+const base=()=>[
+  task('outline','Essay outline',BLUE,{work:[[at(9,48),at(10,31)]],plans:[[at(10),at(10,45)]],plan:0,done:at(10,31)}),
+  task('ps9','Problem set 9',RED,{plans:[[at(12,30),at(14)]],due:'all'}),
+  task('reading','Reading response',RED,{due:'all'}),
+  task('ch6','Read chapter 6',BLUE,{plans:[[at(19),at(20)]]}),
+  task('y1','Lab write-up',BLUE,{day:-1,work:[[at(13,5),at(14,20)]],plans:[[at(13),at(14,30)]],plan:0,done:at(14,20)}),
+  task('y2','Quiz review',RED,{day:-1,work:[[at(16,10),at(16,52)]],done:at(16,52)}),
+  task('t1','Draft essay',BLUE,{day:1,plans:[[at(14),at(15,30)]]})];
+const EVENTS=[{id:'stats',day:0,title:'Statistics lecture',c:RED,a:at(11),b:at(12,15)},{id:'ethics',day:0,title:'Ethics seminar',c:RED,a:at(17),b:at(18,15)},
+  {id:'lab',day:-1,title:'Chemistry lab',c:RED,a:at(10),b:at(11,30)},{id:'stats2',day:1,title:'Statistics lecture',c:RED,a:at(11),b:at(12,15)}];
+const SCENES={
+  start:['Start here','It’s 12:42 PM. Problem set 9 is planned for 12:30, so you’re starting 12 minutes late.',at(12,42),()=>{}],
+  day:['Finished early','Planned for 12:30 – 2:00, but done 12:42 – 1:36. The block shows the real times. Click it to compare.',at(16,15),t=>Object.assign(t.ps9,{work:[[at(12,42),at(13,10)],[at(13,14),at(13,36)]],plan:0,done:at(13,36)})],
+  pause:['Long break','After more than 15 minutes away, work continues in a new block, so the break doesn’t look like work. The check goes where you finished.',at(16,15),t=>Object.assign(t.ps9,{work:[[at(12,30),at(13,5)],[at(14,30),at(15,20)]],plan:0,done:at(15,20)})],
+  untimed:['No timer','You finished it without starting the timer. The check marks when, without guessing how long it took. Click it to add a start time.',at(14,20),t=>Object.assign(t.ps9,{done:at(13,50)})],
+  class:['Over a class','You worked 4:20 – 5:25, into the seminar. The two sit side by side, and only the task gets a check.',at(18,30),t=>Object.assign(t.ps9,{work:[[at(16,20),at(17,25)]],plan:0,done:at(17,25)})],
+  many:['Several at once','You checked off four tasks at 3:20. They share one block instead of hiding each other. Click it to see them all.',at(16,15),(t,all)=>{Object.assign(t.ps9,{work:[[at(12,42),at(13,36)]],plan:0,done:at(13,36)});t.reading.done=at(15,20);
+    ['Return library book','Email study group','Pay lab fee'].forEach((n,i)=>all.push(task('q'+i,n,BLUE,{done:at(15,20)+i})))}]};
+let S, ui={scene:'start',mode:'new',w:284,day:0,open:null,group:null,draft:null}, popped=null;
+
+function load(scene){ ui={...ui,scene,day:0,open:null,group:null,draft:null};popped=null;
+  const tasks=base(); SCENES[scene][3](Object.fromEntries(tasks.map(t=>[t.id,t])),tasks);
+  S={now:SCENES[scene][2],tasks,focus:'ps9'}; draw(); scrollTo_(at(8,30)); }
+const get=id=>S.tasks.find(t=>t.id===id), active=()=>S.tasks.find(t=>t.session);
+const running=t=>t.session&&t.work.length&&t.work.at(-1)[1]===null;
+const focusOf=t=>t.work.reduce((n,[a,b])=>n+(b??S.now)-a,0);
+
+/// Runs separated by a short break make one block. A longer break starts another.
+function stretches(t){ const out=[];
+  for(const [a,raw] of t.work){ const b=raw??S.now,last=out.at(-1);
+    if(last&&a-last.b<=BREAK){last.b=b;last.focus+=b-a}else out.push({a,b,focus:b-a}) }
+  if(!out.length&&t.done!=null&&t.added!=null) out.push({a:t.added,b:t.done,focus:null});
+  return out; }
+
+function items(day){ const out=EVENTS.filter(e=>e.day===day).map(e=>({...e,kind:'event'}));
+  for(const t of S.tasks.filter(t=>t.day===day)){
+    const common={task:t,title:t.title,c:t.c};
+    if(ui.mode==='old'){ if(t.done==null){t.plans.forEach(([a,b],i)=>out.push({...common,id:`${t.id}:${i}`,kind:'planned',a,b}));if(t.due==='all')out.push({...common,id:t.id+':due',kind:'due',allDay:true})} continue }
+    const runs=stretches(t);
+    runs.forEach((r,i)=>{ const last=i===runs.length-1,it={...common,id:`${t.id}:${i}`,kind:'worked',a:r.a,b:r.b,end:r.b,focus:r.focus};
+      // A check sits at the moment the task was finished, so each task has exactly one.
+      if(last&&t.done!=null&&t.done-r.b<=BREAK){it.kind='done';it.b=it.end=t.done}
+      else if(last&&t.session){it.kind='live';it.end=r.b;if(t.plan!=null)it.b=Math.max(r.b,t.plans[t.plan][1])}
+      out.push(it) });
+    if(t.done!=null&&!out.some(i=>i.task===t&&i.kind==='done')) out.push({...common,id:`${t.id}:fin`,kind:'fin',a:t.done,b:t.done});
+    if(t.done==null) t.plans.forEach(([a,b],i)=>{ if(t.plan!==i) out.push({...common,id:`${t.id}:${runs.length+i}`,kind:'planned',a,b}) });
+    if(t.due==='all') out.push({...common,id:t.id+':due',kind:'due',allDay:true});
+  }
+  return out; }
+
+function place(list){ // Same rules as the app: overlapping items share columns until they're too narrow to read.
+  const sorted=list.filter(i=>!i.allDay).map(i=>({...i,e:Math.max(i.b,i.a+28)})).sort((x,y)=>x.a-y.a||(x.id<y.id?-1:1));
+  const clusters=[];let end=-1;for(const i of sorted){if(i.a>=end){clusters.push([]);end=-1}clusters.at(-1).push(i);end=Math.max(end,i.e)}
+  const avail=$('#edge').clientWidth-45,out=[];
+  for(const c of clusters){ const cols=[];for(const i of c){let n=cols.findIndex(e=>e<=i.a);if(n<0)n=cols.length;cols[n]=i.e;i.col=n}
+    if(cols.length*68>avail) out.push({id:'g:'+c[0].id,kind:'group',items:c,a:c[0].a,x:37,w:avail-3,h:40,c:c[0].c});
+    else for(const i of c){const w=avail/cols.length;out.push({...i,cols:cols.length,x:37+i.col*w,w:w-3,h:['fin'].includes(i.kind)?26:Math.max(26,(i.b-i.a)/60*H-2)})} }
+  return out; }
+
+const badge=(it,cls='')=>`<span class="check ${cls}" style="--c:${it.c}">${tick}</span>`;
+const word={done:'Done',fin:'Done',worked:'Worked',planned:'Scheduled task',event:'Event'};
+const label=i=>i.kind==='due'?(i.task.done!=null?'Deadline, done':'Deadline'):i.kind==='live'?(running(i.task)?'In progress':'Paused'):word[i.kind];
+const when=i=>i.allDay?'all day':i.kind==='fin'?clock(i.a):i.kind==='live'?(running(i.task)?`since ${clock(i.a)}`:range(i.a,i.end)):range(i.a,i.b);
+
+function inner(i){
+  if(i.kind==='group'){const d=i.items.filter(x=>['done','fin'].includes(x.kind)).length;
+    return `<span class="t">${d===i.items.length?badge(i):''}<span class="ell">${d===i.items.length?`${d} tasks done`:`${i.items.length} overlapping items${d?` · ${d} done`:''}`}</span></span><span class="s" style="display:block">${esc(i.items.map(x=>x.title).join(' · '))}</span>`}
+  const isDone=i.kind==='done'||i.kind==='fin', tall=i.h>=42, wide=i.cols===1;
+  const short=!wide||tall?'':i.kind==='fin'?`Done ${clock(i.a)}`:['done','worked'].includes(i.kind)?range(i.a,i.b):'';
+  const state=['planned','event'].includes(i.kind)?when(i):isDone?`<b>Done</b> · ${when(i)}`:i.kind==='live'&&running(i.task)?`In progress ${when(i)}`:`${label(i)} · ${when(i)}`;
+  return (i.kind==='live'?`<span class="sofar" style="height:${Math.max(0,(i.end-i.a)/60*H)}px"></span>`:'')+
+    `<span class="t"><span class="ell">${esc(i.title)}</span>${short?`<span class="short num">${short}</span>`:''}${isDone?badge(i,popped===i.task.id?'pop':''):''}</span>${tall?`<span class="s num" style="display:block">${state}</span>`:''}`; }
+
+function draw(){
+  const edge=$('#edge');edge.style.setProperty('--w',ui.w+'px');
+  if(!edge.firstChild) edge.innerHTML=`<div class="head"><span>Deadlines</span><strong>Calendar</strong><i aria-hidden="true">‹</i></div><div class="nav"></div><div class="allday"></div><div class="scroll" tabindex="0" aria-label="Day timeline"><div class="time">${Array.from({length:25},(_,h)=>`<div class="hour" aria-hidden="true" style="top:${h*H}px"><span>${h%12||12} ${h%24<12?'AM':'PM'}</span></div>`).join('')}<div class="nowline"></div></div></div><div class="sheet" hidden></div>`;
+  const all=items(ui.day), placed=place(all), dayTasks=S.tasks.filter(t=>t.day===ui.day);
+  const done=dayTasks.filter(t=>t.done!=null).length, focus=dayTasks.reduce((n,t)=>n+focusOf(t),0);
+  const sum=[done?`${done} done`:'',focus?`${dur(focus)} focus`:''].filter(Boolean).join(' · ');
+  $('.nav').innerHTML=`<div class="date"><b>${DAYS[ui.day]}</b>${ui.mode==='new'&&sum?`<span class="sum num">${done?`<span class="check sm">${tick}</span>`:''}${sum}</span>`:''}</div><button class="arrow" data-day="-1" aria-label="Previous day" ${ui.day<0?'disabled':''}>‹</button><button data-day="0">Today</button><button class="arrow" data-day="1" aria-label="Next day" ${ui.day>0?'disabled':''}>›</button>`;
+  const ad=all.filter(i=>i.allDay);$('.allday').hidden=!ad.length;
+  $('.allday').innerHTML=`<span>all-day</span><div>${ad.map(i=>`<button data-item="${i.id}" style="--c:${i.c}" aria-label="${label(i)}, ${esc(i.title)}">${i.task.done!=null?badge(i,'plain'):'<span aria-hidden="true">◇</span>'}<span class="ell">${esc(i.title)}</span></button>`).join('')}</div>`;
+  // Reuse each block so it can move from its planned time to its real time.
+  const time=$('.time'),old=new Map([...time.querySelectorAll('.item')].map(e=>[e.dataset.item,e]));
+  for(const i of placed){ let e=old.get(i.id);old.delete(i.id);if(!e){e=document.createElement('button');e.dataset.item=i.id;time.append(e)}
+    e.className='item '+i.kind+(i.kind==='fin'?' point':'')+(i.cols>1&&i.h>=54?' narrow':'');e.style.cssText=`--c:${i.c};top:${i.a/60*H}px;left:${i.x}px;width:${i.w}px;height:${i.h}px`;
+    e.innerHTML=inner(i);const l=i.kind==='group'?`${i.items.length} items`:`${label(i)}: ${i.title}, ${when(i)}`;e.title=l;e.setAttribute('aria-label',l) }
+  old.forEach(e=>e.remove());popped=null;
+  // Keep keyboard order in time order.
+  if(!time.contains(document.activeElement)) placed.forEach(i=>time.append(time.querySelector(`[data-item="${i.id}"]`)));
+  $('.nowline').hidden=ui.day!==0;$('.nowline').style.top=S.now/60*H+'px';
+  sheet(all,placed);timer();
+  $('#scenes').innerHTML=Object.entries(SCENES).map(([k,v])=>`<button class="btn" data-scene="${k}" aria-pressed="${ui.scene===k}">${v[0]}</button>`).join('');$('#about').textContent=SCENES[ui.scene][1];
+  document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===ui.mode));
+  document.querySelectorAll('[data-w]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.w===ui.w));
+}
+
+function sheet(all,placed){ const el=$('.sheet'),g=placed.find(i=>i.id===ui.group),i=all.find(x=>x.id===ui.open);
+  el.hidden=!g&&!i;if(el.hidden){el.innerHTML='';return}
+  const close='<button class="close" data-act="close" aria-label="Close details">✕</button>';
+  if(!i){el.innerHTML=`<div class="row"><b>${esc($(`[data-item="${g.id}"] .ell`).textContent)}</b>${close}</div><div>${g.items.map(x=>`<button class="pick" style="width:100%" data-item="${x.id}">${['done','fin'].includes(x.kind)?badge(x):''}<span class="ell">${esc(x.title)}</span><span class="num" style="color:var(--muted)">${when(x)}</span></button>`).join('')}</div>`;return}
+  const t=i.task,rows=[],add=(k,v)=>rows.push(`<dt>${k}</dt><dd class="num">${v}</dd>`);let actions='';
+  if(!t||i.kind==='planned') add('Time',range(i.a,i.b));
+  else{
+    const runs=stretches(t);
+    runs.forEach((r,n)=>{const end=n===runs.length-1&&t.done!=null&&t.done-r.b<=BREAK?t.done:r.b;
+      add(n?'':'Worked',running(t)&&n===runs.length-1?`${clock(r.a)} – now`:range(r.a,end))});
+    if(t.done!=null) add('Finished',clock(t.done));
+    if(t.work.length) add('Focus',dur(focusOf(t)));
+    else if(t.added!=null) add('Start time','Added by you');
+    else if(t.done!=null) add('Start time','Not recorded');
+    if(t.plans.length) add('Planned',t.plans.map(p=>range(...p)).join('<br>'));
+    if(i.kind==='due') add('Due',DAYS[t.day]);
+    if(t.done!=null&&!t.work.length&&t.added==null&&i.kind!=='due') actions=ui.draft==null?'<button class="btn" data-act="add">Add start time</button>':
+      `<div class="row"><span>Started</span><span class="wheel" id="wheel"><button data-step="-5" aria-label="5 minutes earlier">−</button><output class="num" aria-live="polite">${clock(ui.draft)}</output><button data-step="5" aria-label="5 minutes later">+</button></span></div><div class="row"><button class="btn" data-act="cancel">Cancel</button><button class="btn primary" data-act="save">Save</button></div>`;
+  }
+  if(t&&t.done==null&&!t.session&&t.day===0) actions=active()?`<span style="color:var(--muted)">Finish or end ${esc(active().title)} first.</span>`:'<button class="btn primary" data-act="start-item">▶ Start</button>';
+  el.innerHTML=`<div class="row"><span class="kind">${t&&t.done!=null?badge(i):''}${label(i)}</span>${close}</div><h3>${esc(i.title)}</h3><dl>${rows.join('')}</dl>${actions}`; }
+
+function timer(){ const t=active()||get(S.focus),el=$('#timer');
+  const b=(a,n,p)=>`<button class="btn ${p?'primary':''}" data-act="${a}">${n}</button>`;
+  const state=t.session?(running(t)?'In progress':'Paused'):t.done!=null?`Done at ${clock(t.done)}`:t.work.length?'Session ended':'Not started';
+  el.innerHTML=`<div class="row"><b>${esc(t.title)}</b><span class="num">${clock(S.now)}</span></div><div class="row" style="color:var(--muted)"><span>${state}</span><span class="num">${t.work.length?dur(focusOf(t))+' focus':''}</span></div><div class="acts">${
+    t.session?b('complete','Complete task',true)+b('pause',running(t)?'Pause':'Resume')+b('end','End session'):t.done!=null?b('reopen','Reopen task'):b('start','Start',true)+b('complete','Finish without timer')}</div>`; }
+
+function start(t){ if(active()||t.done!=null)return;
+  const k=t.plans.findIndex((p,n)=>n!==t.plan&&S.now<p[1]);if(k>=0&&(t.plan==null||S.now>=t.plans[k][0]))t.plan=k;
+  t.session=true;t.work.push([S.now,null]);S.focus=t.id;ui.day=0;ui.open=ui.group=null;$('#say').textContent=`Started ${t.title} at ${clock(S.now)}`; }
+function stop(t){ if(!running(t))return;t.work.at(-1)[1]=S.now }
+const closeSheet=()=>{const id=ui.open||ui.group;ui.open=ui.group=ui.draft=null;draw();[...document.querySelectorAll('#edge [data-item]')].find(e=>e.dataset.item===id)?.focus()};
+function scrollTo_(m){$('.scroll').scrollTop=m/60*H}
+function step(n){const t=items(ui.day).find(i=>i.id===ui.open).task;ui.draft=Math.min(t.done-5,Math.max(0,ui.draft+n))}
+
+document.addEventListener('click',e=>{ const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+  if(d.scene)return load(d.scene);
+  if(d.skip)S.now=Math.min(1435,S.now+ +d.skip);
+  if(d.mode){ui.mode=d.mode;ui.open=ui.group=null}
+  if(d.w)ui.w=+d.w;
+  if(d.day!=null){ui.day=d.day==='0'?0:Math.max(-1,Math.min(1,ui.day+ +d.day));ui.open=ui.group=ui.draft=null}
+  if(d.item){ui.draft=null;if(d.item.startsWith('g:')){ui.group=d.item;ui.open=null}else{ui.open=d.item;ui.group=null}draw();$('.sheet .close').focus();return}
+  if(d.step){step(+d.step);draw();$(`[data-step="${d.step}"]`).focus();return}
+  const i=items(ui.day).find(x=>x.id===ui.open),t=active()||get(S.focus);
+  switch(d.act){
+    case'close':return closeSheet();
+    case'start-item':start(i.task);break;
+    case'start':start(t);break;
+    case'pause':running(t)?stop(t):t.work.push([S.now,null]);break;
+    case'end':stop(t);t.session=false;break;
+    case'complete':stop(t);t.session=false;t.done=S.now;popped=t.id;ui.day=0;ui.open=ui.group=null;$('#say').textContent=`${t.title} done at ${clock(S.now)}`;break;
+    case'reopen':t.done=null;t.added=null;ui.open=ui.group=null;break;
+    case'add':{const p=i.task.plans.find(p=>p[0]<i.task.done);ui.draft=p?p[0]:Math.max(0,i.task.done-30);draw();$('#wheel button').focus();return}
+    case'cancel':ui.draft=null;break;
+    case'save':i.task.added=ui.draft;ui.draft=null;ui.open=i.task.id+':0';break;
+  }
+  draw(); });
+document.addEventListener('wheel',e=>{if(!e.target.closest('#wheel'))return;e.preventDefault();step(e.deltaY<0?5:-5);$('#wheel output').textContent=clock(ui.draft)},{passive:false});
+document.addEventListener('keydown',e=>{ if(!e.target.closest('#edge'))return;
+  if(e.key==='Escape'&&(ui.open||ui.group))closeSheet();
+  else if((e.key==='ArrowLeft'||e.key==='ArrowRight')&&!ui.open&&!ui.group){ui.day=Math.max(-1,Math.min(1,ui.day+(e.key==='ArrowLeft'?-1:1)));draw();$('.scroll').focus()} });
+load('start');
+</script>
+</html>
