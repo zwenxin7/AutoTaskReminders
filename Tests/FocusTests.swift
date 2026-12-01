@@ -401,7 +401,8 @@ final class FocusTests: XCTestCase {
         store.add("Review lecture notes", to: period(.week, now))
         store.add("Review lecture notes", to: period(.day, at(9, day: 1)))
         store.dismissUndo()
-        for width in [948.0, 1148.0] {
+        // 490 includes this check's padding. It matches the Focus section in the narrowest Dashboard with Deadlines open.
+        for width in [490.0, 948.0, 1148.0] {
             for scheme in [ColorScheme.light, .dark] {
                 let suffix = "\(Int(width))-\(scheme)"
                 store.openPlan(.today)

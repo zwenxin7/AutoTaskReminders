@@ -25,14 +25,14 @@ final class WeeklyCalendarWindowController: NSObject, NSWindowDelegate {
         if window == nil {
             let size = NSSize(width: 1320, height: 820)
             let hosting = NSHostingView(rootView: WeeklyCalendarView(navigation: navigation, usesLiveData: usesLiveData))
-            hosting.frame = NSRect(origin: .zero, size: size)
+            hosting.sizingOptions = []
             let window = WeeklyCalendarWindow(
                 contentRect: NSRect(origin: .zero, size: size),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable],
                 backing: .buffered,
                 defer: false
             )
-            window.contentView = hosting
+            window.setHostedContent(hosting)
             window.isOpaque = false
             window.backgroundColor = .clear
             window.titlebarAppearsTransparent = true

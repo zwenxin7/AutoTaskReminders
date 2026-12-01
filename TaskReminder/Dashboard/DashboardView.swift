@@ -22,10 +22,21 @@ private struct DashboardPresentationKey: EnvironmentKey {
     static let defaultValue = UUID()
 }
 
+private struct CompactTaskRowsKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 private extension EnvironmentValues {
     var dashboardPresentationID: UUID {
         get { self[DashboardPresentationKey.self] }
         set { self[DashboardPresentationKey.self] = newValue }
+    }
+}
+
+extension EnvironmentValues {
+    var usesCompactTaskRows: Bool {
+        get { self[CompactTaskRowsKey.self] }
+        set { self[CompactTaskRowsKey.self] = newValue }
     }
 }
 
@@ -94,6 +105,7 @@ private struct DashboardNavigation: View {
                 } label: {
                     Text(section.navigationTitle)
                         .font(.system(size: 12, weight: .medium))
+                        .lineLimit(1)
                         .foregroundColor(selection == section ? .textPrimary : .textSecondary)
                         .frame(maxWidth: .infinity, minHeight: 30)
                         .background(selection == section ? Color.primaryBlue.opacity(0.09)
@@ -112,7 +124,7 @@ private struct DashboardNavigation: View {
             }
         }
         .padding(3)
-        .frame(width: 430)
+        .frame(minWidth: 270, maxWidth: 430)
         .background(Color.primary.opacity(0.04))
         .cornerRadius(10)
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5))
@@ -149,28 +161,35 @@ struct DashboardView: View {
     @State private var showsRecurringTasks = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            toolbar
-            WorkspaceDivider()
-            HStack(spacing: 0) {
-                dashboardContent
-                    .frame(minWidth: 980, maxWidth: .infinity, maxHeight: .infinity)
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            let columnWidth = DashboardWindowLayout.deadlineColumnWidth(in: width)
+            let contentWidth = width - (presentation.isDeadlineColumnVisible ? columnWidth + 1 : 0)
+            VStack(spacing: 0) {
+                toolbar(showsTitle: DashboardWindowLayout.showsToolbarTitle(in: width))
+                WorkspaceDivider()
                 HStack(spacing: 0) {
-                    Divider()
-                    DeadlineColumnView {
-                        presentation.setDeadlineColumnVisible(false)
+                    dashboardContent
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .environment(\.usesCompactTaskRows,
+                                     DashboardWindowLayout.usesCompactRows(contentWidth: contentWidth))
+                    HStack(spacing: 0) {
+                        Divider()
+                        DeadlineColumnView {
+                            presentation.setDeadlineColumnVisible(false)
+                        }
+                        .frame(width: columnWidth)
+                        .environment(\.usesCompactTaskRows,
+                                     DashboardWindowLayout.usesCompactRows(deadlineColumnWidth: columnWidth))
                     }
-                    .frame(width: DashboardWindowController.deadlineColumnWidth)
+                    .frame(width: presentation.isDeadlineColumnVisible ? columnWidth + 1 : 0,
+                           alignment: .leading)
+                    .clipped()
+                    .disabled(!presentation.isDeadlineColumnVisible)
+                    .accessibilityHidden(!presentation.isDeadlineColumnVisible)
                 }
-                .frame(width: presentation.isDeadlineColumnVisible
-                       ? DashboardWindowController.deadlineColumnWidth + 1 : 0,
-                       alignment: .leading)
-                .clipped()
-                .disabled(!presentation.isDeadlineColumnVisible)
-                .accessibilityHidden(!presentation.isDeadlineColumnVisible)
             }
         }
-        .frame(minWidth: 980, minHeight: 640)
         .background(WorkspaceSurface(kind: .window))
         .environment(\.dashboardPresentationID, presentation.presentationID)
         .workspaceAppearance()
@@ -180,14 +199,17 @@ struct DashboardView: View {
         }
     }
 
-    private var toolbar: some View {
+    private func toolbar(showsTitle: Bool) -> some View {
         HStack(spacing: Spacing.md) {
             Image(systemName: "bell.badge.fill")
                 .font(.system(size: 18, weight: .regular))
                 .foregroundColor(.primaryBlue)
-            Text("TaskReminder")
-                .font(.system(size: 16, weight: .semibold))
-            Spacer()
+            if showsTitle {
+                Text("TaskReminder")
+                    .font(.system(size: 16, weight: .semibold))
+                    .fixedSize()
+            }
+            Spacer(minLength: 0)
             DashboardNavigation(selection: $selectedSection)
             syncStatus
             Button(action: {
@@ -196,12 +218,14 @@ struct DashboardView: View {
                 Label("Calendar", systemImage: "calendar")
             }
             .buttonStyle(PrimaryButtonStyle(color: .primaryBlue))
+            .fixedSize()
             Button {
                 presentation.setDeadlineColumnVisible(!presentation.isDeadlineColumnVisible)
             } label: {
                 Label("Deadlines", systemImage: "sidebar.right")
             }
             .buttonStyle(SecondaryButtonStyle())
+            .fixedSize()
             .foregroundColor(presentation.isDeadlineColumnVisible ? .primaryBlue : .textSecondary)
             .accessibilityValue(presentation.isDeadlineColumnVisible ? "Shown" : "Hidden")
             .accessibilityIdentifier("dashboard-deadlines-toggle")
@@ -779,6 +803,13 @@ private struct DashboardTaskListCard: View {
     @State private var isColorPickerPresented = false
     @ObservedObject private var listThemes = ListThemeStore.shared
     @Environment(\.listTheme) private var theme
+    @Environment(\.usesCompactTaskRows) private var compact
+
+    private var counts: some View {
+        Text("\(group.tasks.count) tasks · \(eligible ? group.tasks.count : 0) eligible")
+            .captionStyle()
+            .fixedSize()
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
@@ -799,9 +830,12 @@ private struct DashboardTaskListCard: View {
                     .accessibilityAction(named: Text("Move up"), moveUp)
                     .accessibilityAction(named: Text("Move down"), moveDown)
                     .accessibilityAction(named: Text("Move to other column"), moveAcross)
-                Text(group.name)
-                    .font(.system(size: 14, weight: .medium))
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(group.name)
+                        .font(.system(size: 14, weight: .medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                    if compact { counts }
+                }
                 if group.id != "unassigned" {
                     Button { isColorPickerPresented = true } label: {
                         Circle()
@@ -830,9 +864,7 @@ private struct DashboardTaskListCard: View {
                     }
                 }
                 Spacer(minLength: 4)
-                Text("\(group.tasks.count) tasks · \(eligible ? group.tasks.count : 0) eligible")
-                    .captionStyle()
-                    .fixedSize()
+                if !compact { counts }
             }
             .dashboardEntrance(order: 3, pop: false)
             ForEach(Array(group.tasks.enumerated()), id: \.element.id) { index, task in
@@ -1153,7 +1185,30 @@ struct AchievementOverviewLayout: Layout {
 
 private struct AchievementsDashboardView: View {
     @ObservedObject private var store = AchievementStore.shared
+    @Environment(\.usesCompactTaskRows) private var compact
     private let columns = [GridItem(.adaptive(minimum: 220), spacing: Spacing.md)]
+
+    @ViewBuilder private var focusStatCards: some View {
+        CurrentFocusStatCards(metrics: store.metrics)
+        AchievementStatCard(
+            title: "Total focus",
+            value: ListFocusReport.duration(store.metrics.focusedSeconds),
+            detail: "Next celebration at \(store.nextFocusedHourMilestone) hours"
+        )
+    }
+
+    @ViewBuilder private var completionStatCards: some View {
+        AchievementStatCard(
+            title: "Tasks + Small To-Dos",
+            value: "\(store.metrics.completedTasks)",
+            detail: "Next celebration at \(store.nextTaskMilestone)"
+        )
+        AchievementStatCard(
+            title: "Long-term tasks",
+            value: "\(store.metrics.completedLongTermTasks)",
+            detail: "Next celebration at \(store.nextLongTermMilestone)"
+        )
+    }
 
     private var featuredRecords: [AchievementRecord] {
         AchievementPresentation.featuredRecords(from: store.records)
@@ -1200,23 +1255,15 @@ private struct AchievementsDashboardView: View {
                 }
                 .dashboardEntrance(order: 0, pop: false)
 
-                HStack(alignment: .top, spacing: Spacing.md) {
-                    CurrentFocusStatCards(metrics: store.metrics)
-                    AchievementStatCard(
-                        title: "Total focus",
-                        value: ListFocusReport.duration(store.metrics.focusedSeconds),
-                        detail: "Next celebration at \(store.nextFocusedHourMilestone) hours"
-                    )
-                    AchievementStatCard(
-                        title: "Tasks + Small To-Dos",
-                        value: "\(store.metrics.completedTasks)",
-                        detail: "Next celebration at \(store.nextTaskMilestone)"
-                    )
-                    AchievementStatCard(
-                        title: "Long-term tasks",
-                        value: "\(store.metrics.completedLongTermTasks)",
-                        detail: "Next celebration at \(store.nextLongTermMilestone)"
-                    )
+                Group {
+                    if compact {
+                        VStack(spacing: Spacing.md) {
+                            HStack(alignment: .top, spacing: Spacing.md) { focusStatCards }
+                            HStack(alignment: .top, spacing: Spacing.md) { completionStatCards }
+                        }
+                    } else {
+                        HStack(alignment: .top, spacing: Spacing.md) { focusStatCards; completionStatCards }
+                    }
                 }
                 .dashboardEntrance(order: 1, pop: false)
 
@@ -1751,6 +1798,7 @@ struct DashboardTaskRow: View {
     private let onChooseTime: ((TaskItem) -> Void)?
     /// Called after the details close and any edits are saved.
     private let onCollapse: (() -> Void)?
+    @Environment(\.usesCompactTaskRows) private var compact
     @Environment(\.listTheme) private var theme
     @ObservedObject private var longTermStore = LongTermStore.shared
     @ObservedObject private var miniProgress = MiniProgressController.shared
@@ -1892,7 +1940,7 @@ struct DashboardTaskRow: View {
                 .foregroundColor(priorityColor).frame(width: 16)
             VStack(alignment: .leading, spacing: 3) {
                 Text(task.title).font(.system(size: 13, weight: .regular))
-                    .lineLimit(editor.isExpanded ? 3 : onChooseTime != nil ? 2 : 1)
+                    .lineLimit(editor.isExpanded ? 3 : onChooseTime != nil || compact ? 2 : 1)
                 if let parent = task.hierarchy?.parentTitle, task.hierarchy?.parentID != nil {
                     Text("↳ \(parent)").font(.system(size: 10)).foregroundColor(.textSecondary).lineLimit(1)
                 } else if let current = sync.task(withID: task.id), !current.steps.isEmpty, !editor.isExpanded {
@@ -1900,16 +1948,16 @@ struct DashboardTaskRow: View {
                         .font(.system(size: 10)).foregroundColor(.primaryBlue).lineLimit(1)
                 }
                 if !editor.isExpanded {
-                    HStack(spacing: 5) {
-                        if let date = editor.task.dueDate {
-                            Text(date.formatted(date: .abbreviated,
-                                time: editor.task.dueDateHasTime ? .shortened : .omitted))
-                                .foregroundColor(DeadlineColumnRules.isOverdue(editor.task, now: Date()) ? .primaryRed : .textSecondary)
-                            Text("·")
-                        }
-                        Text(HoverWheelRules.durationTitle(minutes: editor.task.durationMinutes))
-                        Text("·")
-                        Text("\(Int(editor.task.progress * 100))%").foregroundColor(.primaryGreen)
+                    Group {
+                        if compact {
+                            ViewThatFits(in: .horizontal) {
+                                summaryLine
+                                VStack(alignment: .leading, spacing: 2) {
+                                    if let date = editor.task.dueDate { compactDueDate(date) }
+                                    HStack(spacing: 5) { durationAndProgress }
+                                }
+                            }
+                        } else { summaryLine }
                     }
                     .font(.system(size: 11)).foregroundColor(.textSecondary)
                     .lineLimit(1)
@@ -1917,6 +1965,35 @@ struct DashboardTaskRow: View {
             }
             Spacer(minLength: 0)
         }
+    }
+
+    private var summaryLine: some View {
+        HStack(spacing: 5) {
+            if let date = editor.task.dueDate {
+                Text(date.formatted(date: .abbreviated, time: editor.task.dueDateHasTime ? .shortened : .omitted))
+                    .foregroundColor(dueDateColor)
+                Text("·")
+            }
+            durationAndProgress
+        }
+    }
+
+    @ViewBuilder private var durationAndProgress: some View {
+        Text(HoverWheelRules.durationTitle(minutes: editor.task.durationMinutes))
+        Text("·")
+        Text("\(Int(editor.task.progress * 100))%").foregroundColor(.primaryGreen)
+    }
+
+    /// Leaves out the current year so the time stays visible.
+    private func compactDueDate(_ date: Date) -> some View {
+        var format = Date.FormatStyle.dateTime.month(.abbreviated).day()
+        if !Calendar.autoupdatingCurrent.isDate(date, equalTo: Date(), toGranularity: .year) { format = format.year() }
+        if editor.task.dueDateHasTime { format = format.hour().minute() }
+        return Text(date.formatted(format)).foregroundColor(dueDateColor)
+    }
+
+    private var dueDateColor: Color {
+        DeadlineColumnRules.isOverdue(editor.task, now: Date()) ? .primaryRed : .textSecondary
     }
 
     private var disclosureIcon: some View {

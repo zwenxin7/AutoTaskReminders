@@ -1,5 +1,17 @@
 import AppKit
 
+extension NSWindow {
+    /// Keeps the hosting view inside a plain content view. As the content view itself, it would
+    /// replace the window's `minSize`, letting the window shrink past what its layout supports.
+    func setHostedContent(_ hosting: NSView) {
+        let container = NSView(frame: NSRect(origin: .zero, size: contentLayoutRect.size))
+        hosting.frame = container.bounds
+        hosting.autoresizingMask = [.width, .height]
+        container.addSubview(hosting)
+        contentView = container
+    }
+}
+
 enum WindowPresenter {
     static func bringToFront(
         _ window: NSWindow,

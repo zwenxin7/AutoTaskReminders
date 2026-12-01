@@ -6,14 +6,33 @@ private final class DashboardWindow: NSWindow {
     override var canBecomeMain: Bool { true }
 }
 
+/// Widths that let Dashboard narrow with its window while text and controls keep their size.
+enum DashboardWindowLayout {
+    static let minimumSize = NSSize(width: 760, height: 640)
+    private static let deadlineColumnWidths: ClosedRange<CGFloat> = 260...310
+
+    /// The Deadlines column keeps about the same share of the window until it reaches a readable minimum.
+    static func deadlineColumnWidth(in windowWidth: CGFloat) -> CGFloat {
+        min(max((windowWidth * 0.24).rounded(), deadlineColumnWidths.lowerBound), deadlineColumnWidths.upperBound)
+    }
+
+    /// Below these widths, task rows wrap their details instead of shortening them past recognition.
+    static func usesCompactRows(deadlineColumnWidth width: CGFloat) -> Bool { width < 300 }
+    static func usesCompactRows(contentWidth width: CGFloat) -> Bool { width < 700 }
+
+    /// The title bar already names the app, so a narrow toolbar leaves its name out.
+    static func showsToolbarTitle(in windowWidth: CGFloat) -> Bool { windowWidth >= 900 }
+}
+
 final class DashboardWindowController: NSObject, ObservableObject, NSWindowDelegate {
     static let shared = DashboardWindowController()
-    static let deadlineColumnWidth: CGFloat = 310
 
     @Published private(set) var presentationID = UUID()
     @Published private(set) var isDeadlineColumnVisible = true
     @Published private(set) var homePresentationID = UUID()
     private var window: NSWindow?
+    /// How much the window narrowed when the Deadlines column closed, so reopening it restores the width.
+    private var closedColumnWidth: CGFloat = 0
 
     override init() {
         super.init()
@@ -38,29 +57,27 @@ final class DashboardWindowController: NSObject, ObservableObject, NSWindowDeleg
         if showHome { homePresentationID = UUID() }
         let isNewWindow = window == nil
         if window == nil {
-            let columnWidth = isDeadlineColumnVisible ? Self.deadlineColumnWidth + 1 : 0
-            let minimumWidth = 980 + columnWidth
+            let fullWidth: CGFloat = isDeadlineColumnVisible ? 1491 : 1180
             let size = NSSize(
-                width: min(1180 + columnWidth, max(minimumWidth, (screen ?? NSScreen.main)?.visibleFrame.width ?? 1491)),
+                width: min(fullWidth, max(DashboardWindowLayout.minimumSize.width,
+                                          (screen ?? NSScreen.main)?.visibleFrame.width ?? fullWidth)),
                 height: 760
             )
             let hosting = NSHostingView(rootView: DashboardView())
-            // Explicit window bounds let closing the column shrink past the previous SwiftUI minimum.
             hosting.sizingOptions = []
-            hosting.frame = NSRect(origin: .zero, size: size)
             let newWindow = DashboardWindow(
                 contentRect: NSRect(origin: .zero, size: size),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable],
                 backing: .buffered,
                 defer: false
             )
-            newWindow.contentView = hosting
+            newWindow.setHostedContent(hosting)
             newWindow.isOpaque = false
             newWindow.backgroundColor = .clear
             newWindow.titlebarAppearsTransparent = true
             newWindow.title = "TaskReminder"
             newWindow.tabbingMode = .disallowed
-            newWindow.minSize = NSSize(width: minimumWidth, height: 640)
+            newWindow.minSize = DashboardWindowLayout.minimumSize
             newWindow.isReleasedWhenClosed = false
             newWindow.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
             newWindow.delegate = self
@@ -87,12 +104,16 @@ final class DashboardWindowController: NSObject, ObservableObject, NSWindowDeleg
 
     func setDeadlineColumnVisible(_ visible: Bool) {
         guard visible != isDeadlineColumnVisible else { return }
-        let columnWidth = Self.deadlineColumnWidth + 1
-        let minimumWidth = 980 + (visible ? columnWidth : 0)
-        window?.minSize = NSSize(width: minimumWidth, height: 640)
         if let window, !window.styleMask.contains(.fullScreen) {
             var frame = window.frame
-            frame.size.width = max(minimumWidth, frame.width + (visible ? columnWidth : -columnWidth))
+            let minimumWidth = window.minSize.width
+            if visible {
+                frame.size.width += closedColumnWidth
+            } else {
+                let columnWidth = DashboardWindowLayout.deadlineColumnWidth(in: frame.width) + 1
+                frame.size.width = max(minimumWidth, frame.width - columnWidth)
+                closedColumnWidth = window.frame.width - frame.width
+            }
             if let screen = window.screen?.visibleFrame {
                 frame.size.width = min(frame.width, max(minimumWidth, screen.width))
                 frame.origin.x = max(screen.minX, min(frame.minX, screen.maxX - frame.width))

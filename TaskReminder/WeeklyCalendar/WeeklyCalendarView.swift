@@ -317,6 +317,8 @@ struct WeeklyCalendarView: View {
                             preferredSidebarWidth = Double(sidebarDragOrigin! - value.translation.width)
                         }.onEnded { _ in sidebarDragOrigin = nil })
                     taskSidebar.frame(width: sidebarWidth)
+                        .environment(\.usesCompactTaskRows,
+                                     DashboardWindowLayout.usesCompactRows(deadlineColumnWidth: sidebarWidth))
                 }
             }
         }
