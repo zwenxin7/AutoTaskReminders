@@ -36,7 +36,7 @@ final class ClassificationPresentationRegressionTests: XCTestCase {
         let oldSessionAvailable = health.isUserSessionAvailable
         let controller = AlertWindowController.shared
         let scheduler = TaskScheduler(stateStore: UserDefaultsSchedulerStateStore(), stateMode: .memoryOnly,
-                                      nowProvider: { now }, hasClassificationMetadata: { _ in false },
+                                      nowProvider: { now },
                                       availabilityBlocks: {
                                           [AvailabilityBlock(startDate: Calendar.current.startOfDay(for: now),
                                               endDate: Calendar.current.date(bySettingHour: 23, minute: 59, second: 59, of: now)!,

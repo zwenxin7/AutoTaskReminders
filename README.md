@@ -97,7 +97,7 @@ The safe production defaults for this build are:
 
 - Reminders: `shadow` — legacy EventKit writes remain authoritative while the outbox verifies them.
 - Calendar: `legacy` — direct Calendar writes remain active, with durable intent retained for recovery.
-- Scheduler: `dualWrite` — memory remains the read source while a versioned snapshot is written.
+- Scheduler: `dualWrite` — memory remains the read source while a versioned snapshot is written. The exception is the list of new tasks waiting for review, which is loaded at launch so editing a task before its review doesn't skip the review.
 
 Release/QA builds can promote one domain at a time with launch arguments:
 

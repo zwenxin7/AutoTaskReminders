@@ -66,7 +66,7 @@ final class StartedTaskReminderTests: XCTestCase {
             taskTypeListIDs: [listID]
         )
         let scheduler = TaskScheduler(stateStore: UserDefaultsSchedulerStateStore(), stateMode: .memoryOnly,
-                                      nowProvider: { now }, hasClassificationMetadata: { _ in true },
+                                      nowProvider: { now },
                                       availabilityBlocks: { [block] })
         let task = criticalTask(dueDate: noon.addingTimeInterval(8 * 3600))
         defer {

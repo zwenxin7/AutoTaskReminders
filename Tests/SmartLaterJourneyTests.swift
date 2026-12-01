@@ -49,7 +49,7 @@ final class SmartLaterJourneyTests: XCTestCase {
             endDate: try XCTUnwrap(Calendar.current.date(bySettingHour: 23, minute: 59, second: 0, of: noon)),
             taskTypeListIDs: [listID])
         scheduler = TaskScheduler(stateStore: UserDefaultsSchedulerStateStore(), stateMode: .memoryOnly,
-                                  nowProvider: { [unowned self] in now }, hasClassificationMetadata: { _ in true },
+                                  nowProvider: { [unowned self] in now },
                                   availabilityBlocks: { [block] }, smartLater: later)
     }
 

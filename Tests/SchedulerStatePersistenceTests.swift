@@ -230,8 +230,7 @@ final class SchedulerStatePersistenceTests: XCTestCase {
             stateStore: store,
             stateMode: .restore,
             nowProvider: { now },
-            calendar: calendar,
-            hasClassificationMetadata: { $0 == "a" }
+            calendar: calendar
         )
 
         XCTAssertEqual(scheduler.snoozeDeadline(for: "future"), futureSnooze)
@@ -243,8 +242,8 @@ final class SchedulerStatePersistenceTests: XCTestCase {
         let c = TaskItem(id: "c", title: "C")
         scheduler.restoreState(availableTasks: [a, b, c])
 
-        XCTAssertEqual(scheduler.queuedClassificationTaskIDs, ["b", "c"])
-        XCTAssertEqual(store.load()?.pendingClassificationTaskIDs, ["b", "c"])
+        XCTAssertEqual(scheduler.queuedClassificationTaskIDs, ["b", "a", "c"])
+        XCTAssertEqual(store.load()?.pendingClassificationTaskIDs, ["b", "a", "c"])
         XCTAssertEqual(store.load()?.taskSnoozeDeadlines, [:])
         XCTAssertEqual(store.load()?.taskLastPopupTimes, [:])
     }
@@ -257,7 +256,6 @@ final class SchedulerStatePersistenceTests: XCTestCase {
             stateMode: .memoryOnly,
             nowProvider: { now },
             calendar: calendar,
-            hasClassificationMetadata: { _ in false },
             snoozeDelayMinutes: { 60 }
         )
 
@@ -287,8 +285,7 @@ final class SchedulerStatePersistenceTests: XCTestCase {
             stateStore: store,
             stateMode: .restore,
             nowProvider: { now },
-            calendar: calendar,
-            hasClassificationMetadata: { _ in false }
+            calendar: calendar
         )
         scheduler.restoreState(availableTasks: [task])
 
@@ -312,8 +309,7 @@ final class SchedulerStatePersistenceTests: XCTestCase {
             stateStore: store,
             stateMode: .restore,
             nowProvider: { now.addingTimeInterval(1_800) },
-            calendar: calendar,
-            hasClassificationMetadata: { _ in false }
+            calendar: calendar
         )
         restoredHalfway.restoreState(availableTasks: [task])
         XCTAssertEqual(
@@ -326,6 +322,85 @@ final class SchedulerStatePersistenceTests: XCTestCase {
             restoredHalfway.classificationSnoozeDeadline(for: task.id),
             deadline
         )
+    }
+
+    /// Saving any detail creates a record for the task. That isn't a review.
+    @MainActor
+    func testSavingATaskBeforeItsReviewKeepsTheReviewAfterRestart() throws {
+        let now = try date(year: 2026, month: 8, day: 20, hour: 10)
+        let sync = ReminderSyncEngine.shared, savedTasks = sync.allTasks
+        defer { sync.allTasks = savedTasks }
+        for mode in [SchedulerStateExecutionMode.dualWrite, .restore] {
+            let task = TaskItem(id: "saved-early-\(mode.rawValue)", title: "Saved early")
+            let store = InMemorySchedulerStateStore()
+            func launch() -> TaskScheduler {
+                TaskScheduler(stateStore: store, stateMode: mode, nowProvider: { now }, calendar: calendar)
+            }
+            sync.allTasks = [task]
+            launch().enqueueNewTask(task)
+            XCTAssertEqual(store.load()?.pendingClassificationTaskIDs, [task.id])
+
+            // Reminders isn't ready yet. Starting also saves, which must not erase the waiting review.
+            sync.allTasks = []
+            let restarted = launch()
+            restarted.start()
+            defer { restarted.stop() }
+            XCTAssertTrue(restarted.isAwaitingReview(task.id), mode.rawValue)
+            XCTAssertEqual(store.load()?.pendingClassificationTaskIDs, [task.id], mode.rawValue)
+
+            sync.allTasks = [task]
+            restarted.restoreState(availableTasks: [task])
+            XCTAssertEqual(restarted.queuedClassificationTaskIDs, [task.id], mode.rawValue)
+
+            // A finished review must not come back.
+            restarted.removeFromReview(taskID: task.id)
+            let again = launch()
+            again.restoreState(availableTasks: [task])
+            XCTAssertEqual(again.queuedClassificationTaskIDs, [], mode.rawValue)
+            XCTAssertFalse(again.isAwaitingReview(task.id), mode.rawValue)
+        }
+    }
+
+    @MainActor
+    func testDualWriteRestoresOnlyWaitingReviewsAndKeepsThemIfASyncMissesTheTask() throws {
+        let now = try date(year: 2026, month: 8, day: 20, hour: 10)
+        let store = InMemorySchedulerStateStore(snapshot: SchedulerSnapshot(
+            dailyStateDate: now,
+            taskSnoozeDeadlines: ["a": now.addingTimeInterval(1_800)],
+            taskLastPopupTimes: ["a": now],
+            pendingClassificationTaskIDs: ["b", "a", "b"]
+        ))
+        let scheduler = TaskScheduler(stateStore: store, stateMode: .dualWrite, nowProvider: { now }, calendar: calendar)
+        XCTAssertNil(scheduler.snoozeDeadline(for: "a"))
+        XCTAssertNil(scheduler.lastPopupTime(for: "a"))
+        scheduler.restoreState(availableTasks: [TaskItem(id: "a", title: "A")])
+        XCTAssertEqual(scheduler.queuedClassificationTaskIDs, ["a"], "A task missing from a sync isn't shown.")
+        scheduler.restoreState(availableTasks: [TaskItem(id: "a", title: "A"), TaskItem(id: "b", title: "B")])
+        XCTAssertEqual(scheduler.queuedClassificationTaskIDs, ["b", "a"])
+
+        let memoryOnly = TaskScheduler(stateStore: store, stateMode: .memoryOnly, nowProvider: { now }, calendar: calendar)
+        memoryOnly.restoreState(availableTasks: [TaskItem(id: "a", title: "A")])
+        XCTAssertEqual(memoryOnly.queuedClassificationTaskIDs, [])
+    }
+
+    @MainActor
+    func testReviewOpensWithEditsMadeWhileItWaited() throws {
+        let now = try date(year: 2026, month: 8, day: 20, hour: 10)
+        let sync = ReminderSyncEngine.shared, savedTasks = sync.allTasks
+        defer { sync.allTasks = savedTasks }
+        let original = TaskItem(id: "edited-before-review", title: "Original")
+        sync.allTasks = [original]
+        let scheduler = TaskScheduler(stateStore: InMemorySchedulerStateStore(), stateMode: .memoryOnly,
+                                      nowProvider: { now }, calendar: calendar)
+        scheduler.enqueueNewTask(original)
+
+        var edited = original
+        edited.progress = 0.4
+        edited.timeSegments = [ProgressSegment(timestamp: now, progress: 0.4, note: "Keep this note")]
+        sync.allTasks = [edited]
+        let review = try XCTUnwrap(scheduler.nextEligibleClassificationTask(at: now))
+        XCTAssertEqual(review.progress, 0.4)
+        XCTAssertEqual(review.progressNotes.map(\.note), ["Keep this note"])
     }
 
     func testHabitSchedulerRestoresAndRollsSkippedIDsAtMidnight() throws {

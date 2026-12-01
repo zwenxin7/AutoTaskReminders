@@ -535,7 +535,7 @@ private struct PriorityGraphPlot: View {
     }
 
     private func startDrag(_ task: TaskItem, at point: CGPoint, _ value: DragGesture.Value) {
-        // Saving a new task before its review could make the app skip the review.
+        // A new task gets its position during its review.
         guard !dragCancelled, PriorityGraphRules.distance(.zero, CGPoint(x: value.translation.width, y: value.translation.height)) >= 4,
               !isAwaitingReview(task.id) else { return }
         hideCard?.cancel()

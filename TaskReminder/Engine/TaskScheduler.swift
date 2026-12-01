@@ -1,5 +1,4 @@
 import Foundation
-import CoreData
 import Combine
 
 struct NewTaskClassificationQueue {
@@ -100,7 +99,6 @@ class TaskScheduler: ObservableObject {
     static let postponedQuietInterval: TimeInterval = 5 * 60
 
     typealias NowProvider = () -> Date
-    typealias ClassificationMetadataLookup = (String) -> Bool
     typealias SnoozeDelayProvider = () -> Int
     typealias AvailabilityProvider = @MainActor () -> [AvailabilityBlock]
     
@@ -124,7 +122,6 @@ class TaskScheduler: ObservableObject {
     private let stateMode: SchedulerStateExecutionMode
     private let nowProvider: NowProvider
     private let calendar: Calendar
-    private let hasClassificationMetadata: ClassificationMetadataLookup
     private let snoozeDelayMinutes: SnoozeDelayProvider
     private let availabilityBlocks: AvailabilityProvider
     private let smartLater: SmartLaterCoordinator
@@ -134,12 +131,6 @@ class TaskScheduler: ObservableObject {
         stateMode: SchedulerStateExecutionMode = ReliabilityFeatureFlags.shared.schedulerStateMode,
         nowProvider: @escaping NowProvider = { Date() },
         calendar: Calendar = .autoupdatingCurrent,
-        hasClassificationMetadata: @escaping ClassificationMetadataLookup = { taskID in
-            let request = NSFetchRequest<NSManagedObject>(entityName: "ReminderMetadata")
-            request.predicate = NSPredicate(format: "reminderID == %@", taskID)
-            request.fetchLimit = 1
-            return ((try? CoreDataStack.shared.viewContext.count(for: request)) ?? 0) > 0
-        },
         snoozeDelayMinutes: @escaping SnoozeDelayProvider = {
             SettingsManager.shared.settings.snoozeDelayMinutes
         },
@@ -152,14 +143,20 @@ class TaskScheduler: ObservableObject {
         self.stateMode = stateMode
         self.nowProvider = nowProvider
         self.calendar = calendar
-        self.hasClassificationMetadata = hasClassificationMetadata
         self.snoozeDelayMinutes = snoozeDelayMinutes
         self.availabilityBlocks = availabilityBlocks
         self.smartLater = smartLater ?? .shared
         self.dailyStateDate = nowProvider()
 
-        if stateMode == .restore {
-            restorePersistedTaskState()
+        switch stateMode {
+        case .memoryOnly: break
+        case .dualWrite:
+            // Saving any task detail makes a new task look known at the next launch, so only this
+            // saved list still shows that its review is waiting.
+            var snapshot = stateStore.load()
+            snapshot?.normalize(for: dailyStateDate, calendar: calendar)
+            pendingClassificationTaskIDs = snapshot?.pendingClassificationTaskIDs ?? []
+        case .restore: restorePersistedTaskState()
         }
     }
     
@@ -244,7 +241,11 @@ class TaskScheduler: ObservableObject {
     /// Calling this before that point is intentionally avoided because an empty, not-yet-loaded
     /// snapshot must not be interpreted as deletion of every queued Reminder.
     func restoreState(availableTasks: [TaskItem]) {
-        guard stateMode == .restore else { return }
+        guard stateMode == .restore else {
+            // Keep waiting reviews for tasks missing from this sync, because they might not look new later.
+            hydratePersistedClassifications(from: availableTasks, pruneMissing: false)
+            return
+        }
         let now = nowProvider()
         let availableIDs = Set(availableTasks.map(\.id))
         snoozedTasks = snoozedTasks.filter {
@@ -254,10 +255,8 @@ class TaskScheduler: ObservableObject {
         classificationSnoozeDeadlines = classificationSnoozeDeadlines.filter {
             availableIDs.contains($0.key) && $0.value > now
         }
-        let unclassifiedTasks = availableTasks.filter {
-            !hasClassificationMetadata($0.id)
-        }
-        hydratePersistedClassifications(from: unclassifiedTasks, pruneMissing: true)
+        // A task with saved details may still need review. Finished reviews are removed from the list.
+        hydratePersistedClassifications(from: availableTasks, pruneMissing: true)
     }
     
     private func showNextTaskForm() {
@@ -984,7 +983,7 @@ class TaskScheduler: ObservableObject {
         from availableTasks: [TaskItem],
         pruneMissing: Bool
     ) {
-        guard stateMode == .restore else { return }
+        guard stateMode != .memoryOnly else { return }
         if pruneMissing {
             let availableIDs = Set(availableTasks.map(\.id))
             pendingClassificationTaskIDs.removeAll { !availableIDs.contains($0) }
@@ -1023,13 +1022,16 @@ class TaskScheduler: ObservableObject {
         }
     }
 
-    private func nextEligibleClassificationTask(at now: Date) -> TaskItem? {
-        newTaskQueue.tasks.first { task in
+    func nextEligibleClassificationTask(at now: Date) -> TaskItem? {
+        let sync = ReminderSyncEngine.shared
+        let next = newTaskQueue.tasks.first { task in
             // It may have been moved to Ideas while waiting for review.
-            !ReminderSyncEngine.shared.ideas.contains { $0.id == task.id } &&
-            ReminderSyncEngine.shared.allTasks.first(where: { $0.id == task.id })?.hierarchy?.parentID == nil &&
+            !sync.ideas.contains { $0.id == task.id } &&
+            sync.allTasks.first(where: { $0.id == task.id })?.hierarchy?.parentID == nil &&
                 classificationIsEligible(taskID: task.id, at: now)
         }
+        // Use the latest task, so saving its review keeps edits made while it waited.
+        return next.map { sync.task(withID: $0.id) ?? $0 }
     }
 
     private func classificationIsEligible(taskID: String, at now: Date) -> Bool {
