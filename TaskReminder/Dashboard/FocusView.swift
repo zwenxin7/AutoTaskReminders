@@ -249,6 +249,8 @@ private struct FocusPlanList: View {
 
     var body: some View {
         let more = items.filter(\.isMore)
+        let isWeekPlanned = planner.isWeekPlanned(store.state)
+        let dueOutside = draft.kind == .today ? planner.dueOutsideWeek(store.state, choosing: items.map(\.id)) : 0
         VStack(alignment: .leading, spacing: Spacing.sm) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -257,22 +259,42 @@ private struct FocusPlanList: View {
                     else { Text(FocusText.week(draft.period, planner)).captionStyle() }
                 }
                 Spacer()
-                Button(draft.kind == .nextWeek ? "Cancel" : "Skip") { store.skipPlan() }
+                Button(draft.kind == .nextWeek ? "Cancel" : draft.todayDraft != nil ? "Back" : "Skip") { store.skipPlan() }
                     .buttonStyle(GhostButtonStyle()).accessibilityIdentifier("focus-skip-plan")
                 useButton
             }
+            if draft.continuesToToday && !isWeekPlanned { FocusWeekFirstReason() }
             VStack(spacing: 0) {
                 ForEach(items.filter { !$0.isMore }, content: choice)
                 fixedRows
                 if draft.showsMore { ForEach(more, content: choice) }
             }
             if items.isEmpty {
-                Text(draft.kind == .today ? "Add what matters today."
+                Text(draft.kind == .today ? "This Week has nothing else to choose for today."
                     : draft.kind == .thisWeek ? "Add what matters this week." : "Add what matters next week.").captionStyle()
             }
-            HStack {
-                FocusAddButton(store: store, planner: planner, period: draft.period)
+            if dueOutside > 0 {
+                Text("\(dueOutside) \(dueOutside == 1 ? "task" : "tasks") due by tomorrow \(dueOutside == 1 ? "isn't" : "aren't") in This Week.")
+                    .captionStyle().accessibilityIdentifier("focus-due-outside-week")
+            }
+            HStack(spacing: Spacing.md) {
+                if draft.kind != .today {
+                    FocusAddButton(store: store, planner: planner, period: draft.period)
+                } else {
+                    if planner.openTasks.contains(where: { planner.isInWeek($0.id, store.state) }) {
+                        FocusAddButton(store: store, planner: planner, period: draft.period, onlyThisWeek: true)
+                    }
+                    Button("Change this week") { store.changeWeek() }
+                        .buttonStyle(.plain).foregroundColor(.primaryBlue)
+                        .accessibilityIdentifier("focus-change-week")
+                }
                 Spacer()
+                // A long list can scroll the button at the top out of view.
+                if draft.kind != .today, items.count > 12 {
+                    Button(useLabel) { store.usePlan() }
+                        .buttonStyle(.plain).foregroundColor(.primaryBlue).disabled(!store.canUsePlan(planner))
+                        .accessibilityIdentifier("focus-use-plan-bottom")
+                }
                 if !more.isEmpty {
                     Button(draft.showsMore ? "Show less" : "\(more.count) more") { store.toggleMore() }
                         .buttonStyle(.plain).foregroundColor(.primaryBlue)
@@ -284,13 +306,18 @@ private struct FocusPlanList: View {
         .padding(Spacing.md)
     }
 
+    private var useLabel: String {
+        draft.kind == .today ? "Use this plan" : draft.continuesToToday ? "Next" : "Save"
+    }
+
     @ViewBuilder private var useButton: some View {
-        let label = draft.kind == .today ? "Use this plan" : draft.continuesToToday ? "Next" : "Save"
+        let button = Button(useLabel) { store.usePlan() }
+            .disabled(!store.canUsePlan(planner)).accessibilityIdentifier("focus-use-plan")
         // While a timer runs, its control is the highlighted button.
         if timers.activeItems.contains(where: { $0.type == .task }) {
-            Button(label) { store.usePlan() }.buttonStyle(.bordered).accessibilityIdentifier("focus-use-plan")
+            button.buttonStyle(.bordered)
         } else {
-            Button(label) { store.usePlan() }.buttonStyle(.borderedProminent).accessibilityIdentifier("focus-use-plan")
+            button.buttonStyle(.borderedProminent)
         }
     }
 
@@ -358,6 +385,21 @@ private struct FocusPlanList: View {
         }
         .frame(minHeight: 32)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Shown only when planning today has to start with the week.
+private struct FocusWeekFirstReason: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("Every task → This week → Today").font(.system(size: 13, weight: .medium))
+                .accessibilityLabel("From every task, to this week, to today")
+            Text("Plan the week first. Your day comes from your week, and your week comes from the whole picture: every task. That's how small plans add up to progress. Without it, your days can turn into chaos.")
+                .font(.system(size: 12)).foregroundColor(.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("focus-week-first")
     }
 }
 
@@ -748,15 +790,18 @@ private struct FocusAddButton: View {
     @ObservedObject var store: FocusStore
     let planner: FocusPlanner
     let period: FocusPeriod
+    var onlyThisWeek = false
     @State private var isShown = false
 
     var body: some View {
-        Button { isShown = true } label: { Label("Add task", systemImage: "plus") }
+        Button { isShown = true } label: {
+            Label(onlyThisWeek ? "Add from This Week" : "Add task", systemImage: "plus")
+        }
             .buttonStyle(.plain).font(.system(size: 12)).foregroundColor(.primaryBlue)
-            .accessibilityLabel("Add task to \(store.name(of: period))")
+            .accessibilityLabel("Add task \(onlyThisWeek ? "from This Week " : "")to \(store.name(of: period))")
             .accessibilityIdentifier("focus-add-task")
             .popover(isPresented: $isShown, arrowEdge: .bottom) {
-                FocusTaskPicker(store: store, planner: planner, period: period)
+                FocusTaskPicker(store: store, planner: planner, period: period, onlyThisWeek: onlyThisWeek)
             }
     }
 }
@@ -766,6 +811,8 @@ struct FocusTaskPicker: View {
     @ObservedObject var store: FocusStore
     let planner: FocusPlanner
     let period: FocusPeriod
+    /// Today's plan offers only This Week's tasks and their steps.
+    var onlyThisWeek = false
     @State private var search = ""
     @FocusState private var isSearching: Bool
 
@@ -779,7 +826,9 @@ struct FocusTaskPicker: View {
     }
 
     var body: some View {
-        let tasks = Self.matches(search, in: planner)
+        let tasks = Self.matches(search, in: planner).filter {
+            !onlyThisWeek || planner.isInWeek($0.id, store.state)
+        }
         VStack(alignment: .leading, spacing: Spacing.sm) {
             TextField("Find a task or step", text: $search)
                 .textFieldStyle(.roundedBorder).focused($isSearching)

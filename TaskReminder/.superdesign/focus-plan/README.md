@@ -68,7 +68,13 @@ The total counts each task once, along with focus time already recorded today. I
 The code is in `Models/FocusPlan.swift`, `Engine/FocusStore.swift` and `Dashboard/FocusView.swift`.
 
 - **Reminders haven't changed.** Regular reminders still include tasks outside Today. The reminder and Later sections above need separate approval.
-- **Daily planning:** the automatic prompt opens Dashboard instead of Calendar. The plan also opens the first time Dashboard is shown after 6 AM, if there's something to suggest. Opening Calendar to today still counts as that day's automatic prompt, but Dashboard can still show the plan.
+- **Week before day (December 1, 2026):** this replaces the rules above and in the prototype for what each plan lists and what Skip does.
+  - **Week:** every unfinished big task is listed, with none under "more". Earlier choices and unfinished priorities start selected. Late tasks come next, then tasks with upcoming deadlines, then the rest. Long lists can also be confirmed at the bottom.
+  - **Today:** only This Week's tasks, their steps and its long-term goals are suggested, including for carryover. Tasks already in Today and today's sessions stay. One line counts other unplanned tasks due today or tomorrow. A task due today counts as the weekly priority that starts selected.
+  - **Order:** if the week's plan hasn't been confirmed, Plan today and the daily plan open the week first and explain why. An empty week can't lead to Today. Skipping it closes planning for the day, and the next day starts with the week again. Plan today still works after Skip. Weeks planned before this change must be confirmed once.
+  - **Change this week:** opens the week from Today's plan, then returns with the same unsaved choices.
+  - **Adding directly:** Add task and the Focus button can still add any task to Today outside its plan. While Today's plan is open, Add from This Week offers only the week's tasks and their steps.
+- **Daily planning:** the automatic prompt opens Dashboard instead of Calendar. The plan also opens the first time Dashboard is shown after 6 AM, if there's something to choose. Opening Calendar to today still counts as that day's automatic prompt, but Dashboard can still show the plan.
 - **Long-term goals:** they're still chosen and scheduled in Calendar. Planning a new week links to Calendar if its goals aren't planned. This replaces that week's separate review prompt, and daily planning goes first.
 - **Usual focus time:** this is the middle value from days with recorded focus in the past 28 days, not including today. It appears after five such days. Until then, the app uses three hours only to choose what starts selected, and doesn't show that number.
 - **Remaining time:** this is the smaller of the time left by progress and the estimate minus today's focus. Work isn't subtracted twice.

@@ -56,6 +56,13 @@ final class FocusTests: XCTestCase {
     private func period(_ kind: FocusPeriod.Kind, _ date: Date) -> FocusPeriod {
         FocusPeriod(kind, containing: date, calendar: calendar)
     }
+    /// Confirms a week with these tasks through the same steps as the user.
+    private func planWeek(_ ids: [String], in store: FocusStore) {
+        store.openPlan(.thisWeek)
+        for item in store.draft?.items ?? [] where item.isOn != ids.contains(item.id) { store.togglePick(item.id) }
+        store.usePlan()
+        store.dismissUndo()
+    }
     private func selected(_ draft: FocusDraft) -> [String] { draft.items.filter(\.isOn).map(\.id) }
 
     // MARK: Periods and totals
@@ -114,13 +121,18 @@ final class FocusTests: XCTestCase {
     func testUrgentWorkAndOneWeeklyPriorityStartSelectedAndTheRestOnlyIfItFits() {
         roots = [task("due", 150, due: at(0)), task("week1", 60), task("week2", 30), task("late", 30, due: at(0, day: 1)),
                  task("tomorrow", 20, due: at(0, day: 3)), task("unrelated")]
-        let state = FocusSelections(choices: [period(.week, now).id: ["week1", "week2"]])
+        let ids = ["week1", "week2", "due", "late", "tomorrow"]
+        let state = FocusSelections(choices: [period(.week, now).id: ids])
         let draft = planner().draft(.today, state: state)
-        XCTAssertEqual(draft.items.map(\.id), ["week1", "week2", "due", "late", "tomorrow"])
-        XCTAssertEqual(selected(draft), ["week1", "due"], "These stay selected even above the usual time")
-        XCTAssertEqual(draft.items.filter(\.isMore).map(\.id), ["week2"], "Late and due-soon tasks always stay visible")
+        XCTAssertEqual(draft.items.map(\.id), ids)
+        XCTAssertEqual(selected(draft), ["week2", "due"], "The due task is the weekly priority. Only week2 still fits")
+        XCTAssertEqual(draft.items.filter(\.isMore).map(\.id), ["week1"], "The week's late and due-soon tasks always stay visible")
+        usual = 15
+        XCTAssertEqual(selected(planner().draft(.today, state: state)), ["due"], "Work due today stays selected above the usual time")
+        let undated = FocusSelections(choices: [period(.week, now).id: ["week1", "week2"]])
+        XCTAssertEqual(selected(planner().draft(.today, state: undated)), ["week1"], "One weekly priority always starts selected")
         usual = 600
-        XCTAssertEqual(selected(planner().draft(.today, state: state)), ["week1", "week2", "due", "late", "tomorrow"])
+        XCTAssertEqual(selected(planner().draft(.today, state: state)), ids)
     }
 
     func testScheduledPrioritiesAndDuplicatesAreHandled() {
@@ -141,17 +153,19 @@ final class FocusTests: XCTestCase {
         var big = task("big")
         big.steps = [task("first"), task("second", due: at(0))]
         roots = [big]
-        let state = FocusSelections(choices: [period(.day, now).id: ["first"]])
+        let state = FocusSelections(choices: [period(.day, now).id: ["first"], period(.week, now).id: ["big"]])
         XCTAssertEqual(planner().draft(.today, state: state).items.map(\.id), ["first", "second"])
     }
 
     func testCarryoverUsesTheLastPlannedDayAndRecentMissedSessions() {
-        roots = [task("old"), task("recent"), task("missed"), task("moved"), task("asked"), task("left")]
+        roots = [task("old"), task("recent"), task("missed"), task("moved"), task("asked"), task("left"),
+                 task("outside")]
         sessions = [session("missed", at(15, day: 1), status: .unfinished, missed: true),
                     session("moved", at(15, day: 1), status: .unfinished, missed: true), session("moved", at(15, day: 4)),
                     session("asked", at(15, day: 1), status: .unfinished)]
         let today = period(.day, now)
-        let state = FocusSelections(choices: ["day:2026-11-28": ["old"], "day:2026-11-30": ["recent", "left"]],
+        let state = FocusSelections(choices: ["day:2026-11-28": ["old"], "day:2026-11-30": ["recent", "left", "outside"],
+                                              period(.week, now).id: ["old", "recent", "missed", "moved", "asked", "left"]],
                                     leftOut: [today.id: ["left"]])
         let items = planner().carryover(to: today, state: state)
         XCTAssertEqual(items.map(\.id), ["recent", "missed"])
@@ -161,7 +175,9 @@ final class FocusTests: XCTestCase {
     func testDeadlineTimeDecidesWhetherASessionCoversIt() {
         roots = [task("early", due: at(17), timed: true), task("after", due: at(12), timed: true)]
         sessions = [session("early", at(14)), session("after", at(14))]
-        XCTAssertEqual(planner().draft(.today, state: FocusSelections()).items.map(\.id), ["after"])
+        // Today's session already covers a weekly priority, so only the unmet deadline brings one back.
+        XCTAssertEqual(planner().draft(.today, state: FocusSelections(choices: [
+            period(.week, now).id: ["early", "after"]])).items.map(\.id), ["after"])
     }
 
     func testNowPrefersTheSessionThatIsDueThenTasksWithoutATimeToday() {
@@ -184,6 +200,7 @@ final class FocusTests: XCTestCase {
         completed = [done]
         let store = makeStore()
         let today = period(.day, now), yesterday = period(.day, at(9, day: 1))
+        planWeek(["keep", "carry", "drop"], in: store)
         ["carry", "drop"].forEach { store.add($0, to: yesterday) }
         ["done", "keep", "missing"].forEach { store.add($0, to: today) }
         store.offerPlan()
@@ -209,7 +226,9 @@ final class FocusTests: XCTestCase {
     func testSkipSavesNoChoicesAndReviewStaysAvailable() {
         roots = [task("a")]
         let store = makeStore()
+        planWeek(["a"], in: store)
         store.add("a", to: period(.day, at(9, day: 1)))
+        store.dismissUndo()
         let choices = store.state.choices
         store.offerPlan()
         store.skipPlan()
@@ -257,7 +276,7 @@ final class FocusTests: XCTestCase {
         XCTAssertEqual(store.draft?.kind, .thisWeek)
         XCTAssertEqual(goalOffers, 1)
         store.skipPlan()
-        XCTAssertNotEqual(store.draft?.kind, .thisWeek)
+        XCTAssertNil(store.draft)
         goals = [period(.week, now).id: ["goal"]]
         XCTAssertEqual(planner().draft(.today, state: store.state).items.map(\.reason), ["Long-term goal"])
         XCTAssertEqual(planner().draft(.thisWeek, state: store.state).items, [])
@@ -267,20 +286,23 @@ final class FocusTests: XCTestCase {
     func testOpenPlanKeepsChoicesWhenTasksChangeAndClosesOnANewDay() {
         roots = [task("a", due: at(0)), task("b", due: at(0))]
         let store = makeStore()
+        planWeek(["a", "b"], in: store)
         store.offerPlan()
         store.togglePick("a")
-        roots = [task("a", due: at(0)), task("new", due: at(0))]
+        store.choose("new", inPeriodID: period(.week, now).id)
+        let choices = store.state.choices
+        roots = [task("a", due: at(0)), task("new", due: at(0)), task("outside", due: at(0))]
         XCTAssertFalse(store.refreshPlan())
         XCTAssertEqual(store.draft.map(selected), ["b"])
         XCTAssertEqual(store.draft?.items.map(\.id), ["a", "b", "new"])
-        XCTAssertEqual(store.draft?.items.last?.isMore, false, "A new due task is visible but not selected")
+        XCTAssertEqual(store.draft?.items.last?.isMore, false, "A due task added to the week is visible but not selected")
         store.add("extra", to: period(.day, now))
         XCTAssertTrue(store.contains("extra", in: period(.day, now)))
-        XCTAssertTrue(store.state.choices.isEmpty, "Additions stay in the open plan until it's used")
+        XCTAssertEqual(store.state.choices, choices, "Additions stay in the open plan until it's used")
         now = at(9, day: 3)
         XCTAssertTrue(store.refreshPlan())
         XCTAssertNil(store.draft)
-        XCTAssertTrue(store.state.choices.isEmpty)
+        XCTAssertEqual(store.state.choices, choices)
     }
 
     func testPlanWaitsForTasksAndDoesNotOpenBeforeSixOrWithNothingToSuggest() {
@@ -298,8 +320,131 @@ final class FocusTests: XCTestCase {
         now = at(6)
         store.offerPlan()
         XCTAssertEqual(store.draft?.items.map(\.id), ["a"])
+        store.togglePick("a")
+        store.usePlan()
+        XCTAssertEqual(store.draft?.kind, .today)
         store.usePlan()
         XCTAssertEqual(handledDays, 1)
+    }
+
+    // MARK: Week before day
+
+    func testTodayOffersOnlyTheWeeksTasksAndTheirSteps() {
+        var big = task("big"); big.steps = [task("step"), task("dueStep", due: at(0))]
+        var partial = task("partial"); partial.steps = [task("inWeek"), task("sibling", due: at(0))]
+        roots = [big, partial, task("goal"), task("late", due: at(0, day: 1)), task("dueToday", due: at(0)),
+                 task("tomorrow", due: at(0, day: 3)), task("mine")]
+        let week = period(.week, now), today = period(.day, now)
+        goals = [week.id: ["goal"]]
+        var state = FocusSelections(choices: [week.id: ["big", "inWeek"], period(.day, at(9, day: 1)).id: ["late"]])
+        let draft = planner().draft(.today, state: state)
+        XCTAssertEqual(draft.items.map(\.id), ["step", "inWeek", "goal", "dueStep"])
+        XCTAssertEqual(planner().carryover(to: today, state: state), [])
+        XCTAssertFalse(planner().isInWeek("partial", state), "Choosing a step doesn't include its big task")
+        XCTAssertEqual(planner().dueOutsideWeek(state, choosing: draft.items.map(\.id)), 3,
+                       "The sibling step and two tasks are due by tomorrow. Older late tasks aren't counted")
+        state.choices[today.id] = ["mine"]
+        XCTAssertEqual(planner().draft(.today, state: state).items.first?.id, "mine",
+                       "A task the user put in Today isn't dropped")
+    }
+
+    func testTheWeekListsEveryUnfinishedTaskWithoutSelectingTheBacklog() {
+        var big = task("big"); big.steps = [task("step", due: at(0, day: 4))]
+        roots = [task("undated"), task("friday", due: at(0, day: 5)), big, task("late", due: at(0, day: 1)),
+                 task("carry", due: at(0, day: 1)), task("chosen"), task("goal")]
+        let week = period(.week, now), next = period(.week, at(9, day: 9))
+        goals = [week.id: ["goal"]]
+        let state = FocusSelections(choices: [week.id: ["chosen"], period(.week, at(9, day: 25, month: 11)).id: ["carry"]])
+        let draft = planner().draft(.thisWeek, state: state)
+        XCTAssertEqual(draft.items.map(\.id), ["chosen", "carry", "late", "big", "friday", "undated"])
+        XCTAssertEqual(selected(draft), ["chosen", "carry"])
+        XCTAssertEqual(draft.items.first { $0.id == "big" }?.dueTaskID, "step")
+        XCTAssertFalse(draft.items.contains(where: \.isMore))
+        let later = planner().draft(.nextWeek, state: FocusSelections(choices: [next.id: ["friday"]]))
+        XCTAssertEqual(Set(later.items.map(\.id)), Set(roots.map(\.id)))
+        XCTAssertEqual(selected(later), ["friday"])
+    }
+
+    func testPlanningTodayStartsWithTheWeekUntilItIsConfirmed() {
+        roots = [task("a"), task("b")]
+        let store = makeStore()
+        let week = period(.week, now), today = period(.day, now)
+        store.add("a", to: week)
+        store.openPlan(.today)
+        XCTAssertEqual(store.draft?.kind, .thisWeek, "Adding a task by hand doesn't plan the week")
+        store.skipPlan()
+        XCTAssertNil(store.draft, "Skipping the week doesn't open Today")
+        XCTAssertEqual(handledDays, 1)
+        store.offerPlan()
+        XCTAssertNil(store.draft, "It isn't offered again that day")
+        store.openPlan(.today)
+        XCTAssertEqual(store.draft?.kind, .thisWeek, "The user can still ask, and the week still comes first")
+        store.skipPlan()
+
+        now = at(9, day: 3)
+        store.offerPlan()
+        XCTAssertEqual(store.draft?.kind, .thisWeek, "A new day starts with the unplanned week")
+        store.togglePick("a")
+        XCTAssertFalse(store.canUsePlan(planner()))
+        store.usePlan()
+        XCTAssertEqual(store.draft?.kind, .thisWeek, "An empty week can't lead to Today")
+        store.togglePick("b")
+        store.usePlan()
+        XCTAssertEqual(store.draft?.kind, .today)
+        XCTAssertEqual(store.draft?.items.map(\.id), ["b"])
+        XCTAssertTrue(makeStore().planner().isWeekPlanned(makeStore().state), "The planned week survives a restart")
+        store.undoLast()
+        XCTAssertEqual(store.draft?.kind, .thisWeek)
+        XCTAssertFalse(planner().isWeekPlanned(store.state), "Undo also makes the week unplanned")
+        store.usePlan()
+        store.usePlan()
+        XCTAssertNil(store.draft)
+
+        now = at(9, day: 4)
+        store.openPlan(.today)
+        XCTAssertEqual(store.draft?.kind, .today, "A planned week isn't asked about again")
+        store.skipPlan()
+        now = at(9, day: 7)
+        store.openPlan(.today)
+        XCTAssertEqual(store.draft?.kind, .thisWeek, "Each week needs its own plan")
+        XCTAssertTrue(store.choices(in: today).isEmpty)
+    }
+
+    func testChangingTheWeekKeepsTodaysUnsavedChoices() {
+        var big = task("big"); big.steps = [task("step"), task("other")]
+        roots = [big, task("a"), task("b"), task("c")]
+        let store = makeStore()
+        planWeek(["big", "a", "b"], in: store)
+        store.openPlan(.today)
+        store.togglePick("a")
+        store.add("other", to: period(.day, now))
+        store.changeWeek()
+        XCTAssertEqual(store.draft?.kind, .thisWeek)
+        store.skipPlan()
+        XCTAssertEqual(store.draft.map(selected), ["step", "b", "other"], "Going back keeps the same choices")
+        store.changeWeek()
+        store.togglePick("b"); store.togglePick("c")
+        store.usePlan()
+        XCTAssertEqual(store.draft?.items.map(\.id), ["step", "a", "c", "other"])
+        XCTAssertEqual(store.draft.map(selected), ["step", "c", "other"])
+        XCTAssertTrue(store.choices(in: period(.day, now)).isEmpty)
+        store.undoLast()
+        XCTAssertEqual(store.draft?.kind, .thisWeek)
+        store.skipPlan()
+        XCTAssertEqual(store.draft.map(selected), ["step", "b", "other"], "Undo brings back the earlier choices")
+    }
+
+    func testChoicesSavedBeforeThisChangeStillLoad() throws {
+        let week = period(.week, now).id
+        let old = #"{"choices":{"\#(week)":["a"]},"leftOut":{},"handled":["\#(week)"]}"#
+        defaults.set(Data(old.utf8), forKey: "focus.state.v1")
+        roots = [task("a")]
+        let store = makeStore()
+        XCTAssertNil(defaults.data(forKey: "focus.state.v1.unreadable"))
+        XCTAssertEqual(store.choices(in: period(.week, now)), ["a"])
+        store.openPlan(.today)
+        XCTAssertEqual(store.draft?.kind, .thisWeek, "An older week is confirmed once from the full list")
+        XCTAssertEqual(store.draft.map(selected), ["a"])
     }
 
     func testAddRemoveReorderAndUndoChangeOnlyFocus() {
@@ -397,8 +542,14 @@ final class FocusTests: XCTestCase {
                  task("Email the registrar about the enrollment form", 10, due: at(0, day: 1)), task("Read chapter 6", 90)]
         sessions = [session("Read chapter 6", at(14), minutes: 90)]
         let store = makeStore()
-        store.add("Research proposal", to: period(.week, now))
-        store.add("Review lecture notes", to: period(.week, now))
+        for scheme in [ColorScheme.light, .dark] {
+            for width in [490.0, 948.0] {
+                store.openPlan(.today)
+                XCTAssertLessThanOrEqual(try render(store, width, scheme, "focus-week-first-\(Int(width))-\(scheme)").height, 420)
+                store.skipPlan()
+            }
+        }
+        planWeek(["Research proposal", "Review lecture notes", "ECON problem set"], in: store)
         store.add("Review lecture notes", to: period(.day, at(9, day: 1)))
         store.dismissUndo()
         // 490 includes this check's padding. It matches the Focus section in the narrowest Dashboard with Deadlines open.
@@ -445,6 +596,7 @@ final class FocusTests: XCTestCase {
         store.add("proposal", to: period(.week, now))
         let today = period(.day, now)
         store.offerPlan()
+        XCTAssertEqual(store.draft?.kind, .thisWeek)
         let window = NSWindow(contentRect: NSRect(x: 60, y: 60, width: 948, height: 600), styleMask: [.titled, .closable],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -453,6 +605,17 @@ final class FocusTests: XCTestCase {
         defer { window.close() }
         settle()
 
+        XCTAssertNotNil(find("focus-week-first", window), "The reason is shown before the week is planned")
+        try press("focus-choice-a", window)
+        try press("focus-choice-b", window)
+        try press("focus-use-plan", window)
+        XCTAssertEqual(store.draft?.kind, .today)
+        XCTAssertNil(find("focus-week-first", window))
+        XCTAssertNil(find("focus-choice-c", window), "Today doesn't list tasks outside the week")
+        try press("focus-change-week", window)
+        XCTAssertNil(find("focus-week-first", window), "The reason isn't repeated once the week is planned")
+        try press("focus-skip-plan", window)
+        XCTAssertEqual(store.draft?.kind, .today)
         XCTAssertNil(find("focus-start-now", window), "Only the plan's button is highlighted while planning")
         try press("focus-choice-b", window)
         XCTAssertTrue(store.choices(in: today).isEmpty)
@@ -471,12 +634,36 @@ final class FocusTests: XCTestCase {
         settle()
         try press("focus-add-today-outline", window)
         XCTAssertEqual(store.choices(in: today), ["outline"])
-        XCTAssertEqual(store.choices(in: period(.week, now)), ["proposal"])
+        XCTAssertEqual(store.choices(in: period(.week, now)), ["proposal", "a", "b"])
         XCTAssertNil(find("focus-add-today-outline", window))
         try press("focus-plan-next-week", window)
         XCTAssertEqual(store.draft?.kind, .nextWeek)
         try press("focus-skip-plan", window)
         XCTAssertNil(store.draft)
+    }
+
+    func testLongWeekListCanBeSavedFromTheBottomAndTodaysPickerShowsOnlyTheWeek() throws {
+        roots = (0..<60).map { task("t\($0)") }
+        let store = makeStore()
+        store.openPlan(.today)
+        let window = NSWindow(contentRect: NSRect(x: 60, y: 60, width: 490, height: 2400), styleMask: [.titled, .closable],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: FocusSection(store: store, now: now).workspaceAppearance())
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        settle()
+        XCTAssertNotNil(find("focus-choice-t59", window), "Every task is listed")
+        try press("focus-choice-t3", window)
+        try press("focus-use-plan-bottom", window)
+        XCTAssertEqual(store.choices(in: period(.week, now)), ["t3"])
+        XCTAssertEqual(store.draft?.items.map(\.id), ["t3"])
+        XCTAssertNil(find("focus-use-plan-bottom", window))
+        window.contentView = NSHostingView(rootView: FocusTaskPicker(store: store, planner: planner(),
+                                                                     period: period(.day, now), onlyThisWeek: true))
+        settle()
+        XCTAssertNotNil(find("focus-pick-t3", window))
+        XCTAssertNil(find("focus-pick-t4", window))
     }
 
     func testNativePickerAddsSeveralTasksWithoutClosing() throws {

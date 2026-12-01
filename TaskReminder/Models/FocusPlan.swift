@@ -32,6 +32,19 @@ struct FocusSelections: Codable, Equatable {
     var leftOut: [String: [String]] = [:]
     /// Periods whose plan was used or skipped after they began.
     var handled: Set<String> = []
+    /// Weeks whose plan was confirmed. Skipping a plan or adding tasks by hand doesn't count.
+    var planned: Set<String> = []
+}
+
+extension FocusSelections {
+    /// Choices saved before `planned` was added must still load.
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(choices: try values.decode([String: [String]].self, forKey: .choices),
+                  leftOut: try values.decode([String: [String]].self, forKey: .leftOut),
+                  handled: try values.decode(Set<String>.self, forKey: .handled),
+                  planned: try values.decodeIfPresent(Set<String>.self, forKey: .planned) ?? [])
+    }
 }
 
 struct FocusSession: Identifiable, Equatable {
@@ -66,6 +79,26 @@ struct FocusDraft: Equatable {
     var showsMore = false
     /// Planning Today comes next.
     var continuesToToday = false
+    /// Today's unsaved choices, kept while the user changes the week.
+    var todayDraft: TodayDraft?
+
+    struct TodayDraft: Equatable {
+        var periodID: String
+        var items: [Item]
+    }
+
+    /// Brings back the user's choices for tasks that are still offered, and tasks they added.
+    mutating func restore(_ saved: TodayDraft) {
+        guard saved.periodID == period.id else { return }
+        for old in saved.items {
+            if let index = items.firstIndex(where: { $0.id == old.id }) {
+                items[index].isOn = old.isOn
+                items[index].isMore = !old.isOn && old.isMore && items[index].dueTaskID == nil
+            } else if old.reason == "Added" {
+                items.append(old)
+            }
+        }
+    }
 
     /// Adds new suggestions without changing anything the user has already decided.
     mutating func merge(_ fresh: FocusDraft) {
@@ -76,7 +109,7 @@ struct FocusDraft: Equatable {
             } else {
                 var added = item
                 added.isOn = false
-                added.isMore = item.dueTaskID == nil
+                added.isMore = kind == .today && item.dueTaskID == nil
                 items.append(added)
             }
         }
@@ -171,6 +204,21 @@ struct FocusPlanner {
     func startable(_ task: TaskItem) -> TaskItem { task.nextStep ?? task }
     func goalIDs(in period: FocusPeriod) -> [String] { goals[period.id] ?? [] }
 
+    /// This Week's choices and long-term goals. Today's plan comes only from these.
+    func weekTaskIDs(_ state: FocusSelections) -> Set<String> {
+        Set((state.choices[thisWeek.id] ?? []) + goalIDs(in: thisWeek))
+    }
+
+    /// Choosing a big task for the week includes its steps. Choosing a step doesn't include the rest of the task.
+    func isInWeek(_ id: String, _ state: FocusSelections) -> Bool {
+        let week = weekTaskIDs(state)
+        return week.contains(id) || (parents[id].map(week.contains) ?? false)
+    }
+
+    func isWeekPlanned(_ state: FocusSelections) -> Bool {
+        state.planned.contains(thisWeek.id) && !weekTaskIDs(state).isEmpty
+    }
+
     /// The same task, or a big task and one of its steps. Two steps of the same task are separate.
     func overlaps(_ first: String, _ second: String) -> Bool {
         first == second || parents[first] == second || parents[second] == first
@@ -250,7 +298,7 @@ struct FocusPlanner {
         let left = Set(state.leftOut[period.id] ?? [])
         func isOffered(_ id: String) -> Bool {
             isOpen(id) && !left.contains(id) && !chosen.contains { overlaps($0, id) } &&
-                !(period.kind == .day && hasSessionToday(id))
+                !(period.kind == .day && (hasSessionToday(id) || !isInWeek(id, state)))
         }
         // Look back a week for days and four weeks for weeks, in case some had no plan.
         var items: [FocusDraft.Item] = []
@@ -299,17 +347,44 @@ struct FocusPlanner {
         return byDeadline(upcoming.filter(isDueToday)) + rank(late) + byDeadline(upcoming.filter { !isDueToday($0) })
     }
 
+    /// How many unplanned tasks are due today or tomorrow but aren't in This Week.
+    func dueOutsideWeek(_ state: FocusSelections, choosing selected: [String]) -> Int {
+        let covered = weekTaskIDs(state).union(selected)
+        let due = urgent(state).filter { task in
+            (!isLate(task) || isDueToday(task)) && !covered.contains { overlaps($0, task.id) }
+        }
+        let ids = Set(due.map(\.id))
+        return due.filter { !(parents[$0.id].map(ids.contains) ?? false) }.count
+    }
+
     func draft(_ kind: FocusDraft.Kind, state: FocusSelections) -> FocusDraft {
         let period = period(for: kind)
         return FocusDraft(kind: kind, period: period, items: kind == .today ? todayItems(state) : weekItems(period, state))
     }
 
+    /// The week is chosen from every unfinished task, so none are hidden. Only earlier choices and
+    /// unfinished priorities start selected.
     private func weekItems(_ period: FocusPeriod, _ state: FocusSelections) -> [FocusDraft.Item] {
         let goals = Set(goalIDs(in: period))
-        return (state.choices[period.id] ?? []).filter(isOpen).map {
+        let items = (state.choices[period.id] ?? []).filter(isOpen).map {
             FocusDraft.Item(id: $0, reason: "Already chosen", isOn: true)
         } + carryover(to: period, state: state).filter { !goals.contains($0.id) }.map {
             FocusDraft.Item(id: $0.id, reason: $0.reason, isOn: true)
+        }
+        let listed = goals.union(items.map(\.id))
+        // A big task is as urgent as its earliest unfinished step.
+        let others = openTasks.filter { parents[$0.id] == nil && !listed.contains($0.id) }.map { task in
+            (task: task, due: ([task] + task.steps.filter { !$0.isCompleted }).filter { deadline($0) != nil }
+                .min { deadline($0)! < deadline($1)! })
+        }
+        let due = Dictionary(uniqueKeysWithValues: others.map { ($0.task.id, $0.due) })
+        func date(_ task: TaskItem) -> Date { due[task.id].flatMap { $0 }.flatMap(deadline) ?? .distantFuture }
+        let late = others.map(\.task).filter { date($0) < now }
+        let upcoming = others.map(\.task).filter { date($0) >= now && date($0) != .distantFuture }
+        let undated = others.map(\.task).filter { date($0) == .distantFuture }
+        let sorted = rank(late) + upcoming.sorted { (date($0), $0.id) < (date($1), $1.id) } + rank(undated)
+        return items + sorted.map {
+            FocusDraft.Item(id: $0.id, reason: "", dueTaskID: due[$0.id].flatMap { $0?.id }, isOn: false)
         }
     }
 
@@ -327,9 +402,11 @@ struct FocusPlanner {
                 }
                 return
             }
+            guard isInWeek(id, state) else { return }
             rows.append((FocusDraft.Item(id: id, reason: reason, dueTaskID: due, isOn: false), group))
         }
 
+        // Tasks the user already put in Today stay, even if they aren't in This Week.
         let chosen = (state.choices[today.id] ?? []).filter(isOpen)
         for id in chosen where !rows.contains(where: { $0.item.id == id }) {
             let due = tasks[id].map(isDueSoon) == true ? id : nil
@@ -367,7 +444,7 @@ struct FocusPlanner {
         }
         return rows.map { row in
             var item = row.item
-            item.isMore = !item.isOn && item.dueTaskID == nil // Never hide late work or work due soon.
+            item.isMore = !item.isOn && item.dueTaskID == nil // Never hide the week's late or due-soon tasks.
             return item
         }
     }

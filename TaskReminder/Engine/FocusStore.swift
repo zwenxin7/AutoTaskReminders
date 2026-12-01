@@ -195,7 +195,12 @@ final class FocusStore: ObservableObject {
         prepareSessions()
         let planner = planner()
         let week = planner.thisWeek
-        if !state.handled.contains(week.id),
+        if !planner.isWeekPlanned(state) {
+            if evenIfEmpty || !planner.draft(.thisWeek, state: state).items.isEmpty ||
+                !planner.goalIDs(in: week).isEmpty || goalsNeedPlanning(week) {
+                open(.thisWeek, continuesToToday: true)
+            }
+        } else if !state.handled.contains(week.id),
            !planner.carryover(to: week, state: state).isEmpty || goalsNeedPlanning(week) {
             open(.thisWeek, continuesToToday: true)
         } else if evenIfEmpty || !planner.draft(.today, state: state).items.isEmpty {
@@ -203,10 +208,29 @@ final class FocusStore: ObservableObject {
         }
     }
 
+    /// Today's plan comes from the week's plan, so an unplanned week comes first.
     func openPlan(_ kind: FocusDraft.Kind) {
         guard isReady() else { return }
         prepareSessions()
-        open(kind)
+        if kind == .today, !planner().isWeekPlanned(state) {
+            open(.thisWeek, continuesToToday: true)
+        } else {
+            open(kind)
+        }
+    }
+
+    /// Opens the week from Today's plan, then returns to it with the same choices.
+    func changeWeek() {
+        guard let plan = draft, plan.kind == .today, isReady() else { return }
+        open(.thisWeek, continuesToToday: true,
+             todayDraft: FocusDraft.TodayDraft(periodID: plan.period.id, items: plan.items))
+    }
+
+    /// Today can't be planned from an empty week.
+    func canUsePlan(_ planner: FocusPlanner) -> Bool {
+        guard let plan = draft, plan.continuesToToday else { return draft != nil }
+        return plan.items.contains { $0.isOn && planner.isOpen($0.id) } ||
+            choices(in: plan.period).contains { !planner.isOpen($0) } || !planner.goalIDs(in: plan.period).isEmpty
     }
 
     func togglePick(_ id: String) {
@@ -229,6 +253,7 @@ final class FocusStore: ObservableObject {
         refreshPlan()
         guard let plan = draft, isReady() else { return }
         let planner = planner()
+        guard canUsePlan(planner) else { return }
         let chosen = plan.items.filter { $0.isOn && planner.isOpen($0.id) }.map(\.id)
         // Keep finished tasks, and tasks missing from this sync.
         let kept = choices(in: plan.period).filter { !planner.isOpen($0) && !chosen.contains($0) }
@@ -239,17 +264,25 @@ final class FocusStore: ObservableObject {
             let previous = ($0.leftOut[plan.period.id] ?? []).filter { !chosen.contains($0) }
             $0.leftOut[plan.period.id] = previous + left.filter { !previous.contains($0) }
             if plan.kind != .nextWeek { $0.handled.insert(plan.period.id) }
+            if plan.kind != .today { $0.planned.insert(plan.period.id) }
         }
         finish(plan)
     }
 
-    /// Closes the plan without changing any choices.
+    /// Closes the plan without changing any choices. If the week still isn't planned, Today is skipped too.
     func skipPlan() {
         guard let plan = draft else { return }
         if plan.kind != .nextWeek {
+            let skipsToday = plan.continuesToToday && !planner().isWeekPlanned(state)
             var updated = state
             updated.handled.insert(plan.period.id)
+            if skipsToday { updated.handled.insert(period(.day).id) }
             if updated != state { undo = nil; save(updated) }
+            if skipsToday {
+                didHandleToday()
+                draft = nil
+                return
+            }
         }
         finish(plan)
     }
@@ -280,12 +313,14 @@ final class FocusStore: ObservableObject {
 
     private func finish(_ plan: FocusDraft) {
         if plan.kind == .today { didHandleToday() }
-        if plan.continuesToToday { open(.today) } else { draft = nil }
+        if plan.continuesToToday { open(.today, todayDraft: plan.todayDraft) } else { draft = nil }
     }
 
-    private func open(_ kind: FocusDraft.Kind, continuesToToday: Bool = false) {
+    private func open(_ kind: FocusDraft.Kind, continuesToToday: Bool = false,
+                      todayDraft: FocusDraft.TodayDraft? = nil) {
         var value = planner().draft(kind, state: state)
         value.continuesToToday = continuesToToday
+        if kind == .today { todayDraft.map { value.restore($0) } } else { value.todayDraft = todayDraft }
         if kind == .thisWeek, goalsNeedPlanning(value.period) { didOfferGoals() }
         show(value)
     }
@@ -316,6 +351,7 @@ final class FocusStore: ObservableObject {
         value.choices = value.choices.filter { isCurrent($0.key) && !$0.value.isEmpty }
         value.leftOut = value.leftOut.filter { isCurrent($0.key) && !$0.value.isEmpty }
         value.handled = value.handled.filter(isCurrent)
+        value.planned = value.planned.filter(isCurrent)
         guard let data = try? JSONEncoder().encode(value) else { return }
         defaults.set(data, forKey: Self.key)
         state = value
