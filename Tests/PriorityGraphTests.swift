@@ -149,7 +149,24 @@ final class PriorityGraphTests: XCTestCase {
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
             eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1))
         guard type == .mouseMoved else { return window.sendEvent(event) }
+        try cross(.mouseEntered, point, in: window)
         try XCTUnwrap(window.contentView).mouseMoved(with: event)
+    }
+
+    /// SwiftUI ignores movement until the pointer enters, so send the same sequence AppKit does.
+    /// Otherwise the result depends on where the real pointer is.
+    private func cross(_ type: NSEvent.EventType, _ point: NSPoint, in window: NSWindow) throws {
+        let view = try XCTUnwrap(window.contentView)
+        let areas = view.trackingAreas.filter {
+            ($0.owner as? NSView) === view && $0.options.contains(.mouseEnteredAndExited)
+        }
+        XCTAssertFalse(areas.isEmpty)
+        for area in areas {
+            let event = try XCTUnwrap(NSEvent.enterExitEvent(with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, trackingNumber: Int(bitPattern: Unmanaged.passUnretained(area).toOpaque()), userData: nil))
+            if type == .mouseEntered { view.mouseEntered(with: event) } else { view.mouseExited(with: event) }
+        }
     }
 
     private func center(_ identifier: String, in window: NSWindow) throws -> NSPoint {
@@ -232,12 +249,17 @@ final class PriorityGraphTests: XCTestCase {
         try await withMap(tasks) { window in
             let one = try self.center("priority-graph-marker-one", in: window)
             let two = try self.center("priority-graph-marker-two", in: window)
+            try self.cross(.mouseExited, NSPoint(x: -20, y: -20), in: window)
+            await self.settle()
             let before = try self.pixels(window)
             for (name, point) in [("one", one), ("two", two)] {
                 try self.send(.mouseMoved, NSPoint(x: point.x + 12, y: point.y), to: window)
                 await self.settle()
                 XCTAssertNotEqual(try self.pixels(window, "priority-map-hover-\(name)"), before)
             }
+            try self.cross(.mouseExited, NSPoint(x: -20, y: -20), in: window)
+            await self.settle()
+            XCTAssertEqual(try self.pixels(window), before, "Leaving the map must hide the card.")
 
             // Click beside a point, then open another task. Unchanged details are replaced.
             try self.send(.leftMouseDown, NSPoint(x: one.x + 12, y: one.y), to: window)
