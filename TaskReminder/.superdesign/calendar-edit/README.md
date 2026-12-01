@@ -31,7 +31,7 @@ The user asked for this on December 1, 2026, after asking how to move a task ski
 
 - The button uses the same free-time rules as Deadlines and Later (`SmartLaterRules`): at least 30 minutes from now, with 5 minutes around events, other sessions and a running task's expected finish. It stays within reminder hours (8 AM to 10 PM here) and before an upcoming deadline. At 2:20 PM, the first possible time is 3:00.
 - It always moves the original session, however long ago it was missed, so no copy is left behind. The deadline stays, and Undo restores the old time and length.
-- It names the day if it isn't today. The move opens that day and highlights the session.
+- It names the day if it isn't today. The move opens that day, scrolls to the session and gives it keyboard focus.
 - It looks for time for the whole session first, even if that's on another day. If none fits, the button offers less time and shows the length, such as **Move to 9:00 PM · 1h**. As with Later, the session becomes that long.
 - With no free time, it says so. You can still drag the session or change its time.
 - The button is hidden during an edit, and the − and + buttons don't move. Long-term sessions don't have it, because Later can't move them yet.
