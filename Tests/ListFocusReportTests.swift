@@ -45,8 +45,8 @@ final class ListFocusReportTests: XCTestCase {
     }
 
     func testWeeklyReportUsesCompleteCalendarWeeksAndKeepsZeroWeeks() {
-        var mondayCalendar = calendar
-        mondayCalendar.firstWeekday = 2
+        var sundayCalendar = calendar
+        sundayCalendar.firstWeekday = 1 // Weeks must start on Monday anyway.
         let report = ListFocusReport.make(events: [
             event(date(9, 28).addingTimeInterval(-1)),
             event(date(9, 28), seconds: 300),
@@ -54,7 +54,7 @@ final class ListFocusReportTests: XCTestCase {
             event(date(11, 8), seconds: 900),
             event(date(11, 9), seconds: 1_200),
             event(date(11, 16), seconds: 2_400)
-        ], granularity: .week, now: date(11, 17, 12), calendar: mondayCalendar)
+        ], granularity: .week, now: date(11, 17, 12), calendar: sundayCalendar)
 
         XCTAssertEqual(report.start, date(9, 28))
         XCTAssertEqual(report.end, date(11, 16))
@@ -66,6 +66,32 @@ final class ListFocusReportTests: XCTestCase {
         XCTAssertEqual(report.dailyAverageSeconds, 750)
         XCTAssertEqual(report.periods.map(\.isCounted), [true, false, false, false, false, true, true])
         XCTAssertEqual(report.periods[5].focusedDays, [600, 900])
+    }
+
+    func testWeeksStartOnMondayWhateverTheMacSettingIncludingAcrossNewYear() {
+        for firstWeekday in [1, 2, 7] {
+            for minimumDays in [1, 4] {
+                var setting = calendar
+                setting.firstWeekday = firstWeekday
+                setting.minimumDaysInFirstWeek = minimumDays
+                // On Monday, November 30, the week that ended on Sunday is complete and includes Sunday.
+                let report = ListFocusReport.make(events: [
+                    event(date(11, 23).addingTimeInterval(-1), seconds: 300), event(date(11, 23), seconds: 600),
+                    event(date(11, 29, 20), seconds: 6_960), event(date(11, 30), seconds: 900)
+                ], granularity: .week, now: date(11, 30, 14), calendar: setting)
+                XCTAssertEqual(report.periods.last?.date, date(11, 23))
+                XCTAssertEqual(report.periods.last?.lastDate, date(11, 29))
+                XCTAssertEqual(report.periods.suffix(2).map(\.seconds), [300, 7_560])
+                XCTAssertEqual(report.periods.last?.focusedDays, [600, 6_960])
+
+                let january = calendar.date(from: DateComponents(year: 2027, month: 1, day: 5))!
+                let newYear = calendar.date(from: DateComponents(year: 2027, month: 1, day: 1, hour: 9))!
+                let across = ListFocusReport.make(events: [event(date(12, 28)), event(newYear, seconds: 1_200)],
+                                                  granularity: .week, now: january, calendar: setting)
+                XCTAssertEqual(across.periods.last?.date, date(12, 28))
+                XCTAssertEqual(across.periods.map(\.seconds), [0, 0, 0, 0, 0, 0, 1_800])
+            }
+        }
     }
 
     func testCalendarWindowSurvivesSpringAndAutumnDaylightSavingChanges() {
@@ -188,11 +214,11 @@ final class ListFocusReportTests: XCTestCase {
     }
 
     func testAWeekOfVeryShortDaysDoesNotCountEvenWhenItsTotalIsOverAMinute() {
-        var monday = calendar
-        monday.firstWeekday = 2
+        var sunday = calendar
+        sunday.firstWeekday = 1
         let report = ListFocusReport.make(events: (2...6).map { event(date(11, $0), seconds: 20) }
             + [event(date(11, 10), seconds: 3_600), event(date(11, 12), seconds: 1_800)],
-            granularity: .week, now: date(11, 17), calendar: monday)
+            granularity: .week, now: date(11, 17), calendar: sunday)
         XCTAssertEqual(report.totalSeconds, 5_500)
         XCTAssertEqual(report.countedPeriods.map(\.date), [date(11, 9)])
         XCTAssertEqual(report.averageSeconds, 5_400)
@@ -200,17 +226,17 @@ final class ListFocusReportTests: XCTestCase {
     }
 
     func testEarlierPagesMeetWithoutGapsOrOverlapAcrossDaylightSavingChanges() {
-        var monday = calendar
-        monday.firstWeekday = 2
+        var sunday = calendar
+        sunday.firstWeekday = 1
         for granularity in ListFocusReport.Granularity.allCases {
             let pages = (0...8).map {
                 ListFocusReport.make(events: [event(date(10, 30))], granularity: granularity, page: $0,
-                                     now: date(11, 17, 12), calendar: monday)
+                                     now: date(11, 17, 12), calendar: sunday)
             }
             for (later, earlier) in zip(pages, pages.dropFirst()) {
                 XCTAssertEqual(earlier.end, later.start)
                 XCTAssertEqual(earlier.periods.count, 7)
-                XCTAssertTrue(earlier.periods.allSatisfy { monday.component(.hour, from: $0.date) == 0 })
+                XCTAssertTrue(earlier.periods.allSatisfy { sunday.component(.hour, from: $0.date) == 0 })
             }
             XCTAssertEqual(pages.reduce(0) { $0 + $1.totalSeconds }, 600, "Each record belongs to exactly one page.")
             let page = pages.firstIndex { $0.totalSeconds > 0 }!

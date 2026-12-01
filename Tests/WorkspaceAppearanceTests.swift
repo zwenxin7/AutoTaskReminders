@@ -105,7 +105,7 @@ final class WorkspaceAppearanceTests: XCTestCase {
         let now = Date()
         let calendar = Calendar.current
         let dayStart = calendar.startOfDay(for: now)
-        let weekStart = try XCTUnwrap(calendar.dateInterval(of: .weekOfYear, for: now)).start
+        let weekStart = LongTermPlanningRules.mondayStart(for: now, calendar: calendar)
         let existing = AchievementMetrics.make(
             events: BehaviorAnalyticsStore.shared.fetchAllEvents(), completedLongTermTasks: 0, now: now
         )

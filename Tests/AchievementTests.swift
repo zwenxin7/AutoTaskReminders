@@ -33,6 +33,17 @@ final class AchievementTests: XCTestCase {
             event(now, seconds: nil, type: .taskCompleted)
         ]
 
+        // "Focus this week" starts on Monday even when the Mac's weeks start on Sunday.
+        var sundayCalendar = calendar
+        sundayCalendar.firstWeekday = 1
+        for (day, seconds) in [(24, 3_000.0), (29, 5_400), (30, 0)] {
+            XCTAssertEqual(AchievementMetrics.make(events: events, completedLongTermTasks: 0, now: date(day, hour: 12),
+                                                   calendar: sundayCalendar).weekFocusSeconds, seconds, "November \(day)")
+        }
+        let sundayFocus = [event(date(29, hour: 20), seconds: 6_960)]
+        XCTAssertEqual(AchievementMetrics.make(events: sundayFocus, completedLongTermTasks: 0, now: date(30, hour: 14),
+                                               calendar: sundayCalendar).weekFocusSeconds, 0)
+
         let metrics = AchievementMetrics.make(events: events, completedLongTermTasks: 4, now: now, calendar: calendar)
         XCTAssertEqual(metrics.todayFocusSeconds, 2_100)
         XCTAssertEqual(metrics.weekFocusSeconds, 3_000)

@@ -44,7 +44,7 @@ Screen Time also has an hourly graph for each day. Focus records keep only when 
 ## In the Mac app
 
 - `ListFocusReport` has the average rules, earlier periods and chart scale. `ListFocusReviewView` draws the chart. Saved focus records didn't change.
-- Weeks follow the Mac's calendar setting, like "Focus this week". The prototype always shows Monday to Sunday. The user's Mac is set to start weeks on Sunday, so weeks there run from Sunday to Saturday. Focus planning always starts weeks on Monday.
+- Weeks always start on Monday, whatever the Mac's calendar setting. The user chose this on November 30, 2026. The chart, "Focus this week" and Focus planning all use `LongTermPlanningRules.mondayStart`.
 - Selecting a bar clears the Task Type highlight if that type has no focus there. Otherwise its row would disappear, with no way to turn off the highlight.
 - The chart and table stack when half the width isn't enough for the chart. Before, the card could be wider than its space.
 - `ListFocusReportTests` checks the rules. `WorkspaceAppearanceTests` checks the chart in light and dark mode, selecting and hovering over bars, Escape, earlier periods and several widths. Set `TASKREMINDER_UI_OUTPUT` to an existing folder to save screenshots.

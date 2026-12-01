@@ -8,6 +8,11 @@ struct ListFocusReport {
         case week = "Weeks"
 
         var calendarComponent: Calendar.Component { self == .day ? .day : .weekOfYear }
+
+        /// Weeks always start on Monday, like Focus planning, whatever the Mac's calendar setting.
+        func start(of date: Date, calendar: Calendar) -> Date {
+            self == .day ? calendar.startOfDay(for: date) : LongTermPlanningRules.mondayStart(for: date, calendar: calendar)
+        }
     }
 
     struct ListTotal: Identifiable {
@@ -131,7 +136,7 @@ struct ListFocusReport {
         calendar: Calendar = .current
     ) -> ListFocusReport {
         let component = granularity.calendarComponent
-        let current = calendar.dateInterval(of: component, for: now)?.start ?? calendar.startOfDay(for: now)
+        let current = granularity.start(of: now, calendar: calendar)
         let end = calendar.date(byAdding: component, value: -7 * max(0, page), to: current)
             .map { calendar.startOfDay(for: $0) } ?? current
         let dates = (-7..<0).compactMap { offset in
@@ -154,7 +159,7 @@ struct ListFocusReport {
                 hasEarlierFocus = true
                 continue
             }
-            guard let periodStart = calendar.dateInterval(of: component, for: event.occurredAt)?.start else { continue }
+            let periodStart = granularity.start(of: event.occurredAt, calendar: calendar)
             // New records keep their original List after a task is moved or deleted.
             // Older events can only recover the List from the current task snapshot.
             let hasSnapshot = event.reminderListIdentifier != nil || event.reminderListName != nil

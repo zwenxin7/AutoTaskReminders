@@ -52,7 +52,7 @@ struct AchievementMetrics: Equatable, Sendable {
     ) -> AchievementMetrics {
         var metrics = AchievementMetrics(completedLongTermTasks: completedLongTermTasks)
         let dayStart = calendar.startOfDay(for: now)
-        let weekStart = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? dayStart
+        let weekStart = LongTermPlanningRules.mondayStart(for: now, calendar: calendar)
         for event in events {
             if event.type == .taskCompleted || event.type == .quickTodoCompleted {
                 metrics.completedTasks += 1
