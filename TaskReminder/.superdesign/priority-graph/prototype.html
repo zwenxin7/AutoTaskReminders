@@ -49,20 +49,19 @@ h2,h3,p{margin:0}button,select{font:inherit;color:inherit}button{border:0;backgr
 .none{position:absolute;inset:0;display:grid;place-items:center;font-size:12px;color:var(--muted);pointer-events:none}
 .none span{padding:5px 10px;border-radius:6px;background:var(--surface)}
 .pt{position:absolute;width:22px;height:22px;margin:-11px 0 0 -11px;display:grid;place-items:center;border-radius:50%;z-index:1}
-.pt:hover,.pt:focus-visible{z-index:3}.pt:focus-visible{border-radius:50%;outline-offset:0}.pt>i{width:12px;height:12px;border-radius:50%;background:var(--c);box-shadow:0 0 0 1px color-mix(in srgb,var(--c),light-dark(#000,#fff) 28%)}
-.pt:hover>i{transform:scale(1.25)}.pt.many>i{width:22px;height:22px;display:grid;place-items:center;background:var(--ring);box-shadow:none;font:600 10px/1 -apple-system,sans-serif}
+.pt.hot,.pt:focus-visible{z-index:3}
+.plot:not(.still) .pt{transition:left .22s ease-out,top .22s ease-out}.pt>i,.chip>i{transition:transform .16s ease-out}.pt:focus-visible{border-radius:50%;outline-offset:0}.pt>i{width:12px;height:12px;border-radius:50%;background:var(--c);box-shadow:0 0 0 1px color-mix(in srgb,var(--c),light-dark(#000,#fff) 28%)}
+.pt.hot>i,.chip.hot>i{transform:scale(1.35)}.pt.many.hot>i{transform:scale(1.15)}.pt.many>i{width:22px;height:22px;display:grid;place-items:center;background:var(--ring);box-shadow:none;font:600 10px/1 -apple-system,sans-serif}
 .pt.many>i span{width:16px;height:16px;border-radius:50%;display:grid;place-items:center;background:var(--surface);color:var(--text)}
 .pt.open>i{box-shadow:0 0 0 2px var(--plot),0 0 0 4px var(--blue)}.pt.draft:not(.many)>i{background:var(--plot);border:3px solid var(--c)}
-.pt em{position:absolute;font-style:normal;font-size:11px;line-height:16px;height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .single,.chip{cursor:grab}.lifted{opacity:.3}
 .ghost{position:absolute;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;border:1.5px dashed var(--c);pointer-events:none}
 .drag{position:absolute;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;background:var(--c);box-shadow:0 0 0 3px var(--plot),0 2px 8px rgba(0,0,0,.4);z-index:8;pointer-events:none}
 .tray{grid-column:2;display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin-top:4px;font-size:12px}.tray>span{margin-right:4px;color:var(--muted)}
-.chip{display:flex;align-items:center;gap:6px;min-width:22px;min-height:22px;max-width:190px;justify-content:center;border-radius:11px}.chip:hover{background:var(--hover)}
-.chip>i{flex:none;width:11px;height:11px;border:2px solid var(--c);border-radius:50%}.chip.open>i{box-shadow:0 0 0 2px var(--surface),0 0 0 3.5px var(--blue)}.chip.named{padding:0 8px 0 6px;border:1px solid var(--rule)}
-.name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip{display:flex;align-items:center;gap:6px;min-width:22px;min-height:22px;justify-content:center;border-radius:11px}.chip:hover{background:var(--hover)}
+.chip>i{flex:none;width:11px;height:11px;border:2px solid var(--c);border-radius:50%}.chip.open>i{box-shadow:0 0 0 2px var(--surface),0 0 0 3.5px var(--blue)}
 .tip,.pop{position:absolute;z-index:10;width:250px;padding:8px 10px;border:1px solid var(--rule);border-radius:9px;background:var(--bar);box-shadow:0 5px 18px rgba(0,0,0,.25);font-size:12px}
-.tip{pointer-events:none;overflow-wrap:anywhere}.tip b{font-weight:600;display:block}.tip div{display:flex;align-items:center;gap:6px}.late{color:var(--red)}
+.tip,.pop{left:0;top:0}.tip{pointer-events:none;overflow-wrap:anywhere;visibility:hidden;opacity:0;transition:transform .16s ease-out,opacity .12s,visibility .12s}.tip.on{visibility:visible;opacity:1}.tip.live{transition:opacity .12s,visibility .12s}.tip b{font-weight:600;display:block}.tip{will-change:transform}.tip div{display:flex;align-items:baseline;gap:6px}.late{color:var(--red)}
 .pop{padding:5px;max-height:224px;overflow:auto}.item{display:flex;align-items:baseline;gap:7px;width:100%;padding:5px 6px;border-radius:6px;text-align:left}.item:hover{background:var(--hover)}
 .item .t{flex:1;min-width:0;overflow-wrap:anywhere}.item .d{flex:none;font-size:11px;color:var(--muted)}.item .d.late{color:var(--red)}
 .list{max-height:330px;overflow:auto}.list>div{columns:260px;column-gap:20px}.list section{margin-bottom:12px}.list h3{font-size:11px;font-weight:600;color:var(--muted);padding:2px 6px;break-after:avoid}.list .item{break-inside:avoid}
@@ -81,12 +80,13 @@ h2,h3,p{margin:0}button,select{font:inherit;color:inherit}button{border:0;backgr
 .msg{font-size:11px;color:var(--muted)}.msg:empty{display:none}
 #toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);padding:7px 13px;border-radius:9px;background:var(--text);color:var(--window);font-size:12px;z-index:30}
 @container (max-width:560px){.info,.board{grid-template-columns:1fr 1fr}.board{grid-template-columns:1fr}.xlab span{max-width:34%}.xlab span:last-child{text-align:right}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
 @media (max-width:700px){body{padding:10px}.deadlines{display:none}.toolbar>b,.toolbar .tabs span{display:none}}
 </style>
 
 <div class="demo">
   <p><b>Prototype with made-up tasks and dates.</b> Moving, resetting and saving a position work until you reload. Focus, Deadlines, the cards and lists, and Start, Complete, Add subtask and date editing are placeholders.</p>
-  <label>Tasks <select id="scenario"><option value="typical">Typical</option><option value="few">Few</option><option value="many">Many</option><option value="overlap">Overlapping</option><option value="unrated">None rated</option><option value="empty">No tasks</option></select></label>
+  <label>Tasks <select id="scenario"><option value="usual">45 tasks</option><option value="many">74 tasks</option><option value="typical">15 tasks</option><option value="few">3 tasks</option><option value="overlap">Overlapping</option><option value="unrated">None rated</option><option value="empty">No tasks</option></select></label>
   <label>Window <select id="width"><option value="">Full width</option><option value="1100">1,100</option><option value="760">760 (minimum)</option></select></label>
   <label>Appearance <select id="theme"><option value="">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
 </div>
@@ -101,14 +101,14 @@ h2,h3,p{margin:0}button,select{font:inherit;color:inherit}button{border:0;backgr
           <div class="ghead"><h2 id="gtitle">Priority Map</h2><div class="legend" id="legend"></div><span class="muted" id="count"></span><button class="link" id="toggle"></button></div>
           <div class="frame" id="frame">
             <div class="ylab" title="Further delay could have consequences">Urgency →</div>
-            <div class="plot" id="plot" role="group" aria-describedby="hint"></div>
+            <div class="plot" id="plot" role="group" aria-describedby="hint"><div id="back"></div></div>
             <div class="xlab"><span>Small impact</span><b>Importance →</b><span>Core goal / large impact</span></div>
             <div class="tray" id="tray" role="group"></div>
           </div>
           <p class="sr" id="hint">Left and Right arrows move between tasks by importance. Up and Down arrows move by urgency. Return opens a task or a group of nearby tasks. To change a position with the keyboard, open the task and use its small map.</p>
           <div class="list" id="list" hidden></div>
           <div id="details"></div>
-          <div class="tip" id="tip" aria-hidden="true" hidden></div>
+          <div class="tip" id="tip" aria-hidden="true"></div>
           <div class="pop" id="pop" role="dialog" aria-label="Tasks at this point" hidden></div>
         </section>
         <div class="info">
@@ -138,20 +138,23 @@ const TYPICAL = [
   ['Return library books','school',.24,.86,0],['Call the bank','money'],['Water the plants','home',null,null,0,19],['Read chapter 7','school']]
 const VERBS = ['Review','Prepare','Send','Update','Organize','Check'], NOUNS = ['lab report','budget','meeting notes','photo backup','travel plan','team slides','reading list','insurance form','kitchen shelf','project outline']
 const keys = Object.keys(LISTS), rnd = n => { const v = Math.sin(n*127.1)*43758.5453; return v-Math.floor(v) }
+const sample = (n,rated) => Array.from({length:n},(_,i) => [`${VERBS[i%6]} ${NOUNS[(i*7+Math.floor(i/6))%10]}${i%9 ? '' : ' before the end of the month and share it with everyone who needs it'}`,
+    keys[i%6], i < rated ? rnd(i+1) : null, rnd(i+101), i%3 ? null : i%20-2])
 const SCENARIOS = {
   typical:TYPICAL, few:TYPICAL.slice(0,3), empty:[], unrated:TYPICAL.slice(0,5).map(t => [t[0],t[1],null,null,t[4]]),
-  many:Array.from({length:74},(_,i) => [`${VERBS[i%6]} ${NOUNS[(i*7+Math.floor(i/6))%10]}${i%9 ? '' : ' before the end of the month and share it with everyone who needs it'}`,
-    keys[i%6], i < 60 ? rnd(i+1) : null, rnd(i+101), i%3 ? null : i%20-2]),
+  usual:sample(45,39), many:sample(74,60),
   overlap:[...['Essay outline','Essay sources','Essay draft with a very long title that has to wrap inside the list of tasks at this point','Essay edits','Essay submission'].map((t,i) => [t,keys[i],.75,.75,i]),
     ['Near the group','work',.77,.74],['Edge of the group','home',.79,.78],['Just outside','self',.83,.75],['Top-right corner 1','school',1,1],['Top-right corner 2','work',1,1],
     ['Bottom-left corner','home',0,0],['On both center lines','money',.5,.5],['Same quadrant, close by','self',.2,.3],['Same quadrant, closer','work',.215,.31]]
 }
 
-let tasks = [], open = [], drafts = {}, clusters = [], showList = false, rover = null, chipRover = null, popKey = null, drag = null, suppress = false, savedAt = {}
+let tasks = [], open = [], drafts = {}, clusters = [], showList = false, rover = null, chipRover = null, popKey = null, drag = null, suppress = false, hot = null, hideTimer, savedAt = {}
 const byId = id => tasks.find(t => t.id === id)
 const load = name => { tasks = SCENARIOS[name].map((r,i) => ({id:'t'+i,title:r[0],list:r[1],pos:r[2] == null ? null : {x:r[2],y:r[3]},
     due:r[4] == null ? null : new Date(2026,11,1+r[4],r[5] ?? 0),timed:r[5] != null,steps:r[6],progress:i%4*15}))
-  open = []; drafts = {}; savedAt = {}; rover = chipRover = null; showList = false; closePop(); hideTip(); renderDetails(); render(); renderBoard() }
+  open = []; drafts = {}; savedAt = {}; rover = chipRover = null; showList = false; closePop(); hideTip(); $('plot').querySelectorAll('.pt').forEach(b => b.remove()); renderDetails(); still(render); renderBoard() }
+/* Update the graph without animation. */
+function still(update) { const plot = $('plot'); plot.classList.add('still'); update(); plot.offsetWidth; plot.classList.remove('still') }
 
 // ---------- Rules copied from PriorityAssessment and TaskRanker ----------
 const clamp = (v,a=0,b=1) => Math.min(Math.max(v,a),b), third = v => v < 1/3 ? 0 : v < 2/3 ? 1 : 2
@@ -184,20 +187,6 @@ function cluster(w,h) { const out = []
     out.forEach(c => { const d = Math.hypot(c.px-at.px,c.py-at.py); if (d < dist) { best = c; dist = d } })
     best ? best.tasks.push(t) : out.push({...at,key:t.id,tasks:[t]}) })
   return out }
-const ctx = document.createElement('canvas').getContext('2d'); ctx.font = '11px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif'
-const hits = (a,b) => a.x < b.x+b.w && a.x+a.w > b.x && a.y < b.y+b.h && a.y+a.h > b.y
-function label(w,h) { const taken = clusters.map(c => ({x:c.px-11,y:c.py-11,w:22,h:22})), QW = 78, QH = 25, max = w < 560 ? 120 : 170
-  for (const x of [0,w-QW]) for (const y of [0,h/2]) taken.push({x,y,w:QW,h:QH})
-  const isOpen = c => c.tasks.some(t => open.includes(t.id))
-  ;[...clusters].sort((a,b) => isOpen(b)-isOpen(a)).forEach(c => { const shown = c.tasks.find(t => open.includes(t.id)) || c.tasks[0], i = clusters.indexOf(c)
-    c.text = shown.title+(c.tasks.length > 1 ? ` +${c.tasks.length-1}` : ''); const full = Math.min(Math.ceil(ctx.measureText(c.text).width)+4,max), off = c.tasks.length > 1 || isOpen(c) ? 14 : 10
-    c.side = null
-    for (c.lw of new Set([full,Math.min(full,110),Math.min(full,80)])) { for (const [x,y,align] of [[off,-8,'left'],[-off-c.lw,-8,'right'],[-c.lw/2,-28,'center'],[-c.lw/2,12,'center'],[9-c.lw,11,'right'],[-9,11,'left'],[9-c.lw,-27,'right'],[-9,-27,'left']].map(([dx,dy,a]) => [c.px+dx,c.py+dy,a])) {
-      const box = {x,y,w:c.lw,h:16}, roomy = {x:x-5,y:y-8,w:c.lw+10,h:32}; // Space from other markers shows which one is named.
-      if (x < 2 || x+c.lw > w-2 || y < 1 || y+16 > h-1 || taken.some((b,n) => n !== i && hits(n < clusters.length ? roomy : box,b))) continue
-      c.side = `left:${x-c.px+11}px;top:${y-c.py+11}px;text-align:${align}`; taken.push(box); break }
-      if (c.side) break } }) }
-
 function render() {
   const keep = document.activeElement?.dataset?.key, where = document.activeElement?.closest('#plot,#tray,#list')?.id
   $('graph').hidden = !tasks.length; $('below').classList.toggle('solo',!tasks.length)
@@ -208,19 +197,27 @@ function render() {
   if (!tasks.length) return
   if (showList) { renderList(); restore(keep,where); return }
   const plot = $('plot'), w = plot.clientWidth, h = plot.clientHeight
-  clusters = cluster(w,h); label(w,h)
+  clusters = cluster(w,h)
   if (!clusters.some(c => c.key === rover)) rover = clusters.find(c => c.tasks.some(t => t.id === rover))?.key || clusters[0]?.key
   plot.setAttribute('aria-label',`Priority map, ${tasks.length-unrated.length} rated tasks. Importance increases to the right and urgency toward the top.`)
-  plot.innerHTML = QUADS+(clusters.length ? '' : '<div class="none"><span>Drag a task here to rate it</span></div>')
+  $('back').innerHTML = QUADS+(clusters.length ? '' : '<div class="none"><span>Drag a task here to rate it</span></div>')
     +Object.entries(drafts).map(([id,d]) => { const t = byId(id); if (!d.pos || !t.pos) return ''; const a = place(t.pos,w,h); return `<i class="ghost" style="left:${a.px}px;top:${a.py}px;--c:${color(t)}"></i>` }).join('')
-    +clusters.map(c => { const t = c.tasks[0], many = c.tasks.length > 1, n = c.tasks.length; let at = 0
-      const ring = many ? `--ring:conic-gradient(${[...new Set(c.tasks.map(x => x.list))].map(k => { const from = at; at += c.tasks.filter(x => x.list === k).length/n*100; return `${LISTS[k][1]} ${from}% ${at}%` }).join(',')})` : `--c:${color(t)}`
-      return `<button class="pt ${many ? 'many' : 'single'}${c.tasks.some(x => open.includes(x.id)) ? ' open' : ''}${c.tasks.some(x => drafts[x.id]?.pos) ? ' draft' : ''}" data-key="${c.key}" tabindex="${c.key === rover ? 0 : -1}" style="left:${c.px}px;top:${c.py}px;${ring}"
-        aria-label="${esc(many ? `${n} tasks close together: ${c.tasks.map(x => x.title).join('; ')}` : describe(t))}"${many ? ' aria-haspopup="dialog"' : ''}><i>${many ? `<span>${n}</span>` : ''}</i>${c.side ? `<em style="width:${c.lw}px;${c.side}">${esc(c.text)}</em>` : ''}</button>` }).join('')
+  // Reuse each marker's element, so it moves smoothly to its new position.
+  const old = new Map([...plot.querySelectorAll('.pt')].map(b => [b.dataset.key,b]))
+  clusters.forEach(c => { const t = c.tasks[0], n = c.tasks.length, many = n > 1, b = old.get(c.key) || document.createElement('button'); let at = 0
+    old.delete(c.key); b.dataset.key = c.key; b.tabIndex = c.key === rover ? 0 : -1
+    b.className = `pt ${many ? 'many' : 'single'}${c.tasks.some(x => open.includes(x.id)) ? ' open' : ''}${c.tasks.some(x => drafts[x.id]?.pos) ? ' draft' : ''}${c.key === hot ? ' hot' : ''}`
+    b.style.left = c.px+'px'; b.style.top = c.py+'px'; b.style.setProperty('--c',color(t))
+    if (many) b.style.setProperty('--ring',`conic-gradient(${[...new Set(c.tasks.map(x => x.list))].map(k => { const from = at; at += c.tasks.filter(x => x.list === k).length/n*100; return `${LISTS[k][1]} ${from}% ${at}%` }).join(',')})`)
+    b.setAttribute('aria-label',many ? `${n} tasks close together: ${c.tasks.map(x => x.title).join('; ')}` : describe(t))
+    many ? b.setAttribute('aria-haspopup','dialog') : b.removeAttribute('aria-haspopup')
+    if (!b.firstChild) b.append(document.createElement('i'))
+    b.firstChild.innerHTML = many ? `<span>${n}</span>` : ''
+    if (!b.isConnected) plot.append(b) })
+  old.forEach(b => b.remove())
   if (!unrated.some(t => t.id === chipRover)) chipRover = unrated[0]?.id
   $('tray').hidden = !unrated.length; $('tray').setAttribute('aria-label','Not rated')
-  const named = unrated.length <= 6
-  $('tray').innerHTML = `<span>Not rated · ${unrated.length}</span>`+unrated.map(t => `<button class="chip${named ? ' named' : ''}${open.includes(t.id) ? ' open' : ''}" data-key="${t.id}" tabindex="${t.id === chipRover ? 0 : -1}" style="--c:${color(t)}" aria-label="${esc(describe(t))}"><i></i>${named ? `<span class="name">${esc(t.title)}</span>` : ''}</button>`).join('')
+  $('tray').innerHTML = `<span>Not rated · ${unrated.length}</span>`+unrated.map(t => `<button class="chip${open.includes(t.id) ? ' open' : ''}" data-key="${t.id}" tabindex="${t.id === chipRover ? 0 : -1}" style="--c:${color(t)}" aria-label="${esc(describe(t))}"><i></i></button>`).join('')
   restore(keep,where)
 }
 const QUADS = '<div class="mid h"></div><div class="mid v"></div><div class="q" style="left:0;top:0">Handle soon</div><div class="q" style="right:0;top:0">Prioritize</div><div class="q" style="left:0;top:50%">Can wait</div><div class="q" style="right:0;top:50%">Make time</div>'
@@ -238,18 +235,28 @@ function renderBoard() { $('board').innerHTML = keys.filter(k => tasks.some(t =>
     return `<div class="card"><h3><i class="dot" style="--c:${LISTS[k][1]}"></i>${LISTS[k][0]} <span class="muted">${all.length}</span></h3><p>${esc(all[0].title)}</p></div>` }).join('') || '<div class="card" style="grid-column:1/-1;text-align:center;padding:40px"><b>All Caught Up</b><br><span class="muted">No incomplete Apple Reminders.</span></div>' }
 
 // ---------- Hover card and nearby tasks ----------
-function near(el,box) { box.hidden = false; const g = $('graph').getBoundingClientRect(), r = el.getBoundingClientRect(), x = r.left+r.width/2-g.left
-  const target = el.classList.contains('pt') ? el.firstElementChild.getBoundingClientRect() : r, cx = el.classList.contains('pt') ? target.left+target.width/2-g.left : x
-  box.style.left = clamp(cx-125,6,g.width-258)+'px'
-  const below = target.bottom-g.top+8, above = target.top-g.top-box.offsetHeight-8
-  box.style.top = (target.top+target.height/2 < $('plot').getBoundingClientRect().top+135 ? below : above)+'px' }
-function tipFor(el) { if (drag || popKey) return; const key = el.dataset.key, c = el.classList.contains('pt') && clusters.find(x => x.key === key)
-  if (c && c.tasks.length > 1) $('tip').innerHTML = c.tasks.slice(0,6).map(t => `<div><i class="dot" style="--c:${color(t)}"></i><span class="name">${esc(t.title)}</span></div>`).join('')+(c.tasks.length > 6 ? `<span class="muted">${c.tasks.length-6} more</span>` : '')
+function near(el,box) { box.hidden = false; const g = $('graph').getBoundingClientRect(), plot = $('plot'), c = el.classList.contains('pt') && clusters.find(x => x.key === el.dataset.key)
+  // Use the marker's final position, because it may still be moving.
+  let x, y, half; if (c) { const r = plot.getBoundingClientRect(); x = r.left+plot.clientLeft+c.px; y = r.top+plot.clientTop+c.py; half = 11 }
+  else { const r = el.getBoundingClientRect(); x = r.left+r.width/2; y = r.top+r.height/2; half = r.height/2 }
+  x -= g.left+1; y -= g.top+1; const above = y-half-8-box.offsetHeight
+  box.style.transform = `translate(${Math.round(clamp(x-125,6,g.width-258))}px,${Math.round(above >= 4 ? above : y+half+8)}px)` }
+function showTip(el) { clearTimeout(hideTimer); const tip = $('tip'), first = !tip.classList.contains('on')
+  if (first) tip.classList.add('live') // Appear in place, then glide from task to task.
+  near(el,tip); if (first && !drag) { tip.offsetWidth; tip.classList.remove('live') }
+  tip.classList.add('on') }
+function setHot(key) { if (key === hot) return; hot = key; $('graph').querySelectorAll('.hot').forEach(b => b.classList.remove('hot'))
+  if (key) $('frame').querySelector(`[data-key="${key}"]`)?.classList.add('hot') }
+function tipFor(el) { if (drag || popKey) return; clearTimeout(hideTimer); if (hot === el.dataset.key && $('tip').classList.contains('on')) return
+  setHot(el.dataset.key); const key = el.dataset.key, c = el.classList.contains('pt') && clusters.find(x => x.key === key)
+  if (c && c.tasks.length > 1) $('tip').innerHTML = c.tasks.slice(0,10).map(t => `<div><i class="dot" style="--c:${color(t)}"></i><span>${esc(t.title)}</span></div>`).join('')+(c.tasks.length > 10 ? `<span class="muted">${c.tasks.length-10} more</span>` : '')
   else { const t = byId(key), p = posOf(t)
     $('tip').innerHTML = `<b>${esc(t.title)}</b><div class="muted"><i class="dot" style="--c:${color(t)}"></i>${LISTS[t.list][0]}</div><span>${p ? summary(p) : 'Not rated'}</span>`
       +(t.due || t.steps ? `<div class="${overdue(t) ? 'late' : 'muted'}">${[t.due ? `${overdue(t) ? 'Overdue' : 'Due'} ${dueText(t)}` : '',t.steps ? `${t.steps[0]}/${t.steps[1]} steps` : ''].filter(Boolean).join(' · ')}</div>` : '') }
-  near(el,$('tip')) }
-const hideTip = () => { $('tip').hidden = true }
+  showTip(el) }
+const hideTip = () => { clearTimeout(hideTimer); setHot(null); $('tip').classList.remove('on','live') }
+/* Wait briefly, so the card doesn't flash between points. */
+const hideSoon = () => { clearTimeout(hideTimer); hideTimer = setTimeout(hideTip,90) }
 function openPop(c,el) { hideTip(); popKey = c.key; $('pop').innerHTML = c.tasks.map(item).join(''); near(el,$('pop')); $('pop').scrollTop = 0; $('pop').querySelector('button').focus({preventScroll:true}) }
 function closePop(refocus) { const key = popKey; popKey = null; $('pop').hidden = true; if (refocus && key) focusTask(key) }
 
@@ -257,7 +264,7 @@ function closePop(refocus) { const key = popKey; popKey = null; $('pop').hidden 
 /* Opening another task closes unchanged details. Details with unsaved changes stay open. */
 function openTask(id) { closePop(); hideTip()
   if (!open.includes(id)) { open = [...open.filter(x => dirty(byId(x))),id]; renderDetails(); render() }
-  const el = $('details').querySelector(`[data-id="${id}"]`); el.querySelector('.dtitle').focus({preventScroll:true}); el.scrollIntoView({block:'nearest'}) }
+  const el = $('details').querySelector(`[data-id="${id}"]`); el.querySelector('.dtitle').focus({preventScroll:true}); el.scrollIntoView({block:'nearest',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth'}) }
 function save(id) { const t = byId(id), d = drafts[id]; if (d) { if (d.pos) t.pos = d.pos; if (d.progress != null) t.progress = d.progress }
   delete drafts[id]; savedAt[id] = Date.now(); setTimeout(() => refresh(id),2050); refresh(id); render() }
 function closeTask(id) { if (dirty(byId(id))) save(id); delete drafts[id]; open = open.filter(x => x !== id); renderDetails(); render(); focusTask(id) }
@@ -300,34 +307,39 @@ function refresh(id) { const el = $('details').querySelector(`[data-id="${id}"]`
 
 // ---------- Mouse: click opens, drag proposes a position ----------
 const point = e => e.target.closest?.('.pt,.chip')
-$('graph').addEventListener('pointerover',e => { const el = point(e); el ? tipFor(el) : hideTip() })
-$('graph').addEventListener('pointerleave',hideTip)
+/* With the mouse, the closest marker within 24 px is hovered, clicked or dragged. Markers never compete for the pointer. */
+function pick(e) { if (!e.target.closest?.('#plot')) return point(e)
+  const plot = $('plot'), r = plot.getBoundingClientRect(), x = e.clientX-r.left-plot.clientLeft, y = e.clientY-r.top-plot.clientTop; let best, dist = 24
+  clusters.forEach(c => { const d = Math.hypot(c.px-x,c.py-y)-(c.key === hot ? 2 : 0); if (d < dist) { best = c; dist = d } })
+  return best && plot.querySelector(`[data-key="${best.key}"]`) }
+$('graph').addEventListener('pointermove',e => { if (drag) return; const el = pick(e); $('plot').style.cursor = el?.classList.contains('pt') ? 'pointer' : ''; el ? tipFor(el) : hideSoon() })
+$('graph').addEventListener('pointerleave',hideSoon)
 $('graph').addEventListener('focusin',e => { if (point(e)?.matches(':focus-visible')) tipFor(point(e)); else hideTip() })
 $('graph').addEventListener('focusout',hideTip)
 $('graph').addEventListener('click',e => { if (suppress) { suppress = false; return }
   const ph = e.target.closest('[data-ph]'); if (ph) return toast(`Placeholder: ${ph.dataset.ph} isn't connected.`)
   const row = e.target.closest('.item'); if (row) return openTask(row.dataset.key)
-  const el = point(e); if (!el) return
+  const el = e.detail ? pick(e) : point(e); if (!el) return // Keyboard clicks have no position.
   const c = el.classList.contains('pt') && clusters.find(x => x.key === el.dataset.key)
   if (c) setRover(c.key)
   if (!c || c.tasks.length === 1) openTask(el.dataset.key); else popKey === c.key ? closePop(true) : openPop(c,el) })
-$('graph').addEventListener('pointerdown',e => { suppress = false; const el = point(e); if (!el || el.classList.contains('many') || e.button) return
+$('graph').addEventListener('pointerdown',e => { suppress = false; const el = pick(e); if (!el || el.classList.contains('many') || e.button) return
   const r = $('plot').getBoundingClientRect(), chip = el.classList.contains('chip'), t = byId(el.dataset.key), a = chip ? null : place(posOf(t),r.width,r.height)
   drag = {el,t,chip,id:e.pointerId,sx:e.clientX,sy:e.clientY,ox:chip ? 0 : e.clientX-r.left-$('plot').clientLeft-a.px,oy:chip ? 0 : e.clientY-r.top-$('plot').clientTop-a.py,moving:false} })
 addEventListener('pointermove',e => { if (!drag || e.pointerId !== drag.id) return
   if (!drag.moving) { if (Math.hypot(e.clientX-drag.sx,e.clientY-drag.sy) < 4) return
-    drag.moving = true; hideTip(); closePop(); drag.el.setPointerCapture(drag.id); drag.el.classList.add('lifted'); drag.mark = document.createElement('i'); drag.mark.className = 'drag'; drag.mark.style.setProperty('--c',color(drag.t)); $('plot').append(drag.mark) }
+    drag.moving = true; hideTip(); closePop(); $('tip').classList.add('live'); drag.el.setPointerCapture(drag.id); drag.el.classList.add('lifted'); drag.mark = document.createElement('i'); drag.mark.className = 'drag'; drag.mark.style.setProperty('--c',color(drag.t)); $('plot').append(drag.mark) }
   const plot = $('plot'), r = plot.getBoundingClientRect(), w = plot.clientWidth, h = plot.clientHeight, x = e.clientX-r.left-plot.clientLeft-drag.ox, y = e.clientY-r.top-plot.clientTop-drag.oy
   drag.inside = x >= 0 && x <= w && y >= 0 && y <= h; drag.p = {x:clamp(x/w),y:clamp(1-y/h)}
   const free = drag.chip && !drag.inside, s = free ? {px:x,py:y} : place(drag.p,w,h)
   drag.mark.style.left = s.px+'px'; drag.mark.style.top = s.py+'px'; plot.classList.toggle('over',!free)
-  $('tip').innerHTML = `<b>${esc(drag.t.title)}</b><span>${free ? 'Drop on the map to rate it' : summary(drag.p)}</span>`; near(drag.mark,$('tip')) })
+  $('tip').innerHTML = `<b>${esc(drag.t.title)}</b><span>${free ? 'Drop on the map to rate it' : summary(drag.p)}</span>`; showTip(drag.mark) })
 function endDrag(drop) { if (!drag) return; const d = drag; drag = null; if (!d.moving) return
   suppress = true; setTimeout(() => suppress = false,0); d.mark.remove(); d.el.classList.remove('lifted'); $('plot').classList.remove('over'); hideTip()
-  if (drop && (!d.chip || d.inside)) { move(d.t.id,d.p.x,d.p.y); $('details').querySelector(`[data-id="${d.t.id}"]`).scrollIntoView({block:'nearest'}) } }
+  if (drop && (!d.chip || d.inside)) { still(() => move(d.t.id,d.p.x,d.p.y)); $('details').querySelector(`[data-id="${d.t.id}"]`).scrollIntoView({block:'nearest',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth'}) } }
 addEventListener('pointerup',e => { if (drag?.id === e.pointerId) endDrag(true) })
 addEventListener('pointercancel',() => endDrag(false)); addEventListener('blur',() => endDrag(false))
-addEventListener('pointerdown',e => { if (popKey && !e.target.closest('#pop,.pt.many')) closePop() },true)
+addEventListener('pointerdown',e => { if (popKey && !e.target.closest('#pop') && pick(e)?.dataset.key !== popKey) closePop() },true)
 
 // ---------- Keyboard ----------
 addEventListener('keydown',e => { if (e.key !== 'Escape') return
@@ -352,7 +364,7 @@ $('width').onchange = e => { $('window').style.maxWidth = e.target.value ? e.tar
 $('theme').onchange = e => { document.documentElement.dataset.theme = e.target.value }
 $('dl').onclick = () => { const on = $('deadlines').hidden; $('deadlines').hidden = !on; $('dl').setAttribute('aria-pressed',on) }
 let lastWidth = 0
-new ResizeObserver(() => { const w = $('plot').clientWidth; if (!w || w === lastWidth) return; lastWidth = w; endDrag(false); closePop(); hideTip(); render() }).observe($('plot'))
-load('typical')
+new ResizeObserver(() => { const w = $('plot').clientWidth; if (!w || w === lastWidth) return; lastWidth = w; endDrag(false); closePop(); hideTip(); still(render) }).observe($('plot'))
+load('usual')
 </script>
 </html>

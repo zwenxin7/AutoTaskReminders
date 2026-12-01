@@ -10,6 +10,12 @@ All tasks and dates are made up, and changes last until you reload. Moving, rati
 
 > when adding a task it is listed on the axis line, in dashboard, I want a graph that has that axis, with all tasks as points on the axis
 
+After seeing the first version, the user said:
+
+> I have over 40 tasks. don't display the task name directly or else it would be a chaos, display them when the mouse hovers on them. make it smooth.
+
+Names now appear only on hover, or with keyboard focus for accessibility. The prototype opens with 45 tasks. The rest of the hover and animation details are proposals.
+
 ## Axes, from the app
 
 These come from `PriorityMapView`, `PriorityAssessment` and `TaskRanker`:
@@ -31,9 +37,10 @@ These come from `PriorityMapView`, `PriorityAssessment` and `TaskRanker`:
 - **Included:** every unfinished top-level task that the app has synced, whatever the reminder filters. Build it from unfinished `topLevelTasks`, ordered by `TaskRanker.ranked`. Don't use `sortTasks`, which applies the Must Do and minimum priority filters. Dashboard's task lists use it today, so the graph could show more tasks than they do. This proposal doesn't change them.
 - **Steps:** they share their task's point, because the app gives them the same position. Hovering over the point shows how many are done.
 - **Not included:** finished tasks, Ideas and Small To-Dos.
-- **Not rated:** tasks without a saved position stay below the graph and are never given a made-up position. Six or fewer show their names. With more, each is a small ring whose name appears on hover.
-- **Colors:** points use Apple Reminders list colors. Tasks without a list are gray. List names appear above the graph, and task names help when colors are similar.
-- **Names:** names appear beside points where they fit, starting with open tasks and then the highest-ranked. The others appear on hover or keyboard focus.
+- **Not rated:** tasks without a saved position stay below the graph and are never given a made-up position. Each is a small ring whose name appears on hover.
+- **Colors:** points use Apple Reminders list colors. Tasks without a list are gray. List names appear above the graph, and the hover card names the list for a single task, for when colors are similar.
+- **Names:** the graph shows no task names until the user hovers over a point or moves keyboard focus to it. The card for one task shows its full name, list, rating and due date. A numbered marker's card shows up to 10 names and how many more there are; clicking the marker lists them all. Opening a task shows its name in the details. Show list shows every name.
+- **Smooth hover:** the closest marker within 24 points grows slightly, and its card appears. A click or drag always uses that same marker. The card fades in, then glides between points in 0.16 seconds. It waits 0.09 seconds before hiding, so it doesn't flash between points. When a position is reset, or changed on the small map, the point glides there if its marker is still shown. While the user drags a point, it and its card follow the pointer without delay. If Reduce Motion is on, nothing animates.
 - **Overlaps:** points less than 22 points apart share one numbered marker, at the exact position of its highest-ranked task. The other tasks can be up to 22 points away, possibly across a dashed line. Click the marker to choose a task. Opening one shows its exact position on the small map.
 
 ### Opening and moving
@@ -55,10 +62,11 @@ These come from `PriorityMapView`, `PriorityAssessment` and `TaskRanker`:
 
 Checked in the app's built-in browser, a Chromium browser, on December 1, 2026:
 
-- Light and dark mode, at full width and at 760, the app's minimum window width. Not every sample set was checked in every combination.
-- Typical, few, many (74 tasks, 14 not rated), overlapping, none rated and no tasks. In each set with tasks, every task was in a marker or Not rated, and markers were at least 22 points apart. All 74 tasks were in the list, which didn't scroll sideways at 760.
-- Mouse: dragging a point and a Not rated task, opening a numbered marker, and opening a second task while the first had unsaved changes.
-- Keyboard: moving between points, opening and closing a numbered marker, opening and closing a task, moving a draft on the small map and tabbing to Save.
-- Scripted: reaching every point with the arrow keys, canceling a drag with Esc, saving and resetting without changing the deadline, and keeping only unsaved details open.
+- **Layout:** light and dark mode, at full width and at 760, the app's minimum window width. Not every sample set was checked in every combination.
+- **Sample sets:** 45 tasks (6 not rated), 74 (14 not rated), 15, 3, overlapping, none rated and no tasks. In the current version at 760, every task was in a marker or Not rated, and there were no task names on the graph. Before the hover change, the list had all 74 tasks and didn't scroll sideways. Grouping hasn't changed.
+- **Mouse, current version:** hovering over a point and numbered markers, clicking just beside a point, opening a numbered marker, and dragging a point and a Not rated task.
+- **Motion:** timed checks showed the card gliding between points and waiting before it hid. Reduce Motion wasn't tested.
+- **Keyboard, current version:** the arrow keys reach every marker and show its card, and Esc closes a numbered marker's list. Opening and closing a task, moving a draft on the small map and tabbing to Save were checked before the hover change.
+- **Before the hover change:** canceling a drag with Esc, saving and resetting without changing the deadline, and keeping only unsaved details open.
 
 Not checked: VoiceOver, Safari or a native SwiftUI version.
