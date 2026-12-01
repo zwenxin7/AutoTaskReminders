@@ -214,6 +214,57 @@ const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
       await drag('ps9:0', 3); assert.match(await label('ps9:0'), /^Scheduled task: .*3:30 – 5:00 PM/);
       await page.click('[data-act=undo]'); assert.match(await label('ps9:0'), /^Needs replan: .*12:30 – 2:00 PM/);
     });
+    const quick = () => page.locator('[data-act=move-free]');
+    const missedAt = async now => { await scene('missed'); await page.evaluate(n => { S.now = n; draw(); }, now); await item('ps9:0').click(); };
+    await test('one click moves a missed session to its next free time, and Undo puts it back', async () => {
+      await scene('missed'); await item('ps9:0').click(); assert.equal(await quick().innerText(), 'Move to 3:00 PM');
+      assert.match(await quick().getAttribute('title'), /Tue, Dec 1, 3:00 – 4:30 PM/);
+      await quick().click(); assert.match(await label('ps9:0'), /^Scheduled task: .*3:00 – 4:30 PM/); assert.match(await foot(), /Moved to 3:00 – 4:30 PM/);
+      assert.equal(await page.locator('.time [data-item^="ps9"]').count(), 1); // Moved, not copied.
+      assert.equal(await page.locator('.allday [data-item="ps9:due"]').count(), 1); assert.equal(await page.locator('.sheet').isVisible(), false);
+      assert.equal(await page.evaluate(() => document.activeElement.dataset.item), 'ps9:0');
+      await page.click('[data-act=undo]'); assert.match(await label('ps9:0'), /^Needs replan: .*12:30 – 2:00 PM/);
+    });
+    await test('the free time avoids classes and other tasks, with 5 minutes between', async () => {
+      await missedAt(15 * 60 + 50); assert.equal(await quick().innerText(), 'Move to 8:15 PM'); await page.keyboard.press('Escape');
+      // At 3:00, 1h 55m ends exactly 5 minutes before the seminar. One more minute doesn't fit.
+      for (const [len, text] of [[115, 'Move to 3:00 PM'], [116, 'Move to Wed']]) {
+        await scene('missed'); await page.evaluate(n => { Object.assign(get('ps9'), { due: null, plans: [[840 - n, 840, 0]] }); draw(); }, len);
+        await item('ps9:0').click(); assert.ok((await quick().innerText()).startsWith(text), await quick().innerText()); await page.keyboard.press('Escape');
+      }
+    });
+    await test('a shorter time shows its length first, and Undo restores the full length', async () => {
+      await missedAt(20 * 60 + 20); assert.equal(await quick().innerText(), 'Move to 9:00 PM · 1h');
+      await quick().click(); assert.match(await label('ps9:0'), /9:00 – 10:00 PM/); assert.match(await foot(), /Moved to 9:00 – 10:00 PM/);
+      await page.click('[data-act=undo]'); assert.match(await label('ps9:0'), /12:30 – 2:00 PM/);
+    });
+    await test('with no free time before the deadline, it says so and times can still be chosen', async () => {
+      await missedAt(21 * 60 + 50); assert.equal(await quick().count(), 0); assert.match(await sheet(), /No free time before its deadline/);
+      await nudge('start', 1); assert.match(await label('ps9:0'), /10:00 – 11:30 PM/); await page.keyboard.press('Escape');
+    });
+    await test('another day is named before the click, and Undo comes back', async () => {
+      await scene('missed'); await page.evaluate(() => { S.now = 1240; draw(); }); await item('ch6:0').click();
+      assert.equal(await quick().innerText(), 'Move to Wed, 12:30 PM'); // After the lecture. A full hour there beats 45 minutes tonight.
+      await quick().click(); assert.equal(await date(), 'Wed, Dec 2'); assert.match(await label('ch6:0'), /12:30 – 1:30 PM/); assert.match(await foot(), /Moved to Wed/);
+      await page.click('[data-act=undo]'); assert.equal(await date(), 'Tue, Dec 1'); assert.match(await label('ch6:0'), /^Needs replan/);
+    });
+    await test('an overdue task, missed yesterday, can still move', async () => {
+      await scene('missed'); await page.evaluate(() => { Object.assign(get('ps9'), { dueDay: -1, plans: [[780, 870, -1]] }); draw(); });
+      await page.click('[aria-label="Previous day"]'); await item('ps9:0').click(); assert.equal(await quick().innerText(), 'Move to 3:00 PM');
+      await quick().click(); assert.equal(await date(), 'Tue, Dec 1'); assert.match(await foot(), /After its deadline/);
+    });
+    await test('the free time waits for a task in progress, even past its planned end', async () => {
+      await scene('missed'); await page.evaluate(() => { const t = get('reading'); Object.assign(t, { plans: [[780, 870, 0]], plan: 0, session: true, work: [[850, null]] }); draw(); });
+      await item('ps9:0').click(); assert.notEqual(await quick().innerText(), 'Move to 3:00 PM'); await page.keyboard.press('Escape');
+    });
+    await test('the button shows only for missed task sessions, and not during an edit', async () => {
+      await scene('edit'); await item('ps9:0').click(); assert.equal(await quick().count(), 0); await page.keyboard.press('Escape');
+      await missedAt(14 * 60 + 20); const plus = page.locator('[data-field=start] [data-nudge="1"]'), before = await plus.boundingBox();
+      await nudge('start', 1); assert.equal(await quick().count(), 0); near((await plus.boundingBox()).y, before.y); // + stays under the pointer.
+      await page.click('[data-act=cancel-edit]'); assert.equal(await quick().count(), 1); await page.keyboard.press('Escape');
+      await scene('missed'); await page.evaluate(() => { get('thesis').plans = [[780, 840, 0]]; get('ps9').plans = []; draw(); });
+      await item('thesis:0').click(); assert.match(await sheet(), /Needs replan/); assert.equal(await quick().count(), 0); await page.keyboard.press('Escape');
+    });
     await test('classes, work in progress, finished tasks and deadlines don’t move', async () => {
       await scene('day'); for (const id of ['ethics', 'ps9:0', 'outline:0']) { const l = await label(id); await drag(id, 1); assert.equal(await label(id), l); await page.keyboard.press('Escape'); }
       await scene('start'); await act('start'); await skip(15); const l = await label('ps9:0'); await drag('ps9:0', 1); assert.equal(await label('ps9:0'), l);
@@ -243,7 +294,9 @@ const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
         await page.emulateMedia({ colorScheme }); await page.setViewportSize({ width, height: 1000 });
         await scene(s); await page.click(`[data-w="${w}"]`); await page.waitForTimeout(380);
         if (s === 'edit') { await item('ps9:0').click(); await nudge('day', 1); await page.waitForTimeout(380); }
-        if (s === 'missed') await page.waitForTimeout(1);
+        if (s === 'missed') { // The longest label: another day and a shorter time.
+          await page.evaluate(() => { const t = get('ps9'); S.now = 1300; t.plans = [[600, 840, 0]]; t.dueDay = 1; for (const [a, b] of [[480, 750], [870, 1320]]) get('reading').plans.push([a, b, 1]); draw(); });
+          await item('ps9:0').click(); assert.match(await quick().innerText(), /^Move to Wed, .* · /); }
         const bad = await page.evaluate(() => {
           const out = [], c = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
           const rgb = v => { c.clearRect(0, 0, 1, 1); c.fillStyle = v; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data]; };

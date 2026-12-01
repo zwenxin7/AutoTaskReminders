@@ -16,6 +16,7 @@ Change a task's planned time in the sidebar as in the main Calendar, without ope
 | Change its length | Drag its top or bottom edge. |
 | Move it to another day | Drag it onto ‹ or › and hold for half a second. Keep holding to go further. Drop it there to keep the time, or on the timeline to choose one. |
 | Set exact times | Click the block. Scroll over Date, Start or Length, or use − and +, then click Save. |
+| Move a missed session in one click | Click the block, then Move to and its next free time, such as **Move to 3:00 PM**. |
 | Remove a session | Click the block, then Remove from plan. The task and deadline stay. |
 | Undo | Click Undo at the bottom or press ⌘Z. Press ⇧⌘Z to redo. |
 
@@ -23,6 +24,17 @@ Change a task's planned time in the sidebar as in the main Calendar, without ope
 - **Drags save when dropped. Changes in details wait for Save.** Details preview the change on the timeline and follow the chosen date. Cancel, × and Escape discard it. Until then, clicks elsewhere in the sidebar don't do anything, so they can't lose the change.
 - **After its deadline:** a warning appears in details or after a drop. It doesn't stop the change, and the deadline never moves.
 - **Missed sessions** say Needs replan. They can move to a new time, but can't be started or resized.
+
+## One-click move for missed sessions
+
+The user asked for this on December 1, 2026, after asking how to move a task skipped in the morning to the afternoon.
+
+- The button uses the same free-time rules as Deadlines and Later (`SmartLaterRules`): at least 30 minutes from now, with 5 minutes around events, other sessions and a running task's expected finish. It stays within reminder hours (8 AM to 10 PM here) and before an upcoming deadline. At 2:20 PM, the first possible time is 3:00.
+- It always moves the original session, however long ago it was missed, so no copy is left behind. The deadline stays, and Undo restores the old time and length.
+- It names the day if it isn't today. The move opens that day and highlights the session.
+- It looks for time for the whole session first, even if that's on another day. If none fits, the button offers less time and shows the length, such as **Move to 9:00 PM · 1h**. As with Later, the session becomes that long.
+- With no free time, it says so. You can still drag the session or change its time.
+- The button is hidden during an edit, and the − and + buttons don't move. Long-term sessions don't have it, because Later can't move them yet.
 
 ## Same rules as the main Calendar
 
@@ -49,6 +61,7 @@ Change a task's planned time in the sidebar as in the main Calendar, without ope
 ## Before building it in the Mac app
 
 - Save task edits through `DailyPlanManager.editCalendarBlock` and long-term edits through the main Calendar's `changeAnchor` logic. Share the code that both calendars need, and don't add another scheduler. Reuse `CalendarGridRules.moved` and `resized`, and call `TaskScheduler.evaluateNow()` after each change. Check the past-time limit again when saving, because time passes during a drag.
+- For the one-click move, reuse `SmartLaterCoordinator`: make the request with the clicked session as `moving`, instead of using `missedSession(for:)`, which finds only sessions the app would still ask about. Include the parent task's deadline. Use `EdgePlanningModel`'s calendar state and its check before saving. Show when the calendar is loading or unavailable, and never treat missing data as free. If the time shown is no longer free, save nothing, say so and show the new time.
 - `CalendarBlockInteraction` can't be used as is. It doesn't show snapped times, change days, scroll near edges or keep other blocks still.
 - **Keep the panel open during drags and unsaved changes**, even if the pointer leaves. If it closes because of sleep or a Space change, cancel the drag. Decide whether to keep unsaved details.
 - Keep dragging separate from vertical scrolling and two-finger day swipes, and don't let a swipe start during a drag. Keep the dragged block in place when the three day pages change, or the drag will end. Stop all timers when the drag ends or the panel closes.
@@ -66,10 +79,12 @@ Change a task's planned time in the sidebar as in the main Calendar, without ope
 
 ## What this prototype leaves out
 
-It covers Monday, November 30, to Sunday, December 6, with one timer and all-day deadlines only. It doesn't save between visits. It also leaves out syncing, save errors, clock changes, two-finger day swipes, and opening or closing the sidebar. Dragging was tested only with a mouse.
+It covers Monday, November 30, to Sunday, December 6 (the app searches the next 7 days for free time), with one timer and all-day deadlines only. It doesn't save between visits. It also leaves out syncing, save errors, clock changes, two-finger day swipes, and opening or closing the sidebar. Dragging was tested only with a mouse.
 
 ## Checks
 
-`PLAYWRIGHT=/path/to/playwright node verify.cjs` runs 35 checks: the 15 from `../calendar-done/`, adjusted for this version, and 20 for editing. Drag checks move a real pointer with the button held down. They cover moving, resizing, time limits, changing days, scrolling, canceling, conflicts, details, Undo and redo, missed and long-term sessions, and items that can't move. Layout, cut-off text and contrast are checked in seven examples at sidebar widths of 248, 284 and 360 px, in 900 and 390 px windows, in light and dark. Set `SHOTS=/output/folder` for screenshots.
+`PLAYWRIGHT=/path/to/playwright node verify.cjs` runs 43 checks: the 15 from `../calendar-done/`, adjusted for this version, 20 for editing, and 8 for the one-click move. Drag checks move a real pointer with the button held down. They cover moving, resizing, time limits, changing days, scrolling, canceling, conflicts, details, Undo and redo, missed and long-term sessions, and items that can't move. Layout, cut-off text and contrast are checked in seven examples at sidebar widths of 248, 284 and 360 px, in 900 and 390 px windows, in light and dark. Set `SHOTS=/output/folder` for screenshots.
+
+The one-click checks cover its time rules, shorter times, no free time, other days, overdue tasks, a task in progress, Undo, and when the button is hidden. Layout checks include its longest label.
 
 The checks found that times ending at midnight left out PM at the start. Screenshots showed that a dragged block could hide a class underneath. Both are fixed and tested.

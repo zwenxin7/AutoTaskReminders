@@ -97,7 +97,7 @@ button{font:inherit;color:inherit;cursor:pointer}:focus-visible{outline:2px soli
   <div class="layout">
     <div class="desk"><section class="edge" id="edge" aria-label="Sidebar Calendar"></section></div>
     <div class="side">
-      <section><h2>Edit a planned task</h2><ul class="how"><li><b>Move it:</b> drag the block.</li><li><b>Change its length:</b> drag its top or bottom edge.</li><li><b>Move it to another day:</b> drag it onto › and hold. Drop it there to keep the same time, or on the timeline to choose one.</li><li><b>Set exact times or remove it:</b> click the block. Scroll over a value, or use − and +.</li><li><b>Undo:</b> click Undo at the bottom, or press ⌘Z. Press Escape to cancel a drag.</li></ul></section>
+      <section><h2>Edit a planned task</h2><ul class="how"><li><b>Move it:</b> drag the block.</li><li><b>Change its length:</b> drag its top or bottom edge.</li><li><b>Move it to another day:</b> drag it onto › and hold. Drop it there to keep the same time, or on the timeline to choose one.</li><li><b>Set exact times or remove it:</b> click the block. Scroll over a value, or use − and +.</li><li><b>Move a missed task:</b> click it, then click <b>Move to</b> and its next free time.</li><li><b>Undo:</b> click Undo at the bottom, or press ⌘Z. Press Escape to cancel a drag.</li></ul></section>
       <section><h2>Work on it</h2><div class="card" id="timer"></div>
         <div class="acts" style="margin-top:8px" aria-label="Skip ahead"><button class="btn" data-skip="5">+5 min</button><button class="btn" data-skip="15">+15 min</button><button class="btn" data-skip="30">+30 min</button><button class="btn" data-skip="60">+1 hour</button></div>
         <p class="note">Skip ahead to see work fill in. Click any block in the sidebar for details.</p></section>
@@ -134,7 +134,7 @@ const EVENTS=[{id:'stats',day:0,title:'Statistics lecture',c:RED,a:at(11),b:at(1
   {id:'lab',day:-1,title:'Chemistry lab',c:RED,a:at(10),b:at(11,30)},{id:'ethics2',day:3,title:'Ethics seminar',c:RED,a:at(17),b:at(18,15)},{id:'stats2',day:1,title:'Statistics lecture',c:RED,a:at(11),b:at(12,15)}];
 const SCENES={
   edit:['Edit a plan','It’s 2:20 PM. Problem set 9 is planned for 3:00, but you’d rather do it later. Drag it, change its length or click it.',at(14,20),t=>{t.ps9.plans=[[at(15),at(16,30),0]]}],
-  missed:['Missed session','Problem set 9 was planned for 12:30 – 2:00, and you didn’t start it. Drag it to a new time. It can’t go into the past.',at(14,20),()=>{}],
+  missed:['Missed session','Problem set 9 was planned for 12:30 – 2:00, and you didn’t start it. Click it, then click Move to 3:00 PM, the next free time. Or drag it to any later time.',at(14,20),()=>{}],
   start:['Start late','It’s 12:42 PM. Problem set 9 is planned for 12:30, so you’re starting 12 minutes late.',at(12,42),()=>{}],
   day:['Finished early','Planned for 12:30 – 2:00, but done 12:42 – 1:36. The block shows the real times. Click it to compare.',at(16,15),t=>Object.assign(t.ps9,{work:[[at(12,42),at(13,10)],[at(13,14),at(13,36)]],plan:0,done:at(13,36)})],
   pause:['Long break','After more than 15 minutes away, work continues in a new block, so the break doesn’t look like work. The check goes where you finished.',at(16,15),t=>Object.assign(t.ps9,{work:[[at(12,30),at(13,5)],[at(14,30),at(15,20)]],plan:0,done:at(15,20)})],
@@ -193,12 +193,29 @@ function resize(t,orig,top,delta){ const [a,b,day]=orig,[min,max]=bounds(t),by=s
   const lo=a+min,hi=Math.min(1440,a+max);let end=clamp(b+by,lo,hi);
   if(day===0&&end<=S.now)end=Math.min(hi,Math.floor(S.now/STEP)*STEP+STEP);
   return [a,end,day]; }
+/// The next free time for a missed session, using the app's SmartLaterRules: at least 30 minutes away,
+/// 5 minutes around anything busy, 8 AM to 10 PM and before an upcoming deadline. Only if the whole
+/// session doesn't fit anywhere is the time shorter. Minutes count from the start of today.
+const DELAY=30, BUFFER=5, HOURS=[at(8),at(22)];
+function nextFree(t,i){ const p=t.plans[i],len=p[1]-p[0],abs=(m,d)=>d*1440+m,due=t.due?abs(1440,t.dueDay):0,limit=due>S.now?due:Infinity;
+  const busy=EVENTS.map(e=>[abs(e.a,e.day),abs(e.b,e.day)]);
+  for(const x of S.tasks){ if(x.done!=null)continue;x.plans.forEach((q,n)=>{if(x!==t||n!==i)busy.push([abs(q[0],q[2]),abs(q[1],q[2])])});
+    if(x.session){const q=x.plans[x.plan],left=(q?q[1]-q[0]:30)-focusOf(x);if(left>0)busy.push([S.now,S.now+left])} }
+  busy.sort((a,b)=>a[0]-b[0]);const gaps=[];
+  for(let d=0;d<=LAST;d++){ const end=Math.min(abs(HOURS[1],d),limit);let from=Math.max(abs(HOURS[0],d),S.now+DELAY);
+    const add=to=>{const a=Math.ceil(from/STEP)*STEP,b=Math.min(to,end);if(b>a)gaps.push([a,b])};
+    for(const [a,b] of busy){if(b+BUFFER<=from||a-BUFFER>=end)continue;add(a-BUFFER);from=Math.max(from,b+BUFFER)}
+    add(end) }
+  const slot=(a,n)=>{const d=Math.floor(a/1440),m=a-d*1440;return {to:[m,m+n,d],shorter:n<len}};
+  const whole=gaps.find(([a,b])=>b-a>=len);if(whole)return slot(whole[0],len);
+  const part=gaps.find(([a,b])=>b-a>=STEP);if(part)return slot(part[0],Math.floor((part[1]-part[0])/STEP)*STEP);
+  return {none:`No free time ${limit<Infinity?'before its deadline':'this week'}. You can still choose a time.`} }
 const late=(t,p)=>t.due&&p[2]>t.dueDay;
 const snapshot=t=>({plans:t.plans.map(p=>[...p]),plan:t.plan});
 function commit(t,next,message){ const before=snapshot(t);t.plans=next.plans;t.plan=next.plan;
   undo.push({t,before,after:snapshot(t),message});redo=[];note={text:message};$('#say').textContent=message.replace('\n','. ') }
-function save(t,i,to){ const from=t.plans[i];if(same(from,to))return;
-  const moved=from[2]!==to[2]||to[1]-to[0]===from[1]-from[0],plans=t.plans.map((p,n)=>n===i?[...to]:p);
+function save(t,i,to,moved=t.plans[i][2]!==to[2]||to[1]-to[0]===t.plans[i][1]-t.plans[i][0]){ const from=t.plans[i];if(same(from,to))return;
+  const plans=t.plans.map((p,n)=>n===i?[...to]:p);
   const day=moved&&(to[2]!==from[2])?DAYS[to[2]].split(',')[0]+', ':'';
   commit(t,{plans,plan:t.plan},`${moved?'Moved to':'Changed to'} ${day}${range(to[0],to[1])}${late(t,to)?`\nAfter its deadline (${DAYS[t.dueDay].split(',')[0]})`:''}`) }
 function removePlan(t,i){ commit(t,{plans:t.plans.filter((_,n)=>n!==i),plan:t.plan!=null&&t.plan>i?t.plan-1:t.plan},`Removed ${t.title} from the plan`) }
@@ -293,8 +310,11 @@ function sheet(all,placed){ const el=$('.sheet'),g=placed.find(i=>i.id===ui.grou
 /// Date, start and length are ready to change. Nothing is saved until Save.
 function editor(el,i,close){ const t=i.task,e=ui.edit,[a,b,day]=e?e.cur:t.plans[i.pi],canStart=!i.missed&&!e&&ui.day===0;
   const field=(k,name,value,less,more)=>`<div class="row"><span>${name}</span><span class="wheel" data-field="${k}"><button data-nudge="-1" aria-label="${less}">−</button><output class="num" aria-live="polite" aria-label="${name}">${value}</output><button data-nudge="1" aria-label="${more}">+</button></span></div>`;
-  const other=active();
-  el.innerHTML=`<div class="row"><span class="kind ${i.missed?'replan':''}">${label(i)}</span>${close}</div><h3>${esc(i.title)}</h3><div class="fields">${
+  // Long-term sessions have weekly goals, so Later can't move them either.
+  const other=active(),free=i.missed&&!e&&!t.long?nextFree(t,i.pi):null,to=free?.to;
+  const quick=!free?'':!to?`<span style="color:var(--muted)">${free.none}</span>`:
+    `<button class="btn primary num" data-act="move-free" title="${DAYS[to[2]]}, ${range(to[0],to[1])}">Move to ${to[2]?DAYS[to[2]].split(',')[0]+', ':''}${clock(to[0])}${free.shorter?` · ${dur(to[1]-to[0])}`:''}</button>`;
+  el.innerHTML=`<div class="row"><span class="kind ${i.missed?'replan':''}">${label(i)}</span>${close}</div><h3>${esc(i.title)}</h3>${quick}<div class="fields">${
     field('day','Date',DAYS[day],'Earlier day','Later day')}${field('start','Start',clock(a),'15 minutes earlier','15 minutes later')}${field('len','Length',dur(b-a),'15 minutes shorter','15 minutes longer')}</div>${
     e&&late(t,e.cur)?`<span class="warn">After its deadline, ${DAYS[t.dueDay]}</span>`:e?.error?`<span class="warn">${e.error}</span>`:''}${
     canStart&&other?`<span style="color:var(--muted)">Finish or end ${esc(other.title)} first.</span>`:''}<div class="row">${
@@ -376,6 +396,7 @@ document.addEventListener('click',e=>{ if(swallow){swallow=false;return}
     case'remove':removePlan(i.task,i.pi);ui.open=null;break;
     case'cancel-edit':ui.day=ui.edit.home;ui.edit=null;draw();reveal(...items(ui.day).filter(x=>x.id===ui.open).flatMap(x=>[x.a,x.b]));$('.sheet .close').focus();return;
     case'save-edit':{const e=ui.edit,id=ui.open;ui.edit=ui.open=null;save(e.t,e.i,e.cur);draw();reveal(e.cur[0],e.cur[1]);[...document.querySelectorAll('.item')].find(x=>x.dataset.item===id)?.focus({preventScroll:true});return}
+    case'move-free':{const id=ui.open,{to}=nextFree(i.task,i.pi);if(!to)break;ui.open=null;ui.day=to[2];save(i.task,i.pi,to,true);draw();reveal(to[0],to[1]);[...document.querySelectorAll('.item')].find(x=>x.dataset.item===id)?.focus({preventScroll:true});return}
     case'start':start(t);break;
     case'pause':running(t)?stop(t):t.work.push([S.now,null]);break;
     case'end':stop(t);t.session=false;break;
