@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Add a task from the pill</title>
+<style>
+/* Pill sizes match MiniProgressLayout: 56 px high, 56 px ring with 7 px padding, 310 px strip, 102 px on the right.
+   Everything outside .dock belongs to the demo. */
+:root{--page:#f0f1f4;--desk:#cfd6e0;--win:#f9f9fb;--panel:#fff;--surface:#fff;--inset:#eef0f4;--rule:#d9dbe1;--text:#242428;--muted:#5c5e68;
+  --blue:#0059b8;--on-blue:#fff;--red:#c4262b;--ring:#c23b38;--orange:#8f4b00;--shadow:0 10px 34px rgba(25,28,40,.2);color-scheme:light}
+:root[data-theme=dark]{--page:#17181b;--desk:#2b3038;--win:#1f2023;--panel:#2a2b2f;--surface:#313236;--inset:#3b3c42;--rule:#4b4d54;--text:#f3f3f5;--muted:#b4b6bf;
+  --blue:#84bbff;--on-blue:#0b1d31;--red:#ff9a9d;--ring:#ff7b7f;--orange:#ffb963;--shadow:0 10px 34px rgba(0,0,0,.5);color-scheme:dark}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;padding:20px 16px 40px;background:var(--page);color:var(--text);font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+h1,h2,p,ul{margin:0}h1{font-size:22px;margin-bottom:3px}h2{font-size:14px;margin-bottom:6px}
+button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:disabled{cursor:default}
+:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+.page{max-width:980px;margin:auto;display:grid;gap:16px}.lead{color:var(--muted);font-size:14px;max-width:72ch}
+.bar{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center}.bar>div{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.bar span{color:var(--muted);font-size:12px}
+.btn{min-height:28px;padding:4px 10px;border:1px solid var(--rule);border-radius:6px;background:var(--surface);font-size:12px}
+.btn:hover{background:var(--inset)}.btn[aria-pressed=true]{background:var(--text);color:var(--panel);border-color:var(--text)}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:24px;align-items:start}
+.desk{position:relative;height:500px;border-radius:12px;background:var(--desk);overflow:hidden}
+.doc{position:absolute;left:24px;top:24px;right:120px;height:400px;border-radius:10px;background:var(--win);border:1px solid var(--rule);padding:38px 24px;color:var(--muted)}
+.doc::before{content:"";position:absolute;left:12px;top:12px;width:10px;height:10px;border-radius:50%;background:var(--rule);box-shadow:16px 0 var(--rule),32px 0 var(--rule)}
+.doc b{display:block;color:var(--text);font-size:16px;margin-bottom:8px}
+.side{display:grid;gap:18px}.side ul{padding-left:17px;display:grid;gap:5px;font-size:12px;color:var(--muted)}.side b{color:var(--text);font-weight:600}
+.compare{display:grid;gap:10px;font-size:12px;color:var(--muted)}.compare .pill{margin-top:4px;width:max-content}
+.added{display:grid;gap:6px;font-size:12px}.added li{list-style:none}.added small{display:block;color:var(--muted);font-size:11px}.added ul{padding:0}
+
+/* The pill */
+.dock{position:absolute;right:20px;bottom:20px;max-width:calc(100% - 24px);display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+.pill{display:flex;align-items:center;height:56px;max-width:100%;border:.5px solid var(--rule);border-radius:28px;background:var(--panel);overflow:hidden}
+.dock .pill{box-shadow:0 2px 10px rgba(25,28,40,.1)}
+.pill button,.pill .fake{border:0;background:none;padding:0;display:grid;place-items:center}
+.ringbtn{flex:none;width:70px;height:56px}.ring{position:relative;width:56px;height:56px;display:grid;place-items:center;align-content:center}
+.ring svg{position:absolute;inset:0;transform:rotate(-90deg)}.ring circle{fill:none;stroke-width:2;stroke:var(--rule)}.ring .arc{stroke:var(--ring);stroke-linecap:round}
+.ring b{font:500 14px/1.15 ui-monospace,SFMono-Regular,Menlo,monospace}.ring small{font-size:9px;line-height:1.2;color:var(--muted)}
+.ring em{position:absolute;right:-2px;top:2px;width:16px;height:16px;border-radius:50%;background:var(--panel);border:.5px solid var(--rule);font:700 10px/15px sans-serif;text-align:center}
+.strip{flex:0 1 310px;min-width:0;height:44px;display:flex;align-items:center;gap:6px;padding:0 10px;font-size:12px}
+.strip i{flex:none;width:3px;height:12px;border-radius:2px;background:var(--ring)}.strip span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.strip b{font:500 17px ui-monospace,SFMono-Regular,Menlo,monospace}.strip button{flex:none;width:28px;height:28px}
+.split{flex:none;width:1px;height:26px;background:var(--rule)}
+/* Two equal halves of the old 102 px Dashboard button, so the pill keeps its size. */
+.half{flex:none;width:51px;height:56px;color:var(--blue)}.half .hit{position:relative;width:36px;height:36px;border-radius:50%;display:grid;place-items:center}
+.half:first-of-type .hit{margin-left:4px}.half.plus .hit{margin-right:6px}
+button.half:hover .hit{background:var(--inset)}.half[aria-expanded=true] .hit{background:var(--blue);color:var(--on-blue)}
+.half .dot{position:absolute;right:5px;top:5px;width:7px;height:7px;border-radius:50%;background:var(--blue);border:1px solid var(--panel)}
+.old{width:102px;height:56px;color:var(--blue);display:flex;align-items:center;justify-content:center;gap:6px;font-size:12px;font-weight:500}
+.half:focus-visible{outline:0}.half:focus-visible .hit{outline:2px solid var(--blue);outline-offset:1px}
+
+/* The add-task window */
+.add{width:360px;max-width:100%;padding:12px;border:.5px solid var(--rule);border-radius:12px;background:var(--panel);box-shadow:var(--shadow);display:grid;gap:10px;font-size:12px;transform-origin:calc(100% - 28px) 100%;animation:open .16s ease-out}
+@keyframes open{from{opacity:0;transform:scale(.96)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.title{width:100%;height:32px;border:0;border-bottom:1px solid var(--rule);background:none;padding:0 2px;font-size:16px;outline:0}
+.title:focus{border-color:var(--blue)}.title::placeholder{color:var(--muted);opacity:1}
+.body{display:grid;grid-template-columns:180px minmax(0,1fr);gap:14px}
+.map{position:relative;width:180px;height:88px;border:1px solid var(--rule);border-radius:10px;overflow:hidden;cursor:crosshair;touch-action:none;user-select:none;background:
+  linear-gradient(var(--rule),var(--rule)) 50% 0/1px 100% no-repeat,linear-gradient(var(--rule),var(--rule)) 0 50%/100% 1px no-repeat,var(--panel)}
+.map span{position:absolute;font-size:10px;color:var(--muted);pointer-events:none}.map span:nth-child(1){left:6px;top:5px}.map span:nth-child(2){right:6px;top:5px}.map span:nth-child(3){left:6px;bottom:5px}.map span:nth-child(4){right:6px;bottom:5px}
+.map i{position:absolute;width:10px;height:10px;margin:-5px;border-radius:50%;background:var(--blue);box-shadow:0 0 0 5px color-mix(in srgb,var(--blue) 16%,transparent);pointer-events:none}
+.axes{display:flex;justify-content:space-between;width:180px;margin-top:3px;font-size:10px;color:var(--muted)}
+.fields{display:grid;align-content:space-between;min-width:0}
+.field{display:flex;align-items:center;justify-content:space-between;gap:2px;height:28px;color:var(--muted)}
+.wheel{display:flex;align-items:center;border:1px solid transparent;border-radius:6px;color:var(--text);height:26px;white-space:nowrap}
+.wheel:hover,.wheel:focus-within{border-color:var(--rule);background:var(--surface)}
+.wheel button{border:0;background:none;padding:0;height:24px}.wheel .step{width:18px;color:var(--blue);opacity:0}.wheel:hover .step,.wheel:focus-within .step{opacity:1}
+.wheel .value{min-width:42px;padding:0 2px;text-align:right;cursor:ns-resize;font-variant-numeric:tabular-nums}
+.wheel input{width:76px;height:22px;border:0;background:none;text-align:center;font-size:11px;outline:0}.wheel input:invalid{color:var(--red)}
+.state{min-height:17px;font-size:11px;color:var(--muted)}.state.bad{color:var(--red)}
+.foot{display:flex;align-items:center;gap:8px;border-top:.5px solid var(--rule);padding-top:10px}
+.list{display:flex;align-items:center;gap:6px;min-width:0;margin-right:auto}.list i{flex:none;width:8px;height:8px;border-radius:50%}
+.list select{min-width:0;max-width:130px;height:26px;border:0;border-radius:6px;background:none}.list select:hover{background:var(--inset)}
+.plain{border:0;background:none;height:28px;padding:0 6px;color:var(--muted);border-radius:6px}.plain:hover{background:var(--inset)}
+.go{border:0;height:28px;padding:0 13px;border-radius:6px;background:var(--blue);color:var(--on-blue);font-weight:600}.go:disabled{background:var(--inset);color:var(--muted)}
+.toast{max-width:min(360px,100%);min-height:40px;padding:6px 6px 6px 12px;border:.5px solid var(--rule);border-radius:12px;background:var(--panel);box-shadow:var(--shadow);display:flex;align-items:center;gap:10px;font-size:12px}
+.toast div{min-width:0}.toast b{display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.toast small{color:var(--muted);font-size:11px}.toast .plain{color:var(--blue);flex:none}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@media (max-width:780px){.layout{grid-template-columns:minmax(0,1fr)}.dock{right:12px;bottom:12px}.doc{right:24px}}
+@media (max-width:380px){.body{grid-template-columns:1fr}.fields{gap:2px}}
+</style>
+
+<div class="page">
+  <header><h1>Add a task from the pill</h1><p class="lead">Dashboard is now just its icon, and + takes the place of the word. Click + to add a task. This uses sample data, so nothing is saved to Apple Reminders.</p></header>
+  <div class="bar">
+    <div role="group" aria-label="Timer"><span>Timer</span><button class="btn" data-scene="ring">Ring</button><button class="btn" data-scene="strip">Strip</button><button class="btn" data-scene="many">3 sessions</button><button class="btn" data-scene="none">None</button></div>
+    <div><button class="btn" id="fail" aria-pressed="false">Make the next save fail</button><button class="btn" id="theme">Light / dark</button></div>
+  </div>
+  <div class="layout">
+    <main class="desk" aria-label="Sample desktop">
+      <div class="doc"><b>Lecture notes</b>Click here to see the window close and keep what you typed.</div>
+      <div class="dock" id="dock">
+        <form class="add" id="add" aria-label="Add a task" hidden novalidate>
+          <input class="title" id="title" placeholder="New task" aria-label="Task name" autocomplete="off">
+          <div class="body">
+            <div>
+              <div class="map" id="map" tabindex="0" role="group" aria-roledescription="priority map" aria-describedby="maphelp"><span>Handle soon</span><span>Prioritize</span><span>Can wait</span><span>Make time</span><i hidden></i></div>
+              <div class="axes"><span>Urgency ↑</span><span>Importance →</span></div><span class="sr" id="maphelp">Click, drag or use the arrow keys. Optional.</span>
+            </div>
+            <div class="fields" id="fields"></div>
+          </div>
+          <div class="state" id="state" role="status"></div>
+          <div class="foot">
+            <label class="list"><i></i><span class="sr">List</span><select id="list"></select></label>
+            <button type="button" class="plain" id="clear">Clear</button>
+            <button class="go" id="go">Add</button>
+          </div>
+        </form>
+        <div class="toast" id="toast" role="status" hidden><div><b></b><small></small></div><button class="plain" id="undo">Undo</button></div>
+        <div class="pill" id="pill"><div id="timer" style="display:contents"></div>
+          <button class="half" id="dash" aria-label="Open Dashboard" title="Open Dashboard"><span class="hit"></span></button>
+          <button class="half plus" id="plus" aria-label="Add a task" title="Add a task" aria-expanded="false" aria-controls="add"><span class="hit"></span></button>
+        </div>
+      </div>
+    </main>
+    <aside class="side">
+      <section class="compare" aria-label="Before and after"><div>Now<div class="pill" id="before"></div></div><div>New: same size, same place<div class="pill" id="after"></div></div></section>
+      <section><h2>Try it</h2><ul>
+        <li><b>Quick add:</b> click +, type a name and press Return.</li>
+        <li><b>Set the priority:</b> click the map. Due follows its urgency until you change the date.</li>
+        <li><b>Change a value:</b> scroll over it, use − and +, or click it to type.</li>
+        <li><b>Close:</b> press Escape, or click + or anywhere outside. A dot on + means a draft is waiting.</li>
+      </ul></section>
+      <section class="added"><h2>Added in this demo</h2><ul id="added"></ul></section>
+    </aside>
+  </div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s), clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const ICON = {
+  dash: '<svg width="18" height="16" viewBox="0 0 18 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1" y="1.5" width="16" height="13" rx="2.2"/><path d="M9 1.5v13"/></svg>',
+  plus: '<svg width="17" height="17" viewBox="0 0 17 17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M8.5 2v13M2 8.5h13"/></svg>'
+};
+const LISTS = [['Personal', '#2f7de1'], ['School', '#c23b38'], ['Work', '#8a5cd1']];
+const TODAY = new Date(2026, 11, 1), DAY = 864e5;
+const dayDate = n => new Date(2026, 11, 1 + n);
+const fmtDay = n => n === null ? 'None' : n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : dayDate(n).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+const fmtMin = m => m < 60 ? m + ' min' : Math.floor(m / 60) + ' hr' + (m % 60 ? ' ' + m % 60 + ' min' : '');
+// Same cutoffs as DueDateEditorRules.defaultDueDate and PriorityAssessment.summary.
+const suggestDue = u => u >= .85 ? 0 : u >= .6 ? 1 : u >= 1 / 3 ? 3 : 7;
+const summary = p => (p.x < 1 / 3 ? 'Small impact' : p.x < 2 / 3 ? 'Meaningful value' : 'Very important') + ', ' +
+  (p.y < 1 / 3 ? 'can wait' : p.y < 2 / 3 ? 'needs progress soon' : 'delaying has consequences');
+const blank = () => ({ title: '', point: null, due: null, dueAuto: true, minutes: 30, difficulty: 5, list: LISTS[0][0] });
+
+let draft = blank(), open = false, saving = false, failNext = false, error = '', scene = 'ring', tasks = [], last = null, editing = null, seconds = 74, paused = false, toastTimer;
+const hasDraft = () => JSON.stringify(draft) !== JSON.stringify(blank());
+
+const FIELDS = {
+  due: { label: 'Due', text: () => fmtDay(draft.due), type: 'date',
+    step(d) {
+      let v = draft.due === null ? (d > 0 ? 0 : null) : draft.due + d;
+      // Reviewed tasks always have a date, as in the new-task review.
+      if (v !== null && v < 0) v = draft.point ? 0 : null;
+      if (v !== draft.due) { draft.due = v; draft.dueAuto = v === null; }
+    },
+    exact: () => draft.due === null ? '' : dayDate(draft.due).toLocaleDateString('en-CA'),
+    set(t) {
+      if (!t) { if (draft.point) return false; draft.due = null; draft.dueAuto = true; return true; }
+      const [y, m, d] = t.split('-').map(Number), n = Math.round((Date.UTC(y, m - 1, d) - Date.UTC(2026, 11, 1)) / DAY);
+      if (!Number.isFinite(n) || n < 0) return false; draft.due = n; draft.dueAuto = false; return true;
+    } },
+  minutes: { label: 'Time', text: () => fmtMin(draft.minutes), type: 'number', range: [5, 480, 5],
+    step(d) { draft.minutes = clamp(draft.minutes + d * 5, 5, 480); }, exact: () => draft.minutes,
+    set(t) { const n = +t; if (!t || n < 5 || n > 480 || n % 5) return false; draft.minutes = n; return true; } },
+  difficulty: { label: 'Difficulty', text: () => draft.difficulty + ' / 10', type: 'number', range: [1, 10, 1],
+    step(d) { draft.difficulty = clamp(draft.difficulty + d, 1, 10); }, exact: () => draft.difficulty,
+    set(t) { const n = +t; if (!t || n < 1 || n > 10 || n % 1) return false; draft.difficulty = n; return true; } }
+};
+
+$('#fields').innerHTML = Object.entries(FIELDS).map(([k, f]) => `<div class="field"><span>${f.label}</span><span class="wheel" data-field="${k}">
+  <button type="button" class="step" data-step="-1" tabindex="-1" aria-label="Decrease ${f.label}">−</button><button type="button" class="value"></button><button type="button" class="step" data-step="1" tabindex="-1" aria-label="Increase ${f.label}">+</button></span></div>`).join('');
+$('#list').innerHTML = LISTS.map(l => `<option>${l[0]}</option>`).join('');
+$('#dash .hit').innerHTML = ICON.dash; $('#plus .hit').innerHTML = ICON.plus + '<span class="dot" hidden></span>';
+
+const ring = (time, label, count = 0) => `<span class="ring"><svg viewBox="0 0 56 56"><circle cx="28" cy="28" r="26"/><circle class="arc" cx="28" cy="28" r="26" pathLength="100" stroke-dasharray="93 100"/></svg>${count ? `<b aria-hidden="true">•••</b><em>${count}</em>` : `<b class="clock">${time}</b><small>${label}</small>`}</span>`;
+const clock = () => String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
+$('#before').innerHTML = `<span class="fake ringbtn">${ring('01:14', 'Focus')}</span><span class="split"></span><span class="old">${ICON.dash}Dashboard</span>`;
+$('#after').innerHTML = `<span class="fake ringbtn">${ring('01:14', 'Focus')}</span><span class="split"></span><span class="fake half"><span class="hit">${ICON.dash}</span></span><span class="fake half plus"><span class="hit">${ICON.plus}</span></span>`;
+
+function renderTimer() {
+  $('#timer').innerHTML = scene === 'none' ? '' : (scene === 'strip'
+    ? `<div class="strip"><i></i><span>Ethics essay outline</span><b class="clock">${clock()}</b><button type="button" data-pause aria-label="${paused ? 'Resume' : 'Pause'} timer" title="${paused ? 'Resume' : 'Pause'} timer">${paused ? '▶' : 'Ⅱ'}</button><button type="button" data-fold aria-label="Collapse to timer ring" title="Collapse to timer ring">↘</button></div>`
+    : `<button type="button" class="ringbtn" data-ring aria-label="${scene === 'many' ? 'Three active sessions' : 'Open the timer strip'}">${ring(clock(), paused ? 'Paused' : 'Focus', scene === 'many' ? 3 : 0)}</button>`) + '<span class="split"></span>';
+  document.querySelectorAll('[data-scene]').forEach(b => b.setAttribute('aria-pressed', b.dataset.scene === scene));
+}
+
+function render() {
+  $('#add').hidden = !open;
+  $('#plus').setAttribute('aria-expanded', open);
+  const waiting = !open && hasDraft();
+  $('#plus .dot').hidden = !waiting;
+  $('#plus').title = waiting ? 'Continue adding your task' : 'Add a task'; $('#plus').setAttribute('aria-label', $('#plus').title);
+  if ($('#title').value !== draft.title) $('#title').value = draft.title;
+  const p = draft.point, dot = $('#map i');
+  dot.hidden = !p;
+  if (p) { dot.style.left = clamp(p.x * 178, 8, 170) + 'px'; dot.style.top = clamp((1 - p.y) * 86, 8, 78) + 'px'; }
+  $('#map').setAttribute('aria-label', 'Importance and urgency: ' + (p ? summary(p) : 'not rated'));
+  for (const [k, f] of Object.entries(FIELDS)) {
+    if (editing === k) continue;
+    const b = $(`[data-field=${k}] .value`);
+    b.textContent = f.text(); b.setAttribute('aria-label', `${f.label}: ${f.text()}. Use the up and down arrow keys, or press Return to type a value.`);
+  }
+  $('#state').className = 'state' + (error ? ' bad' : '');
+  const note = error || (p ? summary(p) : 'Priority is optional. You can rate it in an hour.');
+  if ($('#state').textContent !== note) $('#state').textContent = note;
+  $('#list').value = draft.list; $('.list i').style.background = LISTS.find(l => l[0] === draft.list)[1];
+  $('#clear').hidden = !hasDraft();
+  $('#go').disabled = saving || !draft.title.trim(); $('#go').textContent = saving ? 'Adding…' : error ? 'Try again' : 'Add';
+  $('#add').querySelectorAll('input,select,.wheel button,#clear').forEach(e => e.disabled = saving);
+  $('#added').innerHTML = '';
+  if (!tasks.length) $('#added').innerHTML = '<li><small>Nothing yet</small></li>';
+  for (const t of tasks) { const li = document.createElement('li'), s = document.createElement('small'); li.textContent = t.title; s.textContent = describe(t); li.append(s); $('#added').append(li); }
+}
+const describe = t => `${t.list} · ${t.due === null ? 'No due date' : 'Due ' + fmtDay(t.due)} · ${t.point ? 'Rated' : 'Rate in 1 hour'}`;
+
+function show() { open = true; hideToast(); render(); $('#title').focus(); }
+function hide(refocus) { finishEdit(); open = false; render(); if (refocus) $('#plus').focus(); }
+function hideToast() { clearTimeout(toastTimer); $('#toast').hidden = true; }
+function startToastTimer() { clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, 8000); }
+function setPoint(x, y) {
+  if (saving) return;
+  draft.point = { x: clamp(x, 0, 1), y: clamp(y, 0, 1) };
+  if (draft.dueAuto) draft.due = suggestDue(draft.point.y);
+  render();
+}
+function save() {
+  finishEdit();
+  if (saving || !draft.title.trim()) return;
+  saving = true; error = ''; render();
+  setTimeout(() => {
+    saving = false;
+    if (failNext) {
+      failNext = false; $('#fail').setAttribute('aria-pressed', false);
+      error = "Couldn't add this to Apple Reminders. Nothing was lost."; render(); if (open) $('#title').focus(); return;
+    }
+    last = { ...draft, title: draft.title.trim() }; tasks.unshift(last); draft = blank(); draft.list = LISTS[0][0];
+    hide(false);
+    $('#toast b').textContent = 'Added “' + last.title + '”'; $('#toast small').textContent = describe(last);
+    $('#toast').hidden = false; startToastTimer();
+  }, 350);
+}
+function undo() {
+  if (!last) return;
+  tasks = tasks.filter(t => t !== last);
+  // Never replace a newer draft.
+  if (!hasDraft()) { draft = last; last = null; show(); } else { last = null; hideToast(); render(); }
+}
+function beginEdit(k) {
+  finishEdit(); editing = k;
+  const f = FIELDS[k], w = $(`[data-field=${k}]`), input = document.createElement('input');
+  input.type = f.type; input.value = f.exact(); input.setAttribute('aria-label', f.label);
+  if (f.range) [input.min, input.max, input.step] = f.range; else input.min = '2026-12-01';
+  w.querySelector('.value').hidden = true; w.querySelectorAll('.step').forEach(b => b.hidden = true);
+  w.insertBefore(input, w.lastElementChild); input.focus(); if (f.range) input.select();
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); if (finishEdit()) w.querySelector('.value').focus(); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finishEdit(true); w.querySelector('.value').focus(); }
+  });
+  input.addEventListener('blur', () => { if (editing === k) finishEdit(); });
+}
+function finishEdit(cancel) {
+  if (!editing) return true;
+  const k = editing, w = $(`[data-field=${k}]`), input = w.querySelector('input');
+  const unchanged = input.value === String(FIELDS[k].exact());
+  if (!cancel && !unchanged) FIELDS[k].set(input.value); // An invalid value leaves the old one.
+  editing = null; input.remove();
+  w.querySelectorAll('button').forEach(b => b.hidden = false); render();
+  return true;
+}
+
+$('#plus').onclick = () => open ? hide(true) : show();
+$('#dash').onclick = () => { hide(false); $('.doc').innerHTML = '<b>Dashboard</b>Dashboard opens here. Any draft stays in the add window.'; };
+$('#add').onsubmit = e => { e.preventDefault(); save(); };
+$('#title').oninput = e => { draft.title = e.target.value; error = ''; render(); };
+$('#title').onkeydown = e => { if (e.key === 'Enter' && e.isComposing) e.preventDefault(); };
+$('#list').onchange = e => { draft.list = e.target.value; render(); };
+$('#clear').onclick = () => { draft = blank(); error = ''; render(); $('#title').focus(); };
+$('#undo').onclick = undo;
+$('#toast').onmouseenter = () => clearTimeout(toastTimer);
+$('#toast').addEventListener('focusin', () => clearTimeout(toastTimer));
+$('#toast').onmouseleave = startToastTimer; $('#toast').addEventListener('focusout', startToastTimer);
+$('#fail').onclick = () => { failNext = !failNext; $('#fail').setAttribute('aria-pressed', failNext); };
+$('#theme').onclick = () => { const r = document.documentElement; r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark'; };
+document.querySelector('.bar').addEventListener('click', e => { const b = e.target.closest('[data-scene]'); if (b) { scene = b.dataset.scene; renderTimer(); } });
+$('#timer').addEventListener('click', e => {
+  // Only one panel opens above the pill at a time.
+  if (e.target.closest('[data-ring]')) { if (open) hide(false); if (scene === 'ring') { scene = 'strip'; renderTimer(); } }
+  else if (e.target.closest('[data-pause]')) { paused = !paused; renderTimer(); }
+  else if (e.target.closest('[data-fold]')) { scene = 'ring'; renderTimer(); }
+});
+
+const map = $('#map');
+let before = null;
+const at = e => { const r = map.getBoundingClientRect(); setPoint((e.clientX - r.left) / r.width, 1 - (e.clientY - r.top) / r.height); };
+map.onpointerdown = e => { if (e.button || saving) return; before = { point: draft.point, due: draft.due }; map.setPointerCapture(e.pointerId); at(e); };
+map.onpointermove = e => { if (before) at(e); };
+map.onpointerup = () => { before = null; };
+const cancelDrag = () => { if (before) { Object.assign(draft, before); before = null; render(); } };
+map.onpointercancel = cancelDrag;
+map.onkeydown = e => {
+  const d = { ArrowLeft: [-.08, 0], ArrowRight: [.08, 0], ArrowUp: [0, .08], ArrowDown: [0, -.08] }[e.key];
+  if (!d) return;
+  e.preventDefault(); const p = draft.point || { x: .5, y: .5 }; setPoint(p.x + d[0], p.y + d[1]);
+};
+
+document.querySelectorAll('.wheel').forEach(w => {
+  const k = w.dataset.field; let sum = 0;
+  const step = d => { if (editing !== k && !saving) { FIELDS[k].step(d); render(); } };
+  w.addEventListener('wheel', e => {
+    e.preventDefault(); sum += e.deltaY;
+    while (Math.abs(sum) >= 30) { step(sum < 0 ? 1 : -1); sum -= Math.sign(sum) * 30; }
+  }, { passive: false });
+  w.addEventListener('mouseleave', () => { sum = 0; });
+  w.addEventListener('click', e => { const s = e.target.closest('.step'); if (s) step(+s.dataset.step); else if (e.target.closest('.value')) beginEdit(k); });
+  w.querySelector('.value').addEventListener('keydown', e => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); step(e.key === 'ArrowUp' ? 1 : -1); } });
+});
+
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || !open || e.isComposing) return;
+  if (before) cancelDrag(); else hide(true);
+});
+// Clicks outside close the window, but still reach what was clicked. The demo's own controls don't count.
+document.addEventListener('pointerdown', e => { if (open && e.target.closest('.desk') && !e.target.closest('#dock')) hide(false); });
+setInterval(() => { if (paused) return; seconds = seconds ? seconds - 1 : 1500; document.querySelectorAll('#timer .clock').forEach(c => c.textContent = clock()); }, 1000);
+if (matchMedia('(prefers-color-scheme:dark)').matches) document.documentElement.dataset.theme = 'dark';
+renderTimer(); render();
+</script>
+</html>
