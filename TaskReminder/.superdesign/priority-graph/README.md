@@ -2,7 +2,7 @@
 
 Interactive prototype, December 1, 2026. Open `prototype.html` directly. It uses no network.
 
-> **Waiting for approval.** Nothing in the Mac app has changed.
+> **Approved on December 1, 2026, for the map only.** The user said: "only add the priority map. don't change other things." It is now in the Mac app's source. See [In the Mac app](#in-the-mac-app). The rest of this file describes the prototype.
 
 All tasks and dates are made up, and changes last until you reload. Moving, rating, resetting and saving a position work, as do opening tasks and changing progress. Focus, Deadlines, the cards and task lists, and Start, Complete, Add subtask and date editing are placeholders.
 
@@ -70,3 +70,13 @@ Checked in the app's built-in browser, a Chromium browser, on December 1, 2026:
 - **Before the hover change:** canceling a drag with Esc, saving and resetting without changing the deadline, and keeping only unsaved details open.
 
 Not checked: VoiceOver, Safari or a native SwiftUI version.
+
+## In the Mac app
+
+- `PriorityGraphRules` has the placement, grouping, pointer, keyboard and card rules. `PriorityGraphView` draws the map. How positions are saved didn't change.
+- **Dashboard:** the map is below Focus at full width. Unlike the prototype, it doesn't move the four cards beside it. `MainDashboardView` only gained the map and the scrolling that shows an opened task. With no tasks, the map is hidden.
+- **Task details:** the map uses the existing details. Reset position appears only in details opened from the map, when the position has changed. Opening another task closes details only when nothing is in progress. Details with unsaved changes, an open tool or steps stay open, because steps can have their own unsaved edits.
+- **Waiting for review:** these tasks open with a click but can't be dragged. Saving a task before its review creates the record that makes the app skip the review after a restart. This problem already existed: saving the task from any details, including ones opened from the map, can still cause it. This change doesn't fix that.
+- **Timed reminders:** their saved data doesn't distinguish them from other Not rated tasks, so they can be dragged onto the map. As in the existing details, saving a position changes how they are ranked.
+- **Keyboard:** Return opens a task's details, but keyboard focus stays on the map. Press Tab to reach the details.
+- **Tests:** `PriorityGraphTests` checks the rules and the real map with made-up tasks. It covers light and dark mode, wide and narrow widths, hovering, clicking, dragging, Reset position, canceling a drag with Esc, numbered markers, the keyboard and the review safeguard. It doesn't save any tasks. Set `TASKREMINDER_UI_OUTPUT` to an existing folder to save screenshots. VoiceOver itself and Reduce Motion weren't tested.

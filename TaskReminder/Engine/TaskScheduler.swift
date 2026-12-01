@@ -299,6 +299,10 @@ class TaskScheduler: ObservableObject {
         )
     }
 
+    func isAwaitingReview(_ taskID: String) -> Bool {
+        pendingClassificationTaskIDs.contains(taskID) || newTaskQueue.contains(taskID: taskID)
+    }
+
     func skipNewTaskClassification(taskID: String) {
         guard pendingClassificationTaskIDs.contains(taskID),
               newTaskQueue.contains(taskID: taskID) else { return }

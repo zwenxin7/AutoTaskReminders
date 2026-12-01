@@ -955,10 +955,16 @@ private struct MainDashboardView: View {
         let eligibleIDs = eligibleTypeIDs
         let taskCount = groups.reduce(0) { $0 + $1.tasks.count }
         let blocks = todayBlockRows
+        ScrollViewReader { scroll in
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Spacing.lg) {
                 FocusSection(now: now)
                     .dashboardEntrance(order: 0, pop: false)
+
+                PriorityGraphSection(now: now) { id in
+                    scroll.scrollTo(PriorityGraphSection.detailsID(id))
+                }
+                .dashboardEntrance(order: 0, pop: false)
 
                 HStack(alignment: .top, spacing: Spacing.md) {
                     DashboardInformationCard(
@@ -1002,6 +1008,7 @@ private struct MainDashboardView: View {
                 }
             }
             .padding(Spacing.lg)
+        }
         }
         .background(Color.clear)
         .onAppear {
@@ -1698,6 +1705,16 @@ struct DashboardTaskEdit {
 
     var hasChanges: Bool { preparedTask != savedTask }
 
+    /// The edited position, or nil when it matches the saved one.
+    var unsavedAssessment: PriorityAssessment? {
+        task.priorityAssessment == savedTask.priorityAssessment ? nil : task.priorityAssessment
+    }
+
+    mutating func resetAssessment() {
+        task.priorityAssessment = savedTask.priorityAssessment
+        task.priority = savedTask.priority
+    }
+
     mutating func receive(_ latest: TaskItem) {
         // Merge live updates into untouched fields without replacing an unsaved edit.
         var draft = TaskFieldDraft(savedTask)
@@ -1798,6 +1815,8 @@ struct DashboardTaskRow: View {
     private let onChooseTime: ((TaskItem) -> Void)?
     /// Called after the details close and any edits are saved.
     private let onCollapse: (() -> Void)?
+    /// Set only for details opened from Dashboard's priority map.
+    private let mapLink: DashboardTaskMapLink?
     @Environment(\.usesCompactTaskRows) private var compact
     @Environment(\.listTheme) private var theme
     @ObservedObject private var longTermStore = LongTermStore.shared
@@ -1817,9 +1836,10 @@ struct DashboardTaskRow: View {
 
     init(task: TaskItem, initiallyExpanded: Bool = false, presentation: Presentation = .dashboard,
          onChooseTime: ((TaskItem) -> Void)? = nil, planningManager: DailyPlanManager = .shared,
-         onCollapse: (() -> Void)? = nil) {
+         onCollapse: (() -> Void)? = nil, mapLink: DashboardTaskMapLink? = nil) {
         self.task = task
         self.onCollapse = onCollapse
+        self.mapLink = mapLink
         self.presentation = presentation
         self.onChooseTime = onChooseTime
         self.planningManager = planningManager
@@ -1926,12 +1946,18 @@ struct DashboardTaskRow: View {
             }
         })
         .onChange(of: task) { editor.receive($0) }
+        .modifier(DashboardTaskMapSync(link: mapLink, editor: $editor, hasUnfinishedEdits: hasUnfinishedEdits))
         .task(id: didSave) {
             guard didSave else { return }
             do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
             guard !Task.isCancelled else { return }
             didSave = false
         }
+    }
+
+    /// Open tools and steps can hold their own edits, so the map also keeps these details open.
+    private var hasUnfinishedEdits: Bool {
+        editor.hasChanges || !noteText.isEmpty || showsNoteEditor || secondary != nil || stepAddRequest > 0 || !task.steps.isEmpty
     }
 
     private var taskHeading: some View {
@@ -2142,6 +2168,11 @@ struct DashboardTaskRow: View {
             if editor.saveError == nil && didSave && !editor.hasChanges {
                 Text("Saved")
                     .font(.system(size: 9)).foregroundColor(.textSecondary)
+            }
+            if mapLink != nil, editor.unsavedAssessment != nil {
+                Button("Reset position") { editor.resetAssessment() }
+                    .help("Return to the saved position")
+                    .accessibilityIdentifier("priority-graph-reset-\(task.id)")
             }
             Button("Save") { _ = saveEdits() }
                 .disabled(!editor.hasChanges)
