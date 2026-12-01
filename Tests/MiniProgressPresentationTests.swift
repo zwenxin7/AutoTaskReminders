@@ -351,9 +351,7 @@ final class MiniProgressPresentationTests: XCTestCase {
     }
 
     func testOpeningTimerAndTaskSelectorPreservesForegroundApplication() async throws {
-        _ = NSApplication.shared
-        NSApp.deactivate()
-        try await Task.sleep(nanoseconds: 50_000_000)
+        ForegroundApplication.handBack()
         let foregroundPID = try XCTUnwrap(NSWorkspace.shared.frontmostApplication?.processIdentifier)
         XCTAssertNotEqual(foregroundPID, ProcessInfo.processInfo.processIdentifier)
         let suite = "MiniProgressPresentationTests.\(UUID())"

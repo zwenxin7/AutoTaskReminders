@@ -270,6 +270,7 @@ final class CalendarPlanningJourneyTests: XCTestCase {
             window.title = "TaskReminder isolated Calendar drag check"
             window.setContentSize(NSSize(width: 1300, height: 850))
             NSApp.activate(ignoringOtherApps: true)
+            defer { window.orderOut(nil); ForegroundApplication.handBack() }
             // Native events use the same automatic undo grouping as a normal app window.
             undo.groupsByEvent = true
             print("CALENDAR_MOUSE_READY pid=\(ProcessInfo.processInfo.processIdentifier)")

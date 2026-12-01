@@ -18,6 +18,21 @@ final class WorkspaceAppearanceTests: XCTestCase {
         try XCTUnwrap(elements(window).first { $0.accessibilityIdentifier?() == identifier }, identifier)
     }
 
+    /// Finds a task's details button on Dashboard's main board once its entrance animation finishes.
+    /// The Deadlines column stays open on every screen and can show the same task, so its rows don't count.
+    private func boardDetails(_ taskID: String, in window: NSWindow) async throws -> AnyObject {
+        func search(_ root: Any) -> AnyObject? {
+            let node = root as AnyObject
+            let identifier = node.accessibilityIdentifier?() ?? ""
+            if identifier == "dashboard-task-details-\(taskID)" { return node }
+            if identifier.hasPrefix("deadline-task-") { return nil }
+            return (node.accessibilityChildren?() ?? []).lazy.compactMap { search($0) }.first
+        }
+        let deadline = Date().addingTimeInterval(3)
+        while search(window) == nil, Date() < deadline { await settle() }
+        return try XCTUnwrap(search(window), "Dashboard must show \(taskID) outside the Deadlines column")
+    }
+
     private func host<V: View>(_ view: V, size: CGSize, scheme: ColorScheme) async -> NSWindow {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.regular)
@@ -49,13 +64,14 @@ final class WorkspaceAppearanceTests: XCTestCase {
     }
 
     private func fixtureTasks() -> [TaskItem] {
-        let start = Calendar.current.startOfDay(for: Date())
+        // Today's deadlines would pass during the day and move into the collapsed Overdue section.
+        let start = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: Date()))!
         return [
             TaskItem(id: "style-read", title: "Read course notes and prepare discussion questions", dueDate: start.addingTimeInterval(18 * 3600), dueDateHasTime: true, progress: 0.5,
                      reminderListIdentifier: "style-study", reminderListName: "Study"),
             TaskItem(id: "style-project", title: "Review the project outline", dueDate: start.addingTimeInterval(20 * 3600), dueDateHasTime: true, progress: 0.25,
                      reminderListIdentifier: "style-projects", reminderListName: "Projects"),
-            TaskItem(id: "style-long", title: "Prepare the next statistics practice session and record questions for office hours", dueDate: start.addingTimeInterval(86400),
+            TaskItem(id: "style-long", title: "Prepare the next statistics practice session and record questions for office hours", dueDate: start,
                      reminderListIdentifier: "style-study", reminderListName: "Study")
         ]
     }
@@ -71,7 +87,7 @@ final class WorkspaceAppearanceTests: XCTestCase {
             defer { window.close() }
             let suffix = scheme == .dark ? "dark" : "light"
             try await capture(window, name: "dashboard-" + suffix)
-            let detail = try find("dashboard-task-details-style-read", in: window)
+            let detail = try await boardDetails("style-read", in: window)
             XCTAssertTrue(detail.accessibilityPerformPress?() ?? false)
             await settle()
             _ = try find("task-add-steps-style-read", in: window)
@@ -87,7 +103,7 @@ final class WorkspaceAppearanceTests: XCTestCase {
             let main = try find("dashboard-navigation-dashboard", in: window)
             XCTAssertTrue(main.accessibilityPerformPress?() ?? false)
             await settle()
-            _ = try find("dashboard-task-details-style-read", in: window)
+            _ = try await boardDetails("style-read", in: window)
         }
     }
 

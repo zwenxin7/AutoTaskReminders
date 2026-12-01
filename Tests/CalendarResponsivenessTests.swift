@@ -39,7 +39,7 @@ final class CalendarResponsivenessTests: XCTestCase {
             throw XCTSkip("Set TASKREMINDER_CALENDAR_PERFORMANCE=1 to measure native Calendar layout")
         }
         let sync = ReminderSyncEngine.shared, original = ReminderSyncEngine.shared.allTasks
-        defer { sync.allTasks = original }
+        defer { sync.allTasks = original; ForegroundApplication.handBack() }
         let now = Date(), calendar = Calendar.autoupdatingCurrent
         for count in [60, 180] {
             sync.allTasks = (0..<count).map { index in
