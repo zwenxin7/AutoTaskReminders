@@ -89,7 +89,7 @@ final class HabitPersistenceTests: XCTestCase {
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: HabitSettingsView())
         window.makeKeyAndOrderFront(nil)
-        defer { window.close() }
+        defer { window.close(); ForegroundApplication.handBack() }
 
         func nodes(_ root: Any) -> [AnyObject] {
             let object = root as AnyObject

@@ -106,7 +106,7 @@ final class CalendarWorkspaceTests: XCTestCase {
         defer { sync.allTasks = oldTasks }
         let navigation = CalendarNavigation(date: date(), calendar: calendar)
         let controller = WeeklyCalendarWindowController(navigation: navigation, usesLiveData: false)
-        defer { controller.closeWindow() }
+        defer { controller.closeWindow(); ForegroundApplication.handBack() }
         let alerts = AlertWindowController()
         XCTAssertFalse(alerts.hasBlockingPopup())
         controller.showWindow(on: date(), view: .day, showTasks: true)

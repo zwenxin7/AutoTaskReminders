@@ -348,9 +348,7 @@ final class TaskReminderLogicTests: XCTestCase {
 
     @MainActor
     func testQuickTodosDoNotActivateApplicationOnShowOrRaise() async throws {
-        _ = NSApplication.shared
-        NSApp.deactivate()
-        try await Task.sleep(nanoseconds: 50_000_000)
+        ForegroundApplication.handBack()
         // NSApp.isActive can become true when a nonactivating panel takes keyboard focus.
         // The system's frontmost process is the actual application activation boundary.
         let frontmostPID = try XCTUnwrap(NSWorkspace.shared.frontmostApplication?.processIdentifier)
@@ -389,6 +387,7 @@ final class TaskReminderLogicTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        defer { ForegroundApplication.handBack() }
         WindowPresenter.bringToFront(panel, level: .modalPanel)
         XCTAssertEqual(panel.level, .modalPanel)
         XCTAssertTrue(panel.isVisible)
