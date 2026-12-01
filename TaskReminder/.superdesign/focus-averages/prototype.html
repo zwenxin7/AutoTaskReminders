@@ -195,7 +195,7 @@ function drawChart(dim) {
     LISTS.forEach(l => { if (!p.lists[l.id]) return
       const s = el('i', state.list && state.list !== l.id ? 'faded' : ''); s.style.setProperty('--c',l.color); s.style.height = p.lists[l.id]/60/max*H+'px'; stack.append(s) })
     b.append(stack, el('span','', state.mode === 'day' ? fmt(p.start,{weekday:'short'}) : fmt(p.start,{month:'numeric',day:'numeric'})))
-    b.onclick = () => { state.sel = state.sel === p.start ? null : p.start; render() }
+    b.onclick = () => { state.sel = state.sel === p.start ? null : p.start; if (state.sel && state.list && !p.lists[state.list]) state.list = null; render() }
     b.onmouseenter = () => showTip(p,i); b.onfocus = () => { if (b.matches(':focus-visible')) showTip(p,i) } // A click shouldn't leave the details open.
     b.onmouseleave = b.onblur = () => { $('tip').hidden = true }
     bars.append(b)

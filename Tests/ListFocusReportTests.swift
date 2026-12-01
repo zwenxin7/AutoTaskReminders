@@ -40,7 +40,8 @@ final class ListFocusReportTests: XCTestCase {
         XCTAssertEqual(report.periods.last?.date, date(10, 13))
         XCTAssertEqual(report.periods.map(\.seconds), [600, 0, 0, 0, 0, 0, 1200])
         XCTAssertEqual(report.totalSeconds, 1800)
-        XCTAssertEqual(report.averageSeconds, 1800 / 7.0)
+        XCTAssertEqual(report.averageSeconds, 900, "Only the two days with focus count.")
+        XCTAssertTrue(report.hasEarlierFocus)
     }
 
     func testWeeklyReportUsesCompleteCalendarWeeksAndKeepsZeroWeeks() {
@@ -61,7 +62,10 @@ final class ListFocusReportTests: XCTestCase {
         XCTAssertEqual(report.periods.last?.date, date(11, 9))
         XCTAssertEqual(report.periods.last?.lastDate, date(11, 15))
         XCTAssertEqual(report.totalSeconds, 3_000)
-        XCTAssertEqual(report.averageSeconds, 3_000 / 7.0)
+        XCTAssertEqual(report.averageSeconds, 1_000, "The four weeks without focus don't count.")
+        XCTAssertEqual(report.dailyAverageSeconds, 750)
+        XCTAssertEqual(report.periods.map(\.isCounted), [true, false, false, false, false, true, true])
+        XCTAssertEqual(report.periods[5].focusedDays, [600, 900])
     }
 
     func testCalendarWindowSurvivesSpringAndAutumnDaylightSavingChanges() {
@@ -147,10 +151,92 @@ final class ListFocusReportTests: XCTestCase {
         XCTAssertTrue(report.periods.allSatisfy { $0.tasks.isEmpty && $0.seconds == 0 })
         XCTAssertEqual(report.totalSeconds, 0)
         XCTAssertEqual(report.share(for: "missing"), 0)
+        XCTAssertNil(report.averageSeconds)
+        XCTAssertNil(report.dailyAverageSeconds)
+        XCTAssertFalse(report.hasEarlierFocus)
+        XCTAssertEqual(report.axisHours, 1)
         XCTAssertEqual(ListFocusReport.duration(0), "0m")
         XCTAssertEqual(ListFocusReport.duration(10), "<1m")
         XCTAssertEqual(ListFocusReport.duration(3599), "1h")
         XCTAssertEqual(ListFocusReport.duration(5400), "1h 30m")
+    }
+
+    func testDaysShownAsLessThanAMinuteStayInTotalsButNotAverages() {
+        // The user's week: three real days, plus one that shows as <1m.
+        let report = ListFocusReport.make(events: [
+            event(date(11, 23), seconds: 6_510), event(date(11, 24), seconds: 8_910),
+            event(date(11, 25), seconds: 18), event(date(11, 29), seconds: 6_936)
+        ], now: date(11, 30, 14), calendar: calendar)
+        XCTAssertEqual(ListFocusReport.duration(report.totalSeconds), "6h 13m")
+        XCTAssertEqual(report.countedPeriods.map(\.date), [date(11, 23), date(11, 24), date(11, 29)])
+        XCTAssertEqual(report.averageSeconds.map(ListFocusReport.duration), "2h 4m")
+        XCTAssertEqual(report.axisHours, 3)
+    }
+
+    func testADayCountsExactlyWhenItsLabelShowsAtLeastOneMinute() {
+        for seconds in [0, 1, 29, 29.9, 30, 31, 59, 60, 90] as [TimeInterval] {
+            XCTAssertEqual(ListFocusReport.countsTowardAverage(seconds),
+                           !["0m", "<1m"].contains(ListFocusReport.duration(seconds)), "\(seconds)")
+        }
+        XCTAssertFalse(ListFocusReport.countsTowardAverage(.nan))
+        XCTAssertFalse(ListFocusReport.countsTowardAverage(.infinity))
+        // Several short sessions in one day are added together first.
+        let report = ListFocusReport.make(events: [
+            event(date(10, 12, 9), seconds: 20), event(date(10, 12, 15), seconds: 20)
+        ], now: date(10, 14), calendar: calendar)
+        XCTAssertEqual(report.averageSeconds, 40)
+    }
+
+    func testAWeekOfVeryShortDaysDoesNotCountEvenWhenItsTotalIsOverAMinute() {
+        var monday = calendar
+        monday.firstWeekday = 2
+        let report = ListFocusReport.make(events: (2...6).map { event(date(11, $0), seconds: 20) }
+            + [event(date(11, 10), seconds: 3_600), event(date(11, 12), seconds: 1_800)],
+            granularity: .week, now: date(11, 17), calendar: monday)
+        XCTAssertEqual(report.totalSeconds, 5_500)
+        XCTAssertEqual(report.countedPeriods.map(\.date), [date(11, 9)])
+        XCTAssertEqual(report.averageSeconds, 5_400)
+        XCTAssertEqual(report.dailyAverageSeconds, 2_700)
+    }
+
+    func testEarlierPagesMeetWithoutGapsOrOverlapAcrossDaylightSavingChanges() {
+        var monday = calendar
+        monday.firstWeekday = 2
+        for granularity in ListFocusReport.Granularity.allCases {
+            let pages = (0...8).map {
+                ListFocusReport.make(events: [event(date(10, 30))], granularity: granularity, page: $0,
+                                     now: date(11, 17, 12), calendar: monday)
+            }
+            for (later, earlier) in zip(pages, pages.dropFirst()) {
+                XCTAssertEqual(earlier.end, later.start)
+                XCTAssertEqual(earlier.periods.count, 7)
+                XCTAssertTrue(earlier.periods.allSatisfy { monday.component(.hour, from: $0.date) == 0 })
+            }
+            XCTAssertEqual(pages.reduce(0) { $0 + $1.totalSeconds }, 600, "Each record belongs to exactly one page.")
+            let page = pages.firstIndex { $0.totalSeconds > 0 }!
+            XCTAssertTrue(pages[..<page].allSatisfy(\.hasEarlierFocus))
+            XCTAssertTrue(pages[page...].allSatisfy { !$0.hasEarlierFocus })
+        }
+    }
+
+    func testSelectedAndCombinedDetailsAddUpAndComparisonsNeedTwoAverages() {
+        var renamed = event(date(10, 13), seconds: 300)
+        renamed.title = "Renamed"
+        let report = ListFocusReport.make(events: [
+            event(date(10, 12), seconds: 600), renamed,
+            event(date(10, 13), seconds: 900, task: "other", list: "study", name: "Study")
+        ], now: date(10, 14), calendar: calendar)
+        XCTAssertEqual(report.tasks.map(\.seconds), [900, 900])
+        XCTAssertTrue(report.tasks.contains { $0.title == "Renamed" && $0.seconds == 900 })
+        XCTAssertEqual(report.lists(in: report.periods[5]).map(\.id), ["list:work"])
+        XCTAssertEqual(report.lists(in: report.periods[6]).map(\.seconds), [900, 300])
+        XCTAssertTrue(report.lists(in: report.periods[0]).isEmpty)
+        XCTAssertEqual(report.lists(in: nil).reduce(0) { $0 + $1.seconds }, report.totalSeconds)
+
+        XCTAssertEqual(ListFocusReport.percentChange(to: 108, from: 100), 8)
+        XCTAssertEqual(ListFocusReport.percentChange(to: 50, from: 100), -50)
+        XCTAssertNil(ListFocusReport.percentChange(to: nil, from: 100))
+        XCTAssertNil(ListFocusReport.percentChange(to: 100, from: nil))
     }
 
     @MainActor

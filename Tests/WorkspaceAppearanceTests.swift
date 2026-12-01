@@ -171,6 +171,161 @@ final class WorkspaceAppearanceTests: XCTestCase {
         _ = try element(labeled: "Daily recorded focus by List, in hours")
     }
 
+    func testFocusChartShowsAveragesUntilABarIsSelectedAndReachesEarlierPeriods() async throws {
+        let stack = CoreDataStack.shared
+        try await stack.prepare()
+        let context = stack.viewContext
+        let defaults = UserDefaults.standard, colorKey = "appleReminderListColors"
+        let savedColors = defaults.object(forKey: colorKey), savedLists = Array(ListThemeStore.shared.lists.values)
+        XCTAssertTrue(BehaviorAnalyticsStore.shared.fetchAllEvents().allSatisfy { $0.recordedFocusSeconds == nil },
+                      "This check needs an empty focus history.")
+        ListThemeStore.shared.receive([("focus-class", "ClassWork This Week", "#FF3B3F"), ("focus-app", "TaskReminders", "#AD8263"),
+                                       ("focus-school", "School", "#007AFF")].map {
+            ReminderListSnapshot(calendarIdentifier: $0.0, title: $0.1, colorHex: $0.2)
+        })
+        let today = Calendar.current.startOfDay(for: Date())
+        func add(_ daysAgo: Int, _ minutes: Double, _ list: String, _ name: String) throws {
+            let object = NSEntityDescription.insertNewObject(forEntityName: "BehaviorEventEntity", into: context)
+            let day = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -daysAgo, to: today))
+            let values: [String: Any] = [
+                "id": UUID(), "typeRaw": "progress", "occurredAt": day.addingTimeInterval(12 * 3600),
+                "itemID": list + "-task", "itemKindRaw": "task", "title": name + " task", "sourceRaw": "app",
+                "activeSeconds": minutes * 60, "reminderListIdentifier": list, "reminderListName": name
+            ]
+            object.setValuesForKeys(values)
+            records.append(object)
+        }
+        var records: [NSManagedObject] = []
+        defer {
+            records.forEach(context.delete)
+            try? context.save()
+            ListThemeStore.shared.receive(savedLists)
+            defaults.set(savedColors, forKey: colorKey)
+        }
+        try add(7, 100, "focus-class", "ClassWork This Week")
+        try add(7, 8.5, "focus-app", "TaskReminders")
+        try add(6, 134.9, "focus-class", "ClassWork This Week")
+        try add(6, 13.6, "focus-app", "TaskReminders")
+        try add(5, 0.3, "focus-school", "School")
+        try add(1, 65.2, "focus-app", "TaskReminders")
+        try add(1, 50.4, "focus-school", "School")
+        for (daysAgo, minutes) in [(8, 115.0), (10, 95), (11, 131), (13, 110), (14, 125), (30, 140), (31, 90)] {
+            try add(daysAgo, minutes, "focus-class", "ClassWork This Week")
+        }
+        try context.save()
+
+        for scheme in [ColorScheme.light, .dark] {
+            let suffix = scheme == .dark ? "dark" : "light"
+            let window = await host(ScrollView { ListFocusReviewView().padding(20) }.background(Color(nsColor: .windowBackgroundColor)),
+                                    size: CGSize(width: 690, height: 470), scheme: scheme)
+            defer { window.close() }
+            func text(_ identifier: String) throws -> String {
+                try XCTUnwrap(try find(identifier, in: window).accessibilityLabel?(), identifier)
+            }
+            func press(_ identifier: String) async throws {
+                XCTAssertTrue(try find(identifier, in: window).accessibilityPerformPress?() ?? false, identifier)
+                await settle()
+            }
+            func pressLabel(_ label: String) async throws {
+                let button = try XCTUnwrap(elements(window).first { $0.accessibilityLabel?() == label }, label)
+                XCTAssertTrue(button.accessibilityPerformPress?() ?? false, label)
+                await settle()
+            }
+            func has(_ prefix: String) -> Bool {
+                elements(window).contains { ($0.accessibilityLabel?() ?? "").hasPrefix(prefix) }
+            }
+            func barFrame() throws -> CGRect {
+                try XCTUnwrap(try find("achievement-focus-period-1", in: window).accessibilityFrame?())
+            }
+
+            XCTAssertTrue(try text("achievement-focus-summary").contains("2h 4m"))
+            XCTAssertTrue(try text("achievement-focus-summary").contains("3 days with focus"))
+            XCTAssertTrue(has("Up 8 percent from previous 7 days"))
+            XCTAssertTrue(try text("achievement-focus-period-2").contains("Less than 1 minute · Not in average"))
+            XCTAssertTrue(try text("achievement-focus-period-3").contains("0m focus, Not in average"))
+            try await capture(window, name: "focus-average-days-" + suffix)
+
+            // Highlight a type that isn't in the next bar. The highlight clears so it can't get stuck.
+            let frame = try barFrame()
+            try await pressLabel("School, 51m, 14 percent of all focus")
+            try await press("achievement-focus-period-1")
+            XCTAssertTrue(try text("achievement-focus-summary").contains("2h 29m"))
+            XCTAssertFalse(has("School, "))
+            XCTAssertTrue(elements(window).contains { ($0.accessibilityLabel?() ?? "").hasSuffix("2h 29m, 2 tasks") })
+            XCTAssertEqual(try barFrame(), frame, "Selecting a bar must not move the chart.")
+            try await capture(window, name: "focus-average-selected-" + suffix)
+
+            // Escape works after a mouse click, without keyboard focus on the chart.
+            let escape = try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+            XCTAssertTrue(window.performKeyEquivalent(with: escape))
+            await settle()
+            XCTAssertTrue(try text("achievement-focus-summary").contains("2h 4m"))
+            try await press("achievement-focus-period-1")
+            try await press("achievement-focus-period-1")
+            XCTAssertTrue(try text("achievement-focus-summary").contains("2h 4m"), "Clicking the bar again returns to the average.")
+
+            try await pressLabel("Previous 7 days")
+            XCTAssertTrue(try text("achievement-focus-summary").contains("5 days with focus"))
+            try await pressLabel("Previous 7 days")
+            XCTAssertTrue(try text("achievement-focus-summary").contains("No focus"))
+            try await capture(window, name: "focus-average-empty-" + suffix)
+
+            let weeks = try XCTUnwrap(elements(window).first { $0.accessibilityLabel?() == "Weeks" })
+            _ = weeks.accessibilityPerformPress?()
+            await settle()
+            XCTAssertTrue(try text("achievement-focus-summary").contains("Weekly average"), "Weeks opens on the latest weeks.")
+            XCTAssertTrue(has("Weekly recorded focus by List, in hours"))
+            try await capture(window, name: "focus-average-weeks-" + suffix)
+        }
+
+        // Hovering shows a bar's details and highlights it without selecting it.
+        let hoverWindow = await host(ListFocusReviewView().padding(20).frame(maxHeight: .infinity, alignment: .top)
+                                        .background(Color(nsColor: .windowBackgroundColor)),
+                                     size: CGSize(width: 690, height: 470), scheme: .dark)
+        defer { hoverWindow.close() }
+        let hoverView = try XCTUnwrap(hoverWindow.contentView)
+        func hover(_ index: Int) async throws {
+            let frame = try XCTUnwrap(try find("achievement-focus-period-\(index)", in: hoverWindow).accessibilityFrame?())
+            let point = hoverWindow.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY))
+            let event = try XCTUnwrap(NSEvent.mouseEvent(
+                with: .mouseMoved, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: hoverWindow.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0))
+            hoverView.mouseMoved(with: event)
+            await settle()
+        }
+        func pixels() throws -> Data {
+            let bitmap = try XCTUnwrap(hoverView.bitmapImageRepForCachingDisplay(in: hoverView.bounds))
+            hoverView.cacheDisplay(in: hoverView.bounds, to: bitmap)
+            return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        }
+        let before = try pixels()
+        for index in [1, 2, 6] {
+            try await hover(index)
+            XCTAssertNotEqual(try pixels(), before, "Bar \(index) must show its details.")
+            XCTAssertTrue(try XCTUnwrap(try find("achievement-focus-summary", in: hoverWindow).accessibilityLabel?()).contains("2h 4m"))
+            try await capture(hoverWindow, name: "focus-average-hover-\(index)")
+        }
+
+        for (width, interval) in [(440, "Days"), (440, "Weeks"), (580, "Weeks"), (600, "Weeks"), (640, "Weeks"), (690, "Weeks")] as [(CGFloat, String)] {
+            let window = await host(ScrollView { ListFocusReviewView().padding(20) }.background(Color(nsColor: .windowBackgroundColor)),
+                                    size: CGSize(width: width, height: 720), scheme: .dark)
+            defer { window.close() }
+            if interval == "Weeks" {
+                let weeks = try XCTUnwrap(elements(window).first { $0.accessibilityLabel?() == "Weeks" })
+                _ = weeks.accessibilityPerformPress?()
+                await settle()
+            }
+            let chart = try XCTUnwrap(elements(window).first { ($0.accessibilityLabel?() ?? "").contains("recorded focus by List") })
+            let type = try XCTUnwrap(elements(window).first { ($0.accessibilityLabel?() ?? "").hasPrefix("ClassWork This Week, ") })
+            let chartFrame = try XCTUnwrap(chart.accessibilityFrame?()), typeFrame = try XCTUnwrap(type.accessibilityFrame?())
+            XCTAssertGreaterThanOrEqual(chartFrame.minX, window.frame.minX + 37, "\(interval) at \(width)")
+            XCTAssertLessThanOrEqual(max(chartFrame.maxX, typeFrame.maxX), window.frame.maxX - 37, "\(interval) at \(width)")
+            try await capture(window, name: "focus-average-\(interval.lowercased())-\(Int(width))")
+        }
+    }
+
     func testSmallTodoNativeControlsStillAddCompleteAndDelete() async throws {
         let stack = CoreDataStack(configuration: .inMemory())
         try await stack.prepare()
