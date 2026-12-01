@@ -296,8 +296,9 @@ struct EdgePlanChoicesView: View {
 
 /// Other tasks and Ideas share one bar. Their lists open over the days, so the rows don't move.
 struct EdgeBottomBar<Row: View>: View {
-    private enum Tab { case other, ideas }
+    private enum Tab { case late, other, ideas }
 
+    let late: [TaskItem]
     let tasks: [TaskItem]
     @ObservedObject var planning: EdgePlanningModel
     @ObservedObject var ideas: EdgeIdeasModel
@@ -309,26 +310,27 @@ struct EdgeBottomBar<Row: View>: View {
     @State private var leftWhileHeld = false
     @State private var work: DispatchWorkItem?
 
-    private var listHeight: CGFloat { min(CGFloat(tasks.count), 6) * EdgeDeadlineLayout.rowHeight }
     /// Keep the clicked row in place until its result appears.
     private var holdsList: Bool { planning.checkingTaskID != nil || ideas.holdsOpen }
 
     var body: some View {
         VStack(spacing: 0) {
-            if open == .other, !tasks.isEmpty {
-                Divider()
-                ScrollView(.vertical) {
-                    LazyVStack(spacing: 0) { ForEach(tasks, id: \.id) { row($0) } }
-                }
-                .frame(height: listHeight)
-                .accessibilityIdentifier("edge-other-list")
+            if open == .late, !late.isEmpty {
+                list(late).accessibilityIdentifier("edge-late-list")
+            } else if open == .other, !tasks.isEmpty {
+                list(tasks).accessibilityIdentifier("edge-other-list")
             } else if open == .ideas {
                 EdgeIdeasListView(ideas: ideas)
             }
             Divider()
             HStack(spacing: 0) {
+                if !late.isEmpty {
+                    toggle(.late, "Late", late.count, "Late tasks that aren't in Today")
+                    Divider()
+                }
                 if !tasks.isEmpty {
-                    toggle(.other, "Other tasks", tasks.count, "Tasks with no deadline or one more than 6 days away")
+                    // All three names don't fit in the narrowest panel.
+                    toggle(.other, late.isEmpty ? "Other tasks" : "Other", tasks.count, "Tasks with no deadline or one more than 6 days away")
                     Divider()
                 }
                 toggle(.ideas, "Ideas", ideas.count, "Things you'd like to do someday")
@@ -351,22 +353,34 @@ struct EdgeBottomBar<Row: View>: View {
         .onDisappear { work?.cancel() }
     }
 
+    private func list(_ tasks: [TaskItem]) -> some View {
+        VStack(spacing: 0) {
+            Divider()
+            ScrollView(.vertical) {
+                LazyVStack(spacing: 0) { ForEach(tasks, id: \.id) { row($0) } }
+            }
+            .frame(height: min(CGFloat(tasks.count), 6) * EdgeDeadlineLayout.rowHeight)
+        }
+        .accessibilityElement(children: .contain)
+    }
+
     private func toggle(_ tab: Tab, _ title: String, _ count: Int, _ help: String) -> some View {
-        let id = tab == .other ? "edge-other-toggle" : "edge-ideas-toggle"
+        let id = tab == .late ? "edge-late-toggle" : tab == .other ? "edge-other-toggle" : "edge-ideas-toggle"
         return Button { work?.cancel(); open = open == tab ? nil : tab } label: {
             HStack(spacing: 4) {
                 Text(title).font(.system(size: 11, weight: .medium)).lineLimit(1).fixedSize()
                 Spacer(minLength: 2)
-                Text("\(count)").monospacedDigit().foregroundColor(.secondary)
+                Text("\(count)").monospacedDigit().lineLimit(1).fixedSize()
+                    .foregroundColor(tab == .late ? .primaryRed : .secondary)
                 Image(systemName: open == tab ? "chevron.down" : "chevron.up").font(.system(size: 8)).foregroundColor(.secondary)
             }
-            .font(.system(size: 10)).padding(.horizontal, 12)
+            .font(.system(size: 10)).padding(.horizontal, late.isEmpty ? 12 : 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { if $0 { openSoon(tab) } }
         .help(help)
-        .accessibilityLabel("\(title), \(count)")
+        .accessibilityLabel("\(tab == .other ? "Other tasks" : title), \(count)")
         .accessibilityValue(open == tab ? "Expanded" : "Collapsed")
         .accessibilityIdentifier(id)
     }

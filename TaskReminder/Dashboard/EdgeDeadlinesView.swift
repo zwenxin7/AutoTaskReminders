@@ -46,6 +46,8 @@ struct EdgeDeadlinesView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
     @State private var calendarRevision = 0
+    /// Updated when the panel opens, so planning a task never moves rows under the pointer.
+    @State private var todayPicks: [String] = []
     let onStart: (String) -> Void
     let onStartCalendar: (EdgeCalendarEntry) -> Void
     let onClose: () -> Void
@@ -53,7 +55,7 @@ struct EdgeDeadlinesView: View {
     private var calendar: Calendar { .autoupdatingCurrent }
     private var days: [EdgeDeadlineDay] {
         EdgeDeadlineRules.days(tasks: sync.planningTasks, completed: sync.recentlyCompletedTasks,
-                               now: presentation.now, calendar: calendar)
+                               todayPicks: todayPicks, now: presentation.now, calendar: calendar)
     }
     private var unavailable: String? {
         if !health.canUseLocalData { return health.storage.message ?? "Loading local tasks…" }
@@ -62,6 +64,12 @@ struct EdgeDeadlinesView: View {
     }
     private var error: String? {
         presentation.actionError ?? health.reminders.message ?? health.storage.message ?? sync.lastSyncError
+    }
+
+    private struct PicksQuery: Equatable {
+        var presentationID: UUID
+        var day: Date
+        var isReady: Bool
     }
 
     private struct CalendarQuery: Equatable {
@@ -140,6 +148,10 @@ struct EdgeDeadlinesView: View {
             planning.closeChoices()
             ideas.closePrompt()
         }
+        .onAppear(perform: refreshPicks)
+        .onChange(of: PicksQuery(presentationID: presentation.presentationID,
+                                 day: calendar.startOfDay(for: presentation.now),
+                                 isReady: unavailable == nil)) { _ in refreshPicks() }
         .task(id: CalendarQuery(isPresented: presentation.isPresented, isUsable: health.calendar.isUsable,
                                 revision: calendarRevision)) {
             if presentation.isPresented { await planning.refresh() }
@@ -152,6 +164,12 @@ struct EdgeDeadlinesView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("edge-deadlines")
+    }
+
+    private func refreshPicks() {
+        todayPicks = EdgeDeadlineRules.todayPicks(
+            focus: focus.choices(on: presentation.now), blocks: plans.plannedCalendarBlocks,
+            anchors: longTerm.anchors, now: presentation.now, calendar: calendar)
     }
 
     private func deadlines(_ snapshot: [EdgeDeadlineDay]) -> some View {
@@ -191,14 +209,14 @@ struct EdgeDeadlinesView: View {
         }
     }
 
+    /// Late has its own count above.
     private func unfinishedSummary(_ days: [EdgeDeadlineDay]) -> String {
-        let tasks = days.flatMap(\.tasks)
-        let late = tasks.filter { EdgeDeadlineRules.daysLate($0, now: presentation.now, calendar: calendar) != nil }.count
-        return (late > 0 ? "\(late) late · " : "") + "\(tasks.count - late) due"
+        let today = days.first { calendar.isDate($0.date, inSameDayAs: presentation.now) }
+        return "\(today?.tasks.count ?? 0) to do today"
     }
 }
 
-/// Everything below the tabs in Deadlines: the days, Ideas, Other tasks, footer and choices.
+/// Everything below the tabs in Deadlines: the days, Late, Other tasks, Ideas, footer and choices.
 @MainActor
 struct EdgeDeadlinesContent<Summary: View>: View {
     let days: [EdgeDeadlineDay]
@@ -215,6 +233,7 @@ struct EdgeDeadlinesContent<Summary: View>: View {
     @ViewBuilder let summary: () -> Summary
 
     var body: some View {
+        let late = EdgeDeadlineRules.lateTasks(tasks, days: days, now: presentation.now)
         let others = EdgeDeadlineRules.otherTasks(tasks, days: days, now: presentation.now, thisWeek: thisWeek)
         let showsPlanning = EdgePlanningFooter.isNeeded(planning)
         VStack(spacing: 0) {
@@ -228,7 +247,7 @@ struct EdgeDeadlinesContent<Summary: View>: View {
             }
             .padding(.bottom, EdgeDeadlineLayout.otherBarHeight)
             .overlay(alignment: .bottom) {
-                EdgeBottomBar(tasks: others, planning: planning, ideas: ideas,
+                EdgeBottomBar(late: late, tasks: others, planning: planning, ideas: ideas,
                               isPresented: presentation.isPresented) { task in
                     EdgeDeadlineTaskRow(
                         task: task, color: Color(hex: colors[task.reminderListIdentifier ?? ""] ?? "#5B8DEF"),
@@ -352,7 +371,7 @@ struct EdgeDeadlineDayView: View {
                         EdgeDeadlineTaskRow(
                             task: task, color: color, now: presentation.now,
                             session: EdgeDeadlineRules.nextSession(for: task, in: sessions),
-                            planning: planning, onStart: { onStart(task.id) }
+                            planning: planning, listedDay: day.date, onStart: { onStart(task.id) }
                         )
                         .transition(.opacity)
                     }
@@ -444,6 +463,8 @@ private struct EdgeDeadlineTaskRow: View {
     let session: EdgeSession?
     @ObservedObject var planning: EdgePlanningModel
     var isInThisWeek = false
+    /// The day this row is under. Late and Other tasks have none.
+    var listedDay: Date?
     let onStart: () -> Void
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -455,7 +476,13 @@ private struct EdgeDeadlineTaskRow: View {
     private var dueTime: Date? { task.dueDateHasTime ? task.dueDate : nil }
     private var isActive: Bool { hovered || focus != nil || planning.checkingTaskID == task.id }
     private var hasDetail: Bool {
-        daysLate != nil || dueTime.map(isWithinDays) == true
+        daysLate != nil || otherDueDate != nil || dueTime.map(isWithinDays) == true
+    }
+    /// Set when a task picked for today is due on another day. Its time alone would look like today's.
+    private var otherDueDate: Date? {
+        guard let listedDay, let due = task.dueDate,
+              !Calendar.autoupdatingCurrent.isDate(due, inSameDayAs: listedDay) else { return nil }
+        return due
     }
 
     var body: some View {
@@ -502,6 +529,9 @@ private struct EdgeDeadlineTaskRow: View {
         if let daysLate {
             Text("\(daysLate)d late").font(.system(size: 9)).monospacedDigit().foregroundColor(.primaryRed)
                 .fixedSize().accessibilityHidden(true)
+        } else if let otherDueDate {
+            Text("due \(EdgeDeadlineRules.sessionLabel(otherDueDate, now: now))")
+                .font(.system(size: 9)).monospacedDigit().foregroundColor(.secondary).fixedSize()
         } else if hasDetail, let dueTime {
             // "Due" separates the deadline from the planned time beside it.
             Text(session == nil ? dueTime.formatted(date: .omitted, time: .shortened) : "due \(shortTime(dueTime))")

@@ -32,7 +32,8 @@ final class EdgeDeadlineLayoutTests: XCTestCase {
         func session(_ start: Date) -> EdgeSession { EdgeSession(start: start, end: start.addingTimeInterval(1800), blockID: "block") }
         let sessions = ["late-today": session(start.addingTimeInterval(16.25 * 3600)), "late-week": session(day(2)),
                         "today-1": session(start.addingTimeInterval(18 * 3600)), "long-title": session(day(1))]
-        let days = EdgeDeadlineRules.days(tasks: tasks, completed: completed, now: state.now)
+        let days = EdgeDeadlineRules.days(tasks: tasks, completed: completed,
+                                           todayPicks: ["late-today", "late-week", "late-none"], now: state.now)
         XCTAssertEqual(days[3].rowCount, 8)
         XCTAssertEqual(days[1].completed.count, 2)
         XCTAssertTrue(days[2].completed.isEmpty)

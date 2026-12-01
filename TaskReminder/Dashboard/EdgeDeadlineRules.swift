@@ -2,7 +2,7 @@ import AppKit
 
 struct EdgeDeadlineDay: Identifiable, Equatable {
     let date: Date
-    /// Unfinished tasks. Today's list starts with late tasks.
+    /// Unfinished tasks. Today's list starts with tasks chosen or scheduled for today.
     var tasks: [TaskItem] = []
     /// Tasks finished on this day, newest first.
     var completed: [TaskItem] = []
@@ -25,10 +25,22 @@ enum EdgeDeadlineRules {
     static let visibleDayCount = 7
     static let collapsedTaskLimit = 3
 
+    /// Tasks in Focus for today come first, in the user's order, then tasks scheduled for today.
+    /// A missed session still counts, so its task doesn't drop out of Today.
+    static func todayPicks(focus: [String], blocks: [DailyPlanBlock], anchors: [LongTermAnchor], now: Date,
+                           calendar: Calendar = .autoupdatingCurrent) -> [String] {
+        let sessions = blocks.filter { $0.state != .completed }.map { ($0.startDate, $0.taskID) } +
+            anchors.filter { [.planned, .started, .missed, .needsReplan].contains($0.state) }.map { ($0.startDate, $0.reminderID) }
+        let scheduled = sessions.filter { calendar.isDate($0.0, inSameDayAs: now) }
+            .sorted { $0.0 == $1.0 ? $0.1 < $1.1 : $0.0 < $1.0 }.map(\.1)
+        var seen = Set<String>()
+        return (focus + scheduled).filter { seen.insert($0).inserted }
+    }
+
     /// Finished tasks go on the day they were finished, and upcoming tasks on their due date.
-    /// Late tasks stay in Today until they are finished or their deadline changes.
+    /// Today also has the tasks picked for it. Other late tasks are in `lateTasks`, so they don't crowd Today.
     static func days(
-        tasks: [TaskItem], completed: [TaskItem] = [], now: Date, calendar: Calendar = .autoupdatingCurrent
+        tasks: [TaskItem], completed: [TaskItem] = [], todayPicks: [String] = [], now: Date, calendar: Calendar = .autoupdatingCurrent
     ) -> [EdgeDeadlineDay] {
         let today = calendar.startOfDay(for: now)
         var result = (-pastDayCount...futureDayCount).compactMap { offset -> EdgeDeadlineDay? in
@@ -38,20 +50,20 @@ enum EdgeDeadlineRules {
         guard let todayIndex = indexes[today] else { return result }
 
         var seen = Set<String>()
-        var late: [TaskItem] = []
         let entries = tasks.filter { !$0.isCompleted }.compactMap { task -> (TaskItem, Date)? in
             DeadlineColumnRules.deadline(for: task, calendar: calendar).map { (task, $0) }
         }.sorted { lhs, rhs in
             lhs.1 == rhs.1 ? lhs.0.id < rhs.0.id : lhs.1 < rhs.1
         }
         for (task, deadline) in entries where seen.insert(task.id).inserted {
-            if deadline < today {
-                late.append(task)
-            } else if let index = indexes[calendar.startOfDay(for: deadline)] {
+            if deadline >= today, let index = indexes[calendar.startOfDay(for: deadline)] {
                 result[index].tasks.append(task)
             }
         }
-        result[todayIndex].tasks = TaskRanker.shared.ranked(late, at: now) + result[todayIndex].tasks
+        let unfinished = Dictionary(tasks.filter { !$0.isCompleted }.map { ($0.id, $0) }) { first, _ in first }
+        let picked = todayPicks.compactMap { unfinished[$0] }
+        let pickedIDs = Set(picked.map(\.id))
+        result[todayIndex].tasks = picked + result[todayIndex].tasks.filter { !pickedIDs.contains($0.id) }
 
         // A reopened task can still be in the last completed list that was read.
         let unfinishedIDs = Set(tasks.filter { !$0.isCompleted }.map(\.id))
@@ -70,13 +82,24 @@ enum EdgeDeadlineRules {
         return result
     }
 
-    /// Unfinished tasks missing from the days above: This Week first, each group in priority order. Steps are left out because
+    /// Late tasks that aren't in Today, in priority order. They stay here until they are finished,
+    /// picked for today or given a new deadline.
+    static func lateTasks(_ tasks: [TaskItem], days: [EdgeDeadlineDay], now: Date,
+                          calendar: Calendar = .autoupdatingCurrent) -> [TaskItem] {
+        var seen = Set(days.flatMap(\.tasks).map(\.id))
+        return TaskRanker.shared.ranked(tasks.filter {
+            !$0.isCompleted && daysLate($0, now: now, calendar: calendar) != nil && seen.insert($0.id).inserted
+        }, at: now)
+    }
+
+    /// Unfinished tasks missing from the days and Late: This Week first, each group in priority order. Steps are left out because
     /// they belong to a big task that is already listed.
     static func otherTasks(_ tasks: [TaskItem], days: [EdgeDeadlineDay], now: Date,
-                           thisWeek: Set<String> = []) -> [TaskItem] {
+                           thisWeek: Set<String> = [], calendar: Calendar = .autoupdatingCurrent) -> [TaskItem] {
         var seen = Set(days.flatMap(\.tasks).map(\.id))
         let ranked = TaskRanker.shared.ranked(tasks.filter {
-            !$0.isCompleted && $0.hierarchy?.parentID == nil && seen.insert($0.id).inserted
+            !$0.isCompleted && $0.hierarchy?.parentID == nil &&
+                daysLate($0, now: now, calendar: calendar) == nil && seen.insert($0.id).inserted
         }, at: now)
         return ranked.filter { isInWeek($0, thisWeek) } + ranked.filter { !isInWeek($0, thisWeek) }
     }
