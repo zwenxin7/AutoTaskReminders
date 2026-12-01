@@ -233,6 +233,7 @@ final class EdgePlanningTests: XCTestCase {
                      task("day-six", due: at(9, day: 7)), task("day-seven", due: at(9, day: 8)),
                      task("undated"), task("undated"), step, done]
         let days = EdgeDeadlineRules.days(tasks: tasks, now: now, calendar: calendar)
+        XCTAssertEqual(EdgeDeadlineRules.lateTasks(tasks, days: days, now: now, calendar: calendar).map(\.id), ["late"])
         XCTAssertEqual(Set(EdgeDeadlineRules.otherTasks(tasks, days: days, now: now).map(\.id)), ["day-seven", "undated"])
         XCTAssertEqual(EdgeDeadlineRules.otherTasks(tasks, days: days, now: now).count, 2)
         let tomorrow = EdgeDeadlineRules.sessionTime(at(16, 15, day: 2), now: now, calendar: calendar)
@@ -394,6 +395,65 @@ final class EdgePlanningTests: XCTestCase {
         }
     }
 
+    func testALongBacklogStaysOutOfTodayAndCanBePlannedWithoutMovingRows() async throws {
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.regular)
+        for attribute in ["AXManualAccessibility", "AXEnhancedUserInterface"] {
+            NSApp.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: NSNumber(value: true), with: attribute)
+        }
+        calendar = .current
+        for (width, scheme) in [(CGFloat(248), ColorScheme.light), (280, .dark)] {
+            var tasks = (1...24).map { index -> TaskItem in
+                var item = task("late-\(index)"); item.title = "Late task \(index)"
+                item.dueDate = at(0).addingTimeInterval(-Double(index) * 86_400)
+                return item
+            }
+            var evening = task("evening", due: at(17, day: 3)); evening.title = "Apply to computer science"
+            tasks += [evening, task("due", due: at(23)), task("someday")]
+            try await withFixture(tasks) { f, model in
+                let window = NSWindow(contentRect: NSRect(x: 60, y: 60, width: width, height: 760),
+                                      styleMask: [.borderless], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+                let host = NSHostingView(rootView: EdgePlanningTestPanel(
+                    fixture: f, plan: f.plan, planning: model, todayPicks: ["evening", "late-2"])
+                    .frame(width: width, height: 760).preferredColorScheme(scheme))
+                host.sizingOptions = []
+                window.contentView = host
+                window.orderFrontRegardless()
+                defer { window.close() }
+                try await wait(0.4)
+                XCTAssertNotNil(find("edge-deadline-start-late-2", in: window), "A picked late task is in Today")
+                XCTAssertNil(find("edge-deadline-start-late-1", in: window), "The rest of the backlog isn't")
+                XCTAssertEqual(find("edge-late-toggle", in: window)?.accessibilityLabel?(), "Late, 23")
+                let name = "\(Int(width))-\(scheme == .dark ? "dark" : "light")"
+                try capture(window, "backlog-\(name)")
+                var edge = window.frame.minX
+                for id in ["edge-late-toggle", "edge-other-toggle", "edge-ideas-toggle"] {
+                    let frame = try XCTUnwrap(find(id, in: window)?.accessibilityFrame?(), id)
+                    XCTAssertGreaterThanOrEqual(frame.minX, edge - 0.5, "\(id) overlaps at \(width)")
+                    edge = frame.maxX
+                }
+                XCTAssertLessThanOrEqual(edge, window.frame.maxX + 0.5, "All three buttons fit")
+
+                let top = try XCTUnwrap(find("edge-deadline-start-due", in: window)?.accessibilityFrame?().minY)
+                let days = EdgeDeadlineRules.days(tasks: f.sync.planningTasks, todayPicks: ["evening", "late-2"], now: f.now)
+                let first = try XCTUnwrap(EdgeDeadlineRules.lateTasks(f.sync.planningTasks, days: days, now: f.now).first?.id)
+                try await press("edge-late-toggle", in: window)
+                let row = try XCTUnwrap(find("edge-deadline-start-\(first)", in: window)?.accessibilityFrame?().minY)
+                try await press("edge-plan-\(first)", in: window)
+                try await press("edge-choice-0", in: window)
+                XCTAssertEqual(f.plan.plannedCalendarBlocks.map(\.taskID), [first])
+                XCTAssertNotNil(find("edge-planned-\(first)", in: window))
+                XCTAssertEqual(try XCTUnwrap(find("edge-deadline-start-\(first)", in: window)?.accessibilityFrame?().minY), row, accuracy: 0.5)
+                XCTAssertEqual(try XCTUnwrap(find("edge-deadline-start-due", in: window)?.accessibilityFrame?().minY), top, accuracy: 0.5)
+                try capture(window, "late-\(name)")
+                XCTAssertTrue(EdgeDeadlineRules.todayPicks(focus: [], blocks: f.plan.plannedCalendarBlocks, anchors: [],
+                                                           now: f.now).contains(first), "Next time, it opens in Today")
+            }
+        }
+    }
+
     func testPointerHoverShowsTheTimeAndADoubleClickPlansOnce() async throws {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.regular)
@@ -516,11 +576,14 @@ final class EdgePlanningTests: XCTestCase {
 @MainActor
 private struct EdgePlanningTestPanel: View {
     let fixture: SmartLaterCoordinatorTests.Fixture
+    let todayPicks: [String]
     @ObservedObject var plan: DailyPlanManager
     @ObservedObject var planning: EdgePlanningModel
     @StateObject private var presentation: EdgeDeadlinePresentation
 
-    init(fixture: SmartLaterCoordinatorTests.Fixture, plan: DailyPlanManager, planning: EdgePlanningModel) {
+    init(fixture: SmartLaterCoordinatorTests.Fixture, plan: DailyPlanManager, planning: EdgePlanningModel,
+         todayPicks: [String] = ["late"]) {
+        self.todayPicks = todayPicks
         self.fixture = fixture; self.plan = plan; self.planning = planning
         let state = EdgeDeadlinePresentation()
         state.now = fixture.now; state.isPresented = true
@@ -529,7 +592,7 @@ private struct EdgePlanningTestPanel: View {
 
     var body: some View {
         EdgeDeadlinesContent(
-            days: EdgeDeadlineRules.days(tasks: fixture.sync.planningTasks, now: fixture.now),
+            days: EdgeDeadlineRules.days(tasks: fixture.sync.planningTasks, todayPicks: todayPicks, now: fixture.now),
             presentation: presentation, planning: planning, tasks: fixture.sync.planningTasks,
             sessions: EdgeDeadlineRules.nextSessions(blocks: plan.plannedCalendarBlocks, anchors: [], now: fixture.now),
             colors: [:], onStart: { _ in }

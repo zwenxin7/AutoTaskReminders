@@ -36,15 +36,16 @@ final class EdgeDeadlineTests: XCTestCase {
         XCTAssertTrue((days[..<3] + days[4..<9]).allSatisfy { $0.rowCount == 0 })
     }
 
-    func testLateTasksMoveIntoTodayAtMidnightAndNeverExpire() {
+    func testLateTasksLeaveTodayAtMidnightAndNeverExpire() {
         let task = TaskItem(id: "task", dueDate: date(2026, 11, 10, hour: 9), dueDateHasTime: true)
         let evening = date(2026, 11, 10, hour: 23)
         XCTAssertNil(EdgeDeadlineRules.daysLate(task, now: evening, calendar: calendar))
         for (now, late) in [(date(2026, 11, 11), 1), (date(2026, 11, 13, hour: 23), 3),
                             (date(2026, 11, 14), 4), (date(2027, 11, 10), 365)] {
             let days = EdgeDeadlineRules.days(tasks: [task], now: now, calendar: calendar)
-            XCTAssertEqual(days[3].tasks.map(\.id), ["task"])
-            XCTAssertEqual(days.reduce(0) { $0 + $1.rowCount }, 1)
+            XCTAssertEqual(days.reduce(0) { $0 + $1.rowCount }, 0)
+            XCTAssertEqual(EdgeDeadlineRules.lateTasks([task, task], days: days, now: now, calendar: calendar).map(\.id), ["task"])
+            XCTAssertTrue(EdgeDeadlineRules.otherTasks([task], days: days, now: now, calendar: calendar).isEmpty)
             XCTAssertEqual(EdgeDeadlineRules.daysLate(task, now: now, calendar: calendar), late)
         }
         let allDay = TaskItem(id: "all-day", dueDate: date(2026, 11, 10))
@@ -54,15 +55,46 @@ final class EdgeDeadlineTests: XCTestCase {
                                                   now: date(2026, 3, 9), calendar: calendar), 2)
     }
 
-    func testLateTasksUsePriorityOrderBeforeTasksDueToday() {
+    func testOnlyPickedLateTasksAppearInTodayAndTheRestUsePriorityOrder() {
         let now = date(2026, 11, 10, hour: 12)
         let tasks = [
             TaskItem(id: "due-today", dueDate: now, priorityAssessment: .init(importance: 1, urgency: 1)),
             TaskItem(id: "older", dueDate: date(2026, 10, 1), priorityAssessment: .init(importance: 0.1, urgency: 0.1)),
             TaskItem(id: "important", dueDate: date(2026, 11, 9), priorityAssessment: .init(importance: 0.9, urgency: 0.1))
         ]
-        XCTAssertEqual(EdgeDeadlineRules.days(tasks: tasks, now: now, calendar: calendar)[3].tasks.map(\.id),
-                       ["important", "older", "due-today"])
+        var days = EdgeDeadlineRules.days(tasks: tasks, now: now, calendar: calendar)
+        XCTAssertEqual(days[3].tasks.map(\.id), ["due-today"])
+        XCTAssertEqual(EdgeDeadlineRules.lateTasks(tasks, days: days, now: now, calendar: calendar).map(\.id), ["important", "older"])
+        days = EdgeDeadlineRules.days(tasks: tasks, todayPicks: ["older"], now: now, calendar: calendar)
+        XCTAssertEqual(days[3].tasks.map(\.id), ["older", "due-today"])
+        XCTAssertEqual(EdgeDeadlineRules.lateTasks(tasks, days: days, now: now, calendar: calendar).map(\.id), ["important"])
+    }
+
+    func testTodayKeepsTheUsersOrderThenScheduledThenDueWithoutLosingAnyTask() {
+        let now = date(2026, 11, 10, hour: 12)
+        func block(_ id: String, _ start: Date, _ state: DailyPlanBlock.State = .pending) -> DailyPlanBlock {
+            var block = DailyPlanBlock(task: TaskItem(id: id), startDate: start, durationMinutes: 30)
+            block.state = state
+            return block
+        }
+        let picks = EdgeDeadlineRules.todayPicks(focus: ["undated", "due-today", "gone"], blocks: [
+            block("evening", date(2026, 11, 10, hour: 20)), block("missed", date(2026, 11, 10, hour: 9), .needsReplan),
+            block("undated", date(2026, 11, 10, hour: 8)), block("finished", date(2026, 11, 10, hour: 7), .completed),
+            block("tomorrow", date(2026, 11, 11, hour: 9))
+        ], anchors: [], now: now, calendar: calendar)
+        XCTAssertEqual(picks, ["undated", "due-today", "gone", "missed", "evening"])
+
+        let tasks = [TaskItem(id: "undated"), TaskItem(id: "due-today", dueDate: now), TaskItem(id: "also-due", dueDate: now),
+                     TaskItem(id: "missed", dueDate: date(2026, 10, 1)), TaskItem(id: "evening", dueDate: date(2026, 11, 12)),
+                     TaskItem(id: "tomorrow", dueDate: date(2026, 10, 2)), TaskItem(id: "someday")]
+        let days = EdgeDeadlineRules.days(tasks: tasks, todayPicks: picks, now: now, calendar: calendar)
+        XCTAssertEqual(days[3].tasks.map(\.id), ["undated", "due-today", "missed", "evening", "also-due"])
+        XCTAssertEqual(days[5].tasks.map(\.id), ["evening"], "It also stays on its due date")
+        let late = EdgeDeadlineRules.lateTasks(tasks, days: days, now: now, calendar: calendar).map(\.id)
+        let other = EdgeDeadlineRules.otherTasks(tasks, days: days, now: now, calendar: calendar).map(\.id)
+        XCTAssertEqual(late, ["tomorrow"])
+        XCTAssertEqual(other, ["someday"])
+        XCTAssertEqual(Set(days.flatMap(\.tasks).map(\.id) + late + other), Set(tasks.map(\.id)), "Every task is listed")
     }
 
     func testFinishedTasksStayOnTheDayTheyWereFinished() {
