@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Focus Averages</title>
+<style>
+/* The bar above the window belongs to the demo. List colors match the user's Reminders lists. */
+:root{--page:#e6e8ec;--window:#f4f5f7;--bar:#fafafb;--surface:#fff;--rule:#dfe2e7;--grid:#e3e5ea;--text:#1d1d1f;--muted:#62666f;--off:#8b9099;
+  --hover:rgba(0,0,0,.045);--blue:#0062cc;--avg:#1d7f37;--gold:#8a5c00;--sage:#2c7350;--shadow:0 10px 32px rgba(30,38,52,.17);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--page:#121315;--window:#2b2c2f;--bar:#38383a;--surface:#222325;--rule:#3d3e42;--grid:#3a3b3f;--text:#f2f2f4;--muted:#a5a8af;--off:#7d8188;
+  --hover:rgba(255,255,255,.06);--blue:#4da3ff;--avg:#30d158;--gold:#e8c46f;--sage:#8fd6b0;--shadow:0 10px 32px rgba(0,0,0,.5);color-scheme:dark}}
+:root[data-theme=dark]{--page:#121315;--window:#2b2c2f;--bar:#38383a;--surface:#222325;--rule:#3d3e42;--grid:#3a3b3f;--text:#f2f2f4;--muted:#a5a8af;--off:#7d8188;
+  --hover:rgba(255,255,255,.06);--blue:#4da3ff;--avg:#30d158;--gold:#e8c46f;--sage:#8fd6b0;--shadow:0 10px 32px rgba(0,0,0,.5);color-scheme:dark}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;padding:18px 16px 40px;background:var(--page);color:var(--text);font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+h1,h2,p{margin:0}button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}button:disabled{cursor:default;opacity:.3}
+:focus-visible{outline:2px solid var(--blue);outline-offset:1px;border-radius:5px}
+.demo,.window{max-width:1060px;margin:0 auto}.demo{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px 16px;margin-bottom:12px;color:var(--muted);font-size:12px}
+.window{border:1px solid var(--rule);border-radius:12px;background:var(--window);box-shadow:var(--shadow);overflow:clip}
+.toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 20px;border-bottom:1px solid var(--rule);background:var(--bar)}
+.toolbar b{font-size:14px}.tabs{display:flex;gap:22px;color:var(--muted)}.tabs span:nth-child(2){color:var(--text);font-weight:600}
+main{padding:20px;display:grid;gap:16px}main>h1{font-size:25px;font-weight:300}
+.card{border:1px solid var(--rule);border-radius:14px;background:var(--surface);min-width:0}
+.stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:14px}.stats .card{padding:11px 13px;color:var(--muted);font-weight:500}
+.stats b{display:block;margin-top:4px;color:var(--text);font-size:25px;font-weight:300;line-height:1.2}
+.cols{display:grid;grid-template-columns:minmax(0,2.35fr) minmax(0,1fr);gap:16px;align-items:start}.wins{display:grid;gap:14px}
+.win{padding:18px}.win p:first-child{font-weight:600;color:var(--c)}.win b{font-size:32px;font-weight:300;color:var(--c);margin-right:5px}.win p:last-child{color:var(--muted);font-size:12px}
+
+/* Focus card */
+.focus{padding:18px}
+.top,.pager,.summary{display:flex;align-items:center}.top{justify-content:space-between;gap:12px}.top h2{font-size:14px;font-weight:600}.pager{gap:2px}
+.arrow{width:26px;height:24px;border-radius:6px;display:grid;place-items:center;color:var(--blue)}.arrow:hover:not(:disabled){background:var(--hover)}
+.seg{display:inline-flex;padding:2px;border-radius:7px;background:var(--hover);margin-left:6px}.seg button{padding:2px 10px;border-radius:5px;font-size:12px}
+.seg [aria-pressed=true]{background:var(--surface);box-shadow:0 0 0 .5px var(--rule),0 1px 2px rgba(0,0,0,.18);font-weight:600}
+.summary{justify-content:space-between;align-items:flex-end;gap:12px;margin:10px 0 14px;min-height:72px}
+.summary .label,.summary .sub,.summary .change{font-size:12px;color:var(--muted)}.summary .value{font-size:30px;line-height:1.2;font-weight:400;letter-spacing:-.01em}
+.summary .sub{min-height:17px}.summary .change{text-align:right}.summary button{color:var(--blue)}
+.body{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(220px,1fr);gap:22px;align-items:start}
+.chart{position:relative;padding-right:34px}.plot{position:relative;height:150px}
+.line{position:absolute;left:0;right:0;border-top:1px solid var(--grid)}.tick{position:absolute;right:-34px;width:29px;transform:translateY(-50%);font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.avg{position:absolute;left:0;right:0;border-top:1.5px dashed var(--avg);z-index:2;pointer-events:none}.tick.avg-tick{color:var(--avg);font-weight:600}
+.bars{position:absolute;inset:0 0 -24px;display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.bar{position:relative;display:block;border-radius:5px}.bar:hover{background:var(--hover)}
+.stack{position:absolute;left:50%;bottom:24px;width:min(26px,62%);transform:translateX(-50%);display:flex;flex-direction:column-reverse;border-radius:4px 4px 0 0;overflow:hidden;transition:opacity .15s}
+.stack i{display:block;background:var(--c)}.dim .bar[aria-pressed=false] .stack{opacity:.28}.stack i.faded{opacity:.16}
+.bar>span{position:absolute;inset:auto 0 0;height:20px;line-height:20px;font-size:11px;text-align:center;white-space:nowrap;color:var(--muted)}
+.bar.off>span{color:var(--off)}.bar[aria-pressed=true]>span{color:var(--text);font-weight:650}
+.chart-space{height:24px}
+.tip{position:absolute;top:0;z-index:5;width:196px;padding:8px 10px;border-radius:8px;border:1px solid var(--rule);background:var(--bar);box-shadow:0 4px 14px rgba(0,0,0,.22);font-size:11px;pointer-events:none}
+.tip b{display:block;font-size:15px;font-weight:600}.tip div{display:flex;gap:6px;align-items:center}.tip span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+.dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--c)}
+.type,.foot,.thead{display:grid;grid-template-columns:minmax(0,1fr) 62px 46px;gap:8px;align-items:center;width:100%;font-variant-numeric:tabular-nums;text-align:right}
+.thead{font-size:11px;color:var(--muted)}.type{min-height:30px;border-radius:5px;font-size:12px}.type:hover{background:var(--hover)}
+.type>:first-child,.foot>:first-child,.thead>:first-child{display:flex;align-items:center;gap:7px;text-align:left;min-width:0}
+.name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.type[aria-pressed=true] .name{font-weight:650}.type>:last-child{font-size:11px;color:var(--muted)}
+.foot{font-size:12px;padding-top:7px}.foot:first-child,.totals{border-top:1px solid var(--rule)}.foot:first-child{border:0}.totals{margin-top:5px}.foot>:first-child{color:var(--muted)}.foot>b{font-weight:600}
+.none{color:var(--muted);padding:26px 0}
+details{border-top:1px solid var(--rule);margin-top:14px;padding-top:11px;font-size:12px}summary{cursor:pointer;color:var(--muted)}summary span{float:right;color:var(--text)}
+.tasks{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px 20px;padding-top:10px}.tasks div{display:flex;align-items:center;gap:7px}.tasks .name{flex:1}.tasks time{color:var(--muted)}
+@media (max-width:860px){.cols{grid-template-columns:minmax(0,1fr)}.wins{grid-template-columns:1fr 1fr}.stats{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}}
+@media (max-width:600px){.body{grid-template-columns:minmax(0,1fr)}.tabs{display:none}main{padding:12px}.summary{flex-wrap:wrap}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+
+<div class="demo"><span>Prototype. The latest 7 days use rounded totals from your screenshot. Earlier history and task names are made up.</span>
+  <div class="seg" role="group" aria-label="Prototype appearance"><button data-theme-set="light">Light</button><button data-theme-set="dark">Dark</button></div></div>
+
+<div class="window">
+  <div class="toolbar"><b>TaskReminder</b><div class="tabs" aria-hidden="true"><span>Dashboard</span><span>Achievements</span><span>Settings</span></div><span></span></div>
+  <main>
+    <h1>Look at what you’ve accomplished.</h1>
+    <div class="stats">
+      <div class="card">Focus today<b>0m</b></div><div class="card">Focus this week<b>0m</b></div><div class="card">Total focus<b>75h 44m</b></div>
+      <div class="card">Tasks + Small To-Dos<b>197</b></div><div class="card">Long-term tasks<b>0</b></div>
+    </div>
+    <div class="cols">
+      <section class="card focus" aria-labelledby="title">
+        <div class="top"><h2 id="title"></h2><div class="pager">
+          <button class="arrow" id="back"><svg width="8" height="13" viewBox="0 0 8 13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 1 1 6.5 6.5 12"/></svg></button>
+          <button class="arrow" id="next"><svg width="8" height="13" viewBox="0 0 8 13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 1 7 6.5 1.5 12"/></svg></button>
+          <div class="seg" role="group" aria-label="Focus history interval"><button data-mode="day">Days</button><button data-mode="week">Weeks</button></div></div></div>
+        <div class="summary"><div aria-live="polite"><div class="label" id="label"></div><div class="value" id="value"></div><div class="sub" id="sub"></div></div>
+          <div class="change"><span id="change"></span><button id="clear">Show average</button></div></div>
+        <div class="body">
+          <div class="chart" id="chart"><div class="plot" id="plot"></div><div class="chart-space"></div><div class="tip" id="tip" aria-hidden="true" hidden></div></div>
+          <div id="types"></div>
+        </div>
+        <details id="details"><summary><b id="taskLabel" style="font-weight:400"></b><span id="taskCount"></span></summary><div class="tasks" id="tasks"></div></details>
+      </section>
+      <div class="wins">
+        <div class="card win" style="--c:var(--gold)"><p>Made it happen</p><p><b>150</b>tasks completed</p><p>Nov 8, 2026</p></div>
+        <div class="card win" style="--c:var(--sage)"><p>Time well spent</p><p><b>50</b>hours of focus</p><p>Nov 9, 2026</p></div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+'use strict'
+const $ = id => document.getElementById(id), DAY = 864e5
+const LISTS = [['class','ClassWork This Week','#ff3b3f'],['tr','TaskReminders','#ad8263'],['school','School','#007aff'],['self','Self-Learn','#ff9230']].map(([id,name,color]) => ({id,name,color}))
+const TITLES = {class:['Problem set','Reading notes'],tr:['Design review','Fix sync','Write notes'],school:['Application draft'],self:['Swift lesson']}
+
+// ---------- Sample history, in minutes ----------
+const FIRST = Date.UTC(2026,8,14), END = Date.UTC(2026,10,30) // END is today. Today isn't included because it isn't over.
+const PAST = [[0,75,60,0,105,0,0],[90,0,80,70,0,0,70],[0,95,0,110,80,0,0],[100,80,0,95,0,0,85],[110,0,95,120,0,0,95],[0,0,0,0,0,0,0],
+  [130,90,0,125,100,0,100],[140,120,95,0,135,90,110],[155,130,0,140,120,100,100],[125,110,0,131,95,0,115]]
+const MIX = [{class:.7,tr:.3},{class:.6,school:.4},{tr:.5,school:.5},{class:.8,self:.2}]
+const days = new Map()
+PAST.flat().forEach((m,i) => { if (m) days.set(FIRST+i*DAY, Object.fromEntries(Object.entries(MIX[i%4]).map(([k,v]) => [k,v*m]))) })
+days.set(Date.UTC(2026,10,23),{class:100,tr:8.5}); days.set(Date.UTC(2026,10,24),{class:134.9,tr:13.6})
+days.set(Date.UTC(2026,10,25),{school:.3})         // Shows as <1m, so it doesn't count as a day with focus.
+days.set(Date.UTC(2026,10,29),{tr:65.1,school:50.4,self:.1})
+
+// ---------- Rules to carry into the app ----------
+const sum = a => a.reduce((x,y) => x+y, 0), total = o => sum(Object.values(o))
+// Uses the same rounding as the label: anything shown as 0m or <1m doesn't count.
+const counts = minutes => Math.round(minutes) >= 1
+const mean = a => a.length ? sum(a)/a.length : null
+
+function report(mode, page) {
+  const span = mode === 'day' ? 1 : 7, end = END - page*7*span*DAY
+  const periods = Array.from({length:7}, (_,i) => {
+    const start = end - (7-i)*span*DAY, lists = {}, worked = []
+    for (let d = start; d < start + span*DAY; d += DAY) {
+      const entry = days.get(d) || {}
+      for (const k in entry) lists[k] = (lists[k]||0) + entry[k]
+      if (counts(total(entry))) worked.push(total(entry))
+    }
+    return {start, last:start+(span-1)*DAY, lists, total:total(lists), worked, counted:worked.length > 0}
+  })
+  const lists = {}; periods.forEach(p => { for (const k in p.lists) lists[k] = (lists[k]||0) + p.lists[k] })
+  const counted = periods.filter(p => p.counted)
+  return {mode, periods, start:periods[0].start, last:end-DAY, lists, total:total(lists), counted,
+    average:mean(counted.map(p => p.total)), daily:mean(periods.flatMap(p => p.worked)), hasOlder:[...days.keys()].some(d => d < periods[0].start)}
+}
+
+// ---------- Text ----------
+const fmt = (d,o) => new Intl.DateTimeFormat('en-US',{timeZone:'UTC',...o}).format(d)
+const md = d => fmt(d,{month:'short',day:'numeric'})
+const range = (a,b) => a === b ? md(a) : fmt(a,{month:'short'}) === fmt(b,{month:'short'}) ? `${md(a)}–${fmt(b,{day:'numeric'})}` : `${md(a)} – ${md(b)}`
+function dur(m) { if (!(m > 0)) return '0m'; const r = Math.round(m); if (!r) return '<1m'; const h = Math.floor(r/60), x = r%60; return h ? `${h}h${x ? ` ${x}m` : ''}` : `${x}m` }
+const plural = (n,w) => `${n} ${w}${n === 1 ? '' : 's'}`
+const periodName = p => state.mode === 'day' ? fmt(p.start,{weekday:'short',month:'short',day:'numeric'}) : range(p.start,p.last)
+function periodNote(p) {
+  if (!p.counted) return p.total > 0 ? 'Less than 1 minute · Not in average' : 'Not in average'
+  return state.mode === 'day' ? '' : `${plural(p.worked.length,'day')} with focus · ${dur(mean(p.worked))} daily average`
+}
+
+// ---------- View ----------
+const state = {mode:'day', page:0, sel:null, list:null}
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n }
+const dot = list => { const n = el('i','dot'); n.style.setProperty('--c',list.color); return n }
+let r
+
+function render() {
+  const focusKey = document.activeElement?.dataset?.key
+  r = report(state.mode, state.page)
+  const day = state.mode === 'day', unit = day ? 'day' : 'week', sel = r.periods.find(p => p.start === state.sel), scope = sel || r
+  const span = range(r.start, r.last)
+
+  $('title').textContent = state.page ? span : `Past 7 ${unit}s`
+  $('back').setAttribute('aria-label',`Previous 7 ${unit}s`); $('next').setAttribute('aria-label',`Next 7 ${unit}s`)
+  $('back').disabled = !r.hasOlder; $('next').disabled = !state.page
+  document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === state.mode))
+
+  // Like Screen Time, the average is the main number until a bar is selected.
+  $('label').textContent = sel ? periodName(sel) : day ? 'Daily average' : 'Weekly average'
+  $('value').textContent = sel ? dur(sel.total) : r.average == null ? 'No focus' : dur(r.average)
+  $('sub').textContent = sel ? periodNote(sel) : [state.page ? '' : span, r.counted.length ? `${plural(r.counted.length,unit)} with focus` : ''].filter(Boolean).join(' · ')
+  const before = report(state.mode, state.page+1).average, pct = before && r.average != null ? Math.round((r.average/before-1)*100) : null
+  $('change').textContent = sel || pct == null ? '' : pct === 0 ? `Same as previous 7 ${unit}s` : `${pct > 0 ? '↑' : '↓'} ${Math.abs(pct)}% from previous 7 ${unit}s`
+  $('clear').hidden = !sel
+
+  drawChart(!!sel); drawTypes(scope, sel); drawTasks(sel, span)
+  if (focusKey) document.querySelector(`[data-key="${focusKey}"]`)?.focus()
+}
+
+function drawChart(dim) {
+  const top = Math.max(60, ...r.periods.map(p => p.total)) / 60
+  const max = [1,2,3,4,6,8,10,12,16,20,24,30,40,60,80,120,168].find(n => n >= top), plot = $('plot'), H = 150
+  const y = minutes => H - minutes/60/max*H
+  plot.replaceChildren()
+  for (const h of [max, max/2, 0]) {
+    const line = el('div','line'); line.style.top = y(h*60)+'px'; plot.append(line)
+    if (r.average != null && Math.abs(y(r.average)-y(h*60)) < 14) continue // Leaves room for the avg label.
+    const tick = el('div','tick',h ? `${h}h` : '0'); tick.style.top = y(h*60)+'px'; plot.append(tick)
+  }
+  const bars = el('div','bars'+(dim ? ' dim' : ''))
+  r.periods.forEach((p,i) => {
+    const b = el('button','bar'+(p.counted ? '' : ' off')); b.dataset.key = 'bar'+i
+    b.setAttribute('aria-pressed', p.start === state.sel)
+    b.setAttribute('aria-label', [periodName(p), `${dur(p.total)} focus`, periodNote(p), ...LISTS.filter(l => p.lists[l.id] > 0).map(l => `${l.name} ${dur(p.lists[l.id])}`)].filter(Boolean).join(', '))
+    const stack = el('div','stack')
+    LISTS.forEach(l => { if (!p.lists[l.id]) return
+      const s = el('i', state.list && state.list !== l.id ? 'faded' : ''); s.style.setProperty('--c',l.color); s.style.height = p.lists[l.id]/60/max*H+'px'; stack.append(s) })
+    b.append(stack, el('span','', state.mode === 'day' ? fmt(p.start,{weekday:'short'}) : fmt(p.start,{month:'numeric',day:'numeric'})))
+    b.onclick = () => { state.sel = state.sel === p.start ? null : p.start; render() }
+    b.onmouseenter = () => showTip(p,i); b.onfocus = () => { if (b.matches(':focus-visible')) showTip(p,i) } // A click shouldn't leave the details open.
+    b.onmouseleave = b.onblur = () => { $('tip').hidden = true }
+    bars.append(b)
+  })
+  plot.append(bars)
+  if (r.average != null) {
+    const a = el('div','avg'); a.style.top = y(r.average)+'px'
+    const t = el('div','tick avg-tick','avg'); t.style.top = y(r.average)+'px'; plot.append(a,t)
+  }
+}
+
+function showTip(p,i) {
+  const tip = $('tip'); tip.replaceChildren(el('span','',periodName(p)), el('b','',dur(p.total)))
+  if (periodNote(p)) { const note = el('span','',periodNote(p)); note.style.whiteSpace = 'normal'; tip.append(note) }
+  LISTS.filter(l => p.lists[l.id] > 0).forEach(l => { const row = el('div'); row.append(dot(l), el('span','',l.name), document.createTextNode(dur(p.lists[l.id]))); tip.append(row) })
+  tip.hidden = false
+  const col = $('plot').clientWidth/7, room = $('chart').parentElement.clientWidth - tip.offsetWidth
+  const left = i < 4 ? (i+1)*col + 2 : i*col - tip.offsetWidth - 2
+  tip.style.left = Math.max(0, Math.min(room, left))+'px'
+}
+
+function drawTypes(scope, sel) {
+  const box = $('types'), rows = LISTS.filter(l => scope.lists[l.id] > 0).sort((a,b) => scope.lists[b.id]-scope.lists[a.id])
+  // Keeps the rows below still when a selected bar has fewer types.
+  box.style.minHeight = sel ? Math.max(parseFloat(box.style.minHeight) || 0, box.offsetHeight)+'px' : ''
+  box.replaceChildren()
+  if (!rows.length) { box.append(el('p','none', sel ? `No recorded focus ${state.mode === 'day' ? 'on this day' : 'in this week'}.` : `No recorded focus in these 7 ${state.mode}s.`)); return }
+  const head = el('div','thead'); head.append(el('span','','Task Type'), el('span','','Focus'), el('span','','Share')); box.append(head)
+  rows.forEach(l => {
+    const b = el('button','type'), name = el('span'); name.append(dot(l), el('span','name',l.name))
+    b.dataset.key = 'type-'+l.id; b.setAttribute('aria-pressed', state.list === l.id)
+    b.append(name, el('span','',dur(scope.lists[l.id])), el('span','',(scope.lists[l.id]/scope.total*100).toFixed(1)+'%'))
+    b.onclick = () => { state.list = state.list === l.id ? null : l.id; render() }
+    box.append(b)
+  })
+  const totals = el('div','totals'), foot = (name,value) => { const f = el('div','foot'); f.append(el('span','',name), el('b','',value)); totals.append(f) }
+  if (!sel) { foot('Total focus', dur(r.total)); if (state.mode === 'week' && r.daily != null) foot('Daily average', dur(r.daily)); box.append(totals) }
+}
+
+function drawTasks(sel, span) {
+  const merged = new Map()
+  for (let d = sel ? sel.start : r.start; d <= (sel ? sel.last : r.last); d += DAY) for (const [k,m] of Object.entries(days.get(d) || {})) {
+    if (state.list && state.list !== k) continue
+    const names = TITLES[k], parts = names.length === 1 ? [1] : names.length === 2 ? [.6,.4] : [.5,.3,.2]
+    names.forEach((n,i) => { const key = k+n; const t = merged.get(key) || {n,k,m:0}; t.m += m*parts[i]; merged.set(key,t) })
+  }
+  const list = [...merged.values()].sort((a,b) => b.m-a.m)
+  $('taskLabel').textContent = `${sel ? periodName(sel) : span} · ${dur(sum(list.map(t => t.m)))}`
+  $('taskCount').textContent = plural(list.length,'task')
+  $('tasks').replaceChildren(...(list.length ? list.map(t => { const row = el('div'); row.append(dot(LISTS.find(l => l.id === t.k)), el('span','name',t.n), el('time','',dur(t.m))); return row }) : [el('span','','No recorded focus.')]))
+}
+
+const go = page => { state.page = page; state.sel = null; state.list = null; $('tip').hidden = true; render() }
+$('back').onclick = () => go(state.page+1); $('next').onclick = () => go(state.page-1)
+$('clear').onclick = () => { const i = r.periods.findIndex(p => p.start === state.sel); state.sel = null; render(); document.querySelector(`[data-key="bar${i}"]`)?.focus(); $('tip').hidden = true }
+document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { if (state.mode !== b.dataset.mode) { state.mode = b.dataset.mode; go(0) } })
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && state.sel != null) { state.sel = null; render(); $('tip').hidden = true } })
+function theme(t) { document.documentElement.dataset.theme = t; document.querySelectorAll('[data-theme-set]').forEach(b => b.setAttribute('aria-pressed', b.dataset.themeSet === t)) }
+document.querySelectorAll('[data-theme-set]').forEach(b => b.onclick = () => theme(b.dataset.themeSet))
+theme(matchMedia('(prefers-color-scheme:dark)').matches ? 'dark' : 'light')
+render()
+</script>
+</html>
