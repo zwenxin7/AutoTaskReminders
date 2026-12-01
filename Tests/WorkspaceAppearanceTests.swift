@@ -286,12 +286,32 @@ final class WorkspaceAppearanceTests: XCTestCase {
                                      size: CGSize(width: 690, height: 470), scheme: .dark)
         defer { hoverWindow.close() }
         let hoverView = try XCTUnwrap(hoverWindow.contentView)
+        // SwiftUI ignores movement until the pointer enters, so send the same sequence AppKit does.
+        // Otherwise the result depends on where the real pointer is.
+        func cross(_ type: NSEvent.EventType, _ point: NSPoint) throws {
+            let areas = hoverView.trackingAreas.filter {
+                ($0.owner as? NSView) === hoverView && $0.options.contains(.mouseEnteredAndExited)
+            }
+            XCTAssertFalse(areas.isEmpty)
+            for area in areas {
+                let event = try XCTUnwrap(NSEvent.enterExitEvent(
+                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: hoverWindow.windowNumber, context: nil, eventNumber: 0,
+                    trackingNumber: Int(bitPattern: Unmanaged.passUnretained(area).toOpaque()), userData: nil))
+                if type == .mouseEntered { hoverView.mouseEntered(with: event) } else { hoverView.mouseExited(with: event) }
+            }
+        }
+        func leave() async throws {
+            try cross(.mouseExited, NSPoint(x: -20, y: -20))
+            await settle()
+        }
         func hover(_ index: Int) async throws {
             let frame = try XCTUnwrap(try find("achievement-focus-period-\(index)", in: hoverWindow).accessibilityFrame?())
             let point = hoverWindow.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY))
             let event = try XCTUnwrap(NSEvent.mouseEvent(
                 with: .mouseMoved, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: hoverWindow.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0))
+            try cross(.mouseEntered, point)
             hoverView.mouseMoved(with: event)
             await settle()
         }
@@ -300,12 +320,15 @@ final class WorkspaceAppearanceTests: XCTestCase {
             hoverView.cacheDisplay(in: hoverView.bounds, to: bitmap)
             return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
         }
+        try await leave()
         let before = try pixels()
         for index in [1, 2, 6] {
             try await hover(index)
             XCTAssertNotEqual(try pixels(), before, "Bar \(index) must show its details.")
             XCTAssertTrue(try XCTUnwrap(try find("achievement-focus-summary", in: hoverWindow).accessibilityLabel?()).contains("2h 4m"))
             try await capture(hoverWindow, name: "focus-average-hover-\(index)")
+            try await leave()
+            XCTAssertEqual(try pixels(), before, "Leaving bar \(index) must hide its details.")
         }
 
         for (width, interval) in [(440, "Days"), (440, "Weeks"), (580, "Weeks"), (600, "Weeks"), (640, "Weeks"), (690, "Weeks")] as [(CGFloat, String)] {
