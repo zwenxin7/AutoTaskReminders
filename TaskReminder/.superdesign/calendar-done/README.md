@@ -1,6 +1,6 @@
 # Done on the Calendar
 
-Interactive prototype, created December 1, 2026. Open `prototype.html` directly. It uses sample data and no network. **The user said this prototype works on December 1, 2026. It isn't in the Mac app.** The questions below are still open. `../calendar-edit/` adds editing.
+Interactive prototype, created December 1, 2026. Open `prototype.html` directly. It uses sample data and no network. **The user said this prototype works on December 1, 2026, and asked for it to be built. It's now in the Mac app**, as described in `../calendar-edit/README.md`. The questions below are still open. `../calendar-edit/` adds editing.
 
 ## Goal
 

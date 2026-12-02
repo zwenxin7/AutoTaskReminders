@@ -1,6 +1,6 @@
 # Edit on the Sidebar Calendar
 
-Interactive prototype, created December 1, 2026. Open `prototype.html` directly. It uses sample data and no network. **Not approved yet, and not in the Mac app.**
+Interactive prototype, created December 1, 2026. Open `prototype.html` directly. It uses sample data and no network. **On December 1, 2026, the user asked for this to be built. It's now in the Mac app**; see [In the Mac app](#in-the-mac-app). The questions below are still open.
 
 It adds editing to `../calendar-done/`, which the user said works. Finished tasks follow the rules in that README, except where noted under [Changes to finished tasks](#changes-to-finished-tasks).
 
@@ -70,6 +70,15 @@ The user asked for this on December 1, 2026, after asking how to move a task ski
 - Long-term sessions can move in Calendar. Deadlines still can't move them. Check that moving one keeps its weekly goals and Calendar sync correct.
 - Use `CompactHoverDateWheel`, `CompactHoverTimeWheel` and `CompactHoverWheelPicker`, including their exact-entry options. Offer Edit time to VoiceOver, support Full Keyboard Access, and test Reduce Motion, clock changes, sessions off the 15-minute grid, right-to-left layouts and multiple displays.
 - Update the sidebar Calendar rules in `AGENTS.md` after approval.
+
+## In the Mac app
+
+- **Work times** are saved by `Engine/WorkHistoryStore.swift` whenever a task's timer starts, pauses, takes a Pomodoro break or ends. A quit keeps only the time last seen. Finished times come from Reminders, so tasks finished on another device show a finish too. Work from before this was built wasn't saved, so older tasks show only when they were finished.
+- **Display** rules are in `Dashboard/EdgeCalendarRules.swift`; the view is `Dashboard/EdgeCalendarView.swift`.
+- **Editing** limits and the drag are in `Dashboard/EdgeCalendarEditing.swift`. Drags are followed at the window level, so they survive changing days. Edits are saved through `EdgePlanningModel`, so they share the panel's Undo (also ⌘Z in Calendar). Long-term sessions use the same save as the main Calendar, now shared in `Engine/LongTermAnchorEdits.swift`.
+- **One-click move** uses `SmartLaterCoordinator` with the clicked session, checks the calendar again before saving, and offers Change, as Deadlines does.
+- **Differences from the prototype:** there's no redo, because the panel's Undo has none. Remove from plan isn't offered for long-term sessions. The timeline also accepts the first click while another app is active, like the rest of the panel.
+- **Tests:** `Tests/EdgeCalendarWorkTests.swift` and `Tests/EdgeCalendarEditJourneyTests.swift`, including a real drag that changes day by holding on the arrow.
 
 ## Decide after trying it
 
