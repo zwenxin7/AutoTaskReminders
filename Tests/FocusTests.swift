@@ -578,6 +578,15 @@ final class FocusTests: XCTestCase {
     private func find(_ id: String, _ window: NSWindow) -> AnyObject? {
         ([window] + (window.childWindows ?? [])).flatMap { elements($0) }.first { $0.accessibilityIdentifier?() == id }
     }
+    /// SwiftUI builds the accessibility tree that `find` reads only after the app is told an assistive client is
+    /// present. Each window test turns this on itself so it passes when run alone or before other window tests.
+    private func exposeControls() {
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.regular)
+        for attribute in ["AXManualAccessibility", "AXEnhancedUserInterface"] {
+            NSApp.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: NSNumber(value: true), with: attribute)
+        }
+    }
     private func press(_ id: String, _ window: NSWindow, line: UInt = #line) throws {
         let control = try XCTUnwrap(find(id, window), "Missing \(id)", line: line)
         XCTAssertTrue(control.accessibilityPerformPress?() ?? false, id, line: line)
@@ -585,11 +594,7 @@ final class FocusTests: XCTestCase {
     }
 
     func testNativeControlsPlanAddRemoveAndUndo() throws {
-        _ = NSApplication.shared
-        NSApp.setActivationPolicy(.regular)
-        for attribute in ["AXManualAccessibility", "AXEnhancedUserInterface"] {
-            NSApp.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: NSNumber(value: true), with: attribute)
-        }
+        exposeControls()
         var big = task("proposal"); big.steps = [task("outline")]
         roots = [big, task("a", due: at(0)), task("b", due: at(0)), task("c")]
         let store = makeStore()
@@ -643,6 +648,7 @@ final class FocusTests: XCTestCase {
     }
 
     func testLongWeekListCanBeSavedFromTheBottomAndTodaysPickerShowsOnlyTheWeek() throws {
+        exposeControls()
         roots = (0..<60).map { task("t\($0)") }
         let store = makeStore()
         store.openPlan(.today)
@@ -667,6 +673,7 @@ final class FocusTests: XCTestCase {
     }
 
     func testNativePickerAddsSeveralTasksWithoutClosing() throws {
+        exposeControls()
         roots = [task("a"), task("b")]
         let store = makeStore()
         let today = period(.day, now)
