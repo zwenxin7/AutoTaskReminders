@@ -559,6 +559,7 @@ class MiniProgressController: NSObject, ObservableObject {
     }
 
     func prepareForSleep() {
+        FloatingPanelPresence.note("sleep: pill waits for wake")
         isSleeping = true
         checkpointElapsedTimes()
         workHistory.stopAll()
@@ -591,6 +592,9 @@ class MiniProgressController: NSObject, ObservableObject {
                 RunLoop.main.add(timer, forMode: .common)
             }
         }
+        // Sleep can leave this long-lived window off full-screen Spaces. A new one, like a
+        // relaunch gives, joins them all again.
+        if petPanel != nil { replacePetPanel(event: "wake") }
         collapseAllToPet(animated: false)
     }
 
@@ -884,7 +888,7 @@ class MiniProgressController: NSObject, ObservableObject {
             DispatchQueue.main.async { [weak self] in self?.showTask(id: id, compact: compact) }
             return
         }
-        guard let panel = miniWindows[id], let model = viewModels[id] else { return }
+        guard var panel = miniWindows[id], let model = viewModels[id] else { return }
         if !compact { closeAddWindow() }
         watchOutsideClicks()
         let size = progressSize(compact: compact)
@@ -919,6 +923,14 @@ class MiniProgressController: NSObject, ObservableObject {
         panel.setFrame(accessibilityReduceMotion ? target : source, display: false)
         if compact { panel.orderFrontRegardless() }
         else { WindowPresenter.bringToFront(panel, level: .floating) }
+        if !FloatingPanelPresence.isOnActiveSpace(panel) {
+            // A session window kept for hours can be left off a full-screen Space; move it to a new one.
+            panel = FloatingPanelPresence.replacement(for: panel)
+            miniWindows[id] = panel
+            if compact { panel.orderFrontRegardless() }
+            else { WindowPresenter.bringToFront(panel, level: .floating) }
+            FloatingPanelPresence.record("open timer", panel, name: "timer", rebuilt: true)
+        }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = animationDuration(0.24, animated: true)
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -933,6 +945,11 @@ class MiniProgressController: NSObject, ObservableObject {
         // AppKit is already animating the Space transition. A second window animation
         // can leave the panel ordered behind the destination Space.
         collapseAllToPet(animated: false)
+        // After the last recovery retry: record what the user is looking at, and replace a pill
+        // macOS left off this Space.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            self?.checkPetPresence(event: "space change")
+        }
     }
 
     private func recoverCollapsedBell() {
@@ -940,17 +957,52 @@ class MiniProgressController: NSObject, ObservableObject {
         let generation = presentationGeneration
         // App activation can hide the bell without a Space change. Window ordering may
         // also finish after either notification; restore only the passive presentation.
-        for delay in [0.0, 0.15, 0.5, 1.0] {
+        let delays = [0.0, 0.15, 0.5, 1.0]
+        for delay in delays {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 guard let self, self.presentationGeneration == generation,
                       self.canRecoverCompanion,
                       let panel = self.petPanel else { return }
-                panel.collectionBehavior = MiniProgressWindowPolicy.collectionBehavior
                 panel.setFrame(self.petFrame(selectorVisible: false), display: true)
                 panel.alphaValue = 1
-                panel.orderFrontRegardless()
+                let present = FloatingPanelPresence.reassert(panel)
+                if delay == delays.last, !present { self.replacePetPanel(event: "app switch") }
             }
         }
+    }
+
+    /// Records the pill's state, or why TaskReminder is keeping it hidden, and replaces it
+    /// when it should show but isn't on this Space.
+    private func checkPetPresence(event: String) {
+        guard canRecoverCompanion, let panel = petPanel else {
+            FloatingPanelPresence.note("\(event) pill: kept hidden: \(companionHiddenReason)")
+            return
+        }
+        guard FloatingPanelPresence.reassert(panel) else {
+            replacePetPanel(event: event)
+            return
+        }
+        FloatingPanelPresence.record(event, panel, name: "pill")
+    }
+
+    private func replacePetPanel(event: String) {
+        guard let old = petPanel else { return }
+        let panel = FloatingPanelPresence.replacement(for: old)
+        petPanel = panel
+        if canRecoverCompanion {
+            panel.setFrame(petFrame(selectorVisible: false), display: true)
+            panel.alphaValue = 1
+            FloatingPanelPresence.reassert(panel)
+        }
+        FloatingPanelPresence.record(event, panel, name: "pill", rebuilt: true)
+    }
+
+    private var companionHiddenReason: String {
+        if isSleeping { return "waiting for wake" }
+        if visibleTaskID != nil { return "timer open" }
+        if petViewModel.isSelectorVisible { return "session picker open" }
+        if petPanel == nil { return "no pill yet" }
+        return miniItems.isEmpty ? "no desktop companion" : "sessions without timers"
     }
 
     private var canRecoverCompanion: Bool {

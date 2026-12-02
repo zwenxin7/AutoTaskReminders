@@ -147,7 +147,10 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
         }
         observers.append(center.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
             object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.refreshScreens() }
+                Task { @MainActor [weak self] in
+                    self?.refreshScreens()
+                    self?.checkHandlePresence(event: "display change")
+                }
             })
         for name in [Notification.Name.NSCalendarDayChanged, .NSSystemTimeZoneDidChange,
                      Notification.Name("NSSystemClockDidChangeNotification")] {
@@ -237,7 +240,8 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
 
     func handleActiveSpaceChange() {
         closeDrawer(animated: false)
-        guard started, isAvailable else { return }
+        guard started else { return }
+        guard isAvailable else { checkHandlePresence(event: "space change"); return }
         let current = generation
         // AppKit may finish ordering the destination Space after its notification arrives.
         // A later close, sleep, screen change or explicit open owns the newer generation.
@@ -245,6 +249,31 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 guard let self, self.started, self.isAvailable, self.generation == current else { return }
                 self.refreshScreens()
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            guard let self, self.started, self.generation == current else { return }
+            self.checkHandlePresence(event: "space change")
+        }
+    }
+
+    /// Records each handle, or why the sidebar is hidden, and replaces a handle macOS left off
+    /// the Space being shown.
+    private func checkHandlePresence(event: String) {
+        guard started else { return }
+        guard isAvailable else {
+            FloatingPanelPresence.note("\(event) sidebar: kept hidden: lifecycle=\(health.lifecycle) "
+                + "userSession=\(health.isUserSessionAvailable)")
+            return
+        }
+        for (id, panel) in handles {
+            if FloatingPanelPresence.reassert(panel) {
+                FloatingPanelPresence.record(event, panel, name: "sidebar handle \(id)")
+            } else {
+                let replacement = FloatingPanelPresence.replacement(for: panel)
+                handles[id] = replacement
+                FloatingPanelPresence.reassert(replacement)
+                FloatingPanelPresence.record(event, replacement, name: "sidebar handle \(id)", rebuilt: true)
             }
         }
     }
@@ -285,9 +314,16 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
                     .sink { [weak self] _ in self?.checkPointer() }
             }
         } else {
+            FloatingPanelPresence.note("sidebar hidden: lifecycle=\(health.lifecycle) "
+                + "userSession=\(health.isUserSessionAvailable)")
             pointerWatch?.cancel(); pointerWatch = nil
             closeDrawer(animated: false)
+            // Sleep and lock can leave these windows off full-screen Spaces. New ones, like a
+            // relaunch gives, join every Space again when the sidebar returns.
             handles.values.forEach { $0.orderOut(nil) }
+            handles.removeAll()
+            drawer?.delegate = nil
+            drawer = nil
         }
     }
 
@@ -412,7 +448,7 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
             drawer = panel
             updateKeyPolicy(for: presentation.tab)
         }
-        guard let drawer else { return }
+        guard var drawer else { return }
         let wasVisible = drawer.isVisible
         if !presentation.isPresented {
             presentation.presentationID = UUID()
@@ -429,6 +465,13 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
         } else { drawer.setFrame(frame, display: true) }
         // Hover must never take keyboard focus or activate Dashboard.
         drawer.orderFrontRegardless()
+        if !FloatingPanelPresence.isOnActiveSpace(drawer) {
+            // A drawer kept from earlier can be left off a full-screen Space; move it to a new window.
+            drawer = FloatingPanelPresence.replacement(for: drawer)
+            self.drawer = drawer
+            drawer.orderFrontRegardless()
+            FloatingPanelPresence.record("open sidebar", drawer, name: "sidebar", rebuilt: true)
+        }
         if keyboard { tookFocusForChoices = false; drawer.makeKeyAndOrderFront(nil) }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18

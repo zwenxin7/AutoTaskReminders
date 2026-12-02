@@ -688,10 +688,13 @@ final class MiniProgressPresentationTests: XCTestCase {
         XCTAssertEqual(controller.activeTimerCountForTesting, 0)
 
         controller.resumeAfterWake()
-        bell.orderOut(nil)
+        // Wake moves the bell to a new window, so it joins every Space again.
+        let wokenBell = try petPanel()
+        XCTAssertFalse(wokenBell === bell)
+        wokenBell.orderOut(nil)
         NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
         try await Task.sleep(nanoseconds: 250_000_000)
-        XCTAssertTrue(bell.isVisible)
+        XCTAssertTrue(wokenBell.isVisible)
         XCTAssertEqual(controller.activeTimerCountForTesting, 1)
     }
 

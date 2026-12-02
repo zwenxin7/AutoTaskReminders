@@ -325,10 +325,13 @@ final class EdgeDeadlineWindowTests: XCTestCase {
         XCTAssertTrue(handles.allSatisfy { !$0.isVisible })
         health.setLifecycle(.running)
         try await Task.sleep(nanoseconds: 30_000_000)
-        XCTAssertTrue(handles.allSatisfy { $0.isVisible })
+        // Returning from sleep uses new handles, which join every Space again.
+        let woken = NSApp.windows.filter { !before.contains(ObjectIdentifier($0)) && $0.isVisible }
+        XCTAssertEqual(woken.count, NSScreen.screens.count)
+        XCTAssertTrue(woken.allSatisfy { panel in !handles.contains { $0 === panel } })
         controller.handleActiveSpaceChange()
         controller.stop()
-        try await Task.sleep(nanoseconds: 1_100_000_000)
-        XCTAssertTrue(handles.allSatisfy { !$0.isVisible }, "Queued recovery must not restore stopped edge panels")
+        try await Task.sleep(nanoseconds: 1_400_000_000)
+        XCTAssertTrue((handles + woken).allSatisfy { !$0.isVisible }, "Queued recovery must not restore stopped edge panels")
     }
 }

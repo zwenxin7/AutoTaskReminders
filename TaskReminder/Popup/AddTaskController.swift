@@ -199,8 +199,21 @@ final class AddTaskController: ObservableObject {
     // MARK: Window
 
     private func show() {
-        let panel = ensurePanel()
+        var panel = ensurePanel()
         resize()
+        order(panel)
+        if !FloatingPanelPresence.isOnActiveSpace(panel) {
+            // A window kept since an earlier sleep can be left off a full-screen Space.
+            // A new one, holding the same draft, joins it.
+            panel = FloatingPanelPresence.replacement(for: panel)
+            self.panel = panel
+            order(panel)
+            FloatingPanelPresence.record("open +", panel, name: "add window", rebuilt: true)
+        }
+        DispatchQueue.main.async { [weak self] in self?.resize() }
+    }
+
+    private func order(_ panel: NSPanel) {
         if phase == .editing {
             // Nonactivating: typing works here while the user's app stays active.
             panel.makeKeyAndOrderFront(nil)
@@ -208,7 +221,6 @@ final class AddTaskController: ObservableObject {
         } else {
             panel.orderFrontRegardless()
         }
-        DispatchQueue.main.async { [weak self] in self?.resize() }
     }
 
     func resize() {
