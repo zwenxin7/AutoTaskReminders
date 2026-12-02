@@ -134,6 +134,9 @@ class DailyPlanManager: ObservableObject {
     }
 
     func calendarBlocks(on day: Date) -> [DailyPlanBlock] { calendarPlan(on: day)?.blocks ?? [] }
+    func hasCalendarBlocks(for taskID: String) -> Bool {
+        storedCalendarPlans.contains { $0.blocks.contains { $0.taskID == taskID } }
+    }
     var hasCalendarPlanToday: Bool { calendarPlan(on: nowProvider()) != nil }
 
     /// Existing API remains available to daily-review callers.

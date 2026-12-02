@@ -21,6 +21,7 @@ struct TextInputTests {
             .ideaAdd,
             .habitName,
             .miniProgressNote,
+            .newTaskTitle,
             .quickTodoAdd,
             .quickTodoTitle,
             .reminderDaysBeforeDeadline

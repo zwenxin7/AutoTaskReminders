@@ -216,9 +216,14 @@ class TaskScheduler: ObservableObject {
         persistTaskState()
     }
     
-    func enqueueNewTask(_ task: TaskItem) {
+    /// `reviewAfter` delays the review, as Skip for 1 Hour does. A task added from the pill
+    /// without a rating uses it, so its review doesn't open right after the user adds it.
+    func enqueueNewTask(_ task: TaskItem, reviewAfter delay: TimeInterval? = nil) {
         guard task.hierarchy?.parentID == nil else { return }
         let wasQueued = newTaskQueue.contains(taskID: task.id)
+        if let delay, !wasQueued {
+            classificationSnoozeDeadlines[task.id] = nowProvider().addingTimeInterval(delay)
+        }
         hydratePersistedClassifications(
             from: ReminderSyncEngine.shared.allTasks,
             pruneMissing: false

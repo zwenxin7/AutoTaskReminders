@@ -196,6 +196,7 @@ class MiniProgressController: NSObject, ObservableObject {
 
     private func openDashboardFromCompanion(on window: NSWindow?) {
         guard let openDashboard else { return }
+        MainActor.assumeIsolated { AddTaskController.shared.close() }
         let screen = window?.screen ?? activeScreen()
         hoverWorkItem?.cancel()
         petViewModel.isHoverVisible = false
@@ -763,6 +764,28 @@ class MiniProgressController: NSObject, ObservableObject {
         return petViewModel.isSelectorVisible ? petPanel : nil
     }
 
+    // MARK: Add window
+
+    /// Only one panel opens above the pill. Session details fold to the strip, keeping drafts.
+    func prepareForAddWindow() {
+        hoverWorkItem?.cancel()
+        petViewModel.isHoverVisible = false
+        if petViewModel.isSelectorVisible { hidePetSelector() }
+        if let id = visibleTaskID, viewModels[id]?.isCompact == false { showTask(id: id, compact: true) }
+        if visibleTaskID == nil, petPanel?.isVisible == true { petPanel?.setFrame(petFrame(selectorVisible: false), display: true) }
+    }
+
+    func companionScreen() -> NSScreen? { activeScreen() }
+
+    func ownsCompanionWindow(_ window: NSWindow?) -> Bool {
+        guard let window else { return false }
+        return window === petPanel || miniWindows.values.contains { $0 === window }
+    }
+
+    private func closeAddWindow() {
+        if Thread.isMainThread { MainActor.assumeIsolated { AddTaskController.shared.close() } }
+    }
+
     /// Watches clicks only while something is open. Both monitors observe without consuming, so
     /// the click still reaches whatever the user clicked.
     private func watchOutsideClicks() {
@@ -796,6 +819,8 @@ class MiniProgressController: NSObject, ObservableObject {
         guard clickCount <= 1, NSApp.modalWindow == nil else { return }
         // Input-method candidates belong to another process; choosing one is still typing here.
         if (openPanel.firstResponder as? NSTextView)?.hasMarkedText() == true { return }
+        // Typing a task above the pill must not fold the timer below it.
+        if MainActor.assumeIsolated({ AddTaskController.shared.owns(window) }) { return }
         // Popovers opened from the panel are its child windows.
         var clicked = window
         while let current = clicked {
@@ -815,6 +840,7 @@ class MiniProgressController: NSObject, ObservableObject {
         }
         hoverWorkItem?.cancel()
         petViewModel.isHoverVisible = false
+        closeAddWindow()
         if let alert = activeItems.first(where: { $0.focusTimer?.alertID != nil }) {
             restoreTask(id: alert.id)
             return
@@ -859,6 +885,7 @@ class MiniProgressController: NSObject, ObservableObject {
             return
         }
         guard let panel = miniWindows[id], let model = viewModels[id] else { return }
+        if !compact { closeAddWindow() }
         watchOutsideClicks()
         let size = progressSize(compact: compact)
         if visibleTaskID == id, panel.isVisible, panel.alphaValue == 1 {
@@ -970,7 +997,8 @@ class MiniProgressController: NSObject, ObservableObject {
 
     private func setPetHover(_ hovering: Bool) {
         hoverWorkItem?.cancel()
-        guard !miniItems.isEmpty, !petViewModel.isSelectorVisible else { return }
+        guard !miniItems.isEmpty, !petViewModel.isSelectorVisible,
+              !MainActor.assumeIsolated({ AddTaskController.shared.isOpen }) else { return }
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.petPanel?.isVisible == true, self.visibleTaskID == nil,
                   !self.miniItems.isEmpty, !self.petViewModel.isSelectorVisible else { return }

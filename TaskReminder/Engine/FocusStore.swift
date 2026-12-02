@@ -65,6 +65,8 @@ final class FocusStore: ObservableObject {
     func choices(on date: Date) -> [String] { choices(in: FocusPeriod(.day, containing: date, calendar: calendar)) }
 
     /// While a period's plan is open, shows its draft.
+    func containsAnywhere(_ id: String) -> Bool { state.choices.values.contains { $0.contains(id) } }
+
     func contains(_ id: String, in period: FocusPeriod) -> Bool {
         if let draft, draft.period == period { return draft.items.contains { $0.id == id && $0.isOn } }
         return choices(in: period).contains(id)

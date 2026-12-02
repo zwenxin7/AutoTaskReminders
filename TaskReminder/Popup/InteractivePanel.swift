@@ -10,6 +10,7 @@ enum TextInputIdentifier: String, CaseIterable {
     case ideaAdd = "text-input.idea-add"
     case habitName = "text-input.habit-name"
     case miniProgressNote = "text-input.mini-progress-note"
+    case newTaskTitle = "text-input.new-task-title"
     case quickTodoAdd = "text-input.quick-todo-add"
     case quickTodoTitle = "text-input.quick-todo-title"
     case reminderDaysBeforeDeadline = "text-input.reminder-days-before-deadline"

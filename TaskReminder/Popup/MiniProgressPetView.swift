@@ -98,7 +98,25 @@ final class MiniProgressPetViewModel: ObservableObject {
     }
 }
 
+private struct CompanionIcon: View {
+    let systemName: String
+    let isSelected: Bool
+    @State private var isHovered = false
+
+    var body: some View {
+        Image(systemName: systemName)
+            .font(.system(size: 15, weight: .medium))
+            .foregroundColor(isSelected ? .white : .primaryBlue)
+            .frame(width: 34, height: 34)
+            .background(Circle().fill(isSelected ? Color.primaryBlue : Color.primary.opacity(isHovered ? 0.07 : 0)))
+            .frame(width: MiniProgressLayout.dashboardButtonWidth / 2, height: MiniProgressLayout.companionHeight)
+            .contentShape(Rectangle())
+            .onHover { isHovered = $0 }
+    }
+}
+
 struct DesktopCompanionPill<TimerContent: View>: View {
+    @ObservedObject private var addTask = AddTaskController.shared
     var showsTimer = true
     let onOpenDashboard: () -> Void
     @ViewBuilder let timerContent: () -> TimerContent
@@ -111,17 +129,30 @@ struct DesktopCompanionPill<TimerContent: View>: View {
                     .frame(width: MiniProgressLayout.companionDivider, height: 26)
                     .accessibilityHidden(true)
             }
+            // The icon and + share the space the Dashboard button had, so the pill keeps its size.
             Button(action: onOpenDashboard) {
-                Label("Dashboard", systemImage: "rectangle.split.2x1")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(.primaryBlue)
-                    .frame(width: MiniProgressLayout.dashboardButtonWidth, height: MiniProgressLayout.companionHeight)
-                    .contentShape(Rectangle())
+                CompanionIcon(systemName: "rectangle.split.2x1", isSelected: false)
             }
             .buttonStyle(.plain)
             .help("Open Dashboard")
             .accessibilityLabel("Open Dashboard")
             .accessibilityIdentifier("focus-open-dashboard")
+            Button(action: addTask.toggle) {
+                CompanionIcon(systemName: "plus", isSelected: addTask.isOpen)
+                    .overlay(alignment: .topTrailing) {
+                        if addTask.hasWaitingDraft {
+                            Circle().fill(Color.primaryBlue).frame(width: 7, height: 7)
+                                .overlay(Circle().stroke(Color.cardBackground, lineWidth: 1))
+                                .offset(x: -12, y: 12)
+                                .accessibilityHidden(true)
+                        }
+                    }
+            }
+            .buttonStyle(.plain)
+            .help(addTask.hasWaitingDraft ? "Continue adding your task" : "Add a task")
+            .accessibilityLabel(addTask.hasWaitingDraft ? "Continue adding your task" : "Add a task")
+            .accessibilityValue(addTask.isOpen ? "Open" : "")
+            .accessibilityIdentifier("focus-add-task")
         }
         .solidPanelStyle(cornerRadius: MiniProgressLayout.companionHeight / 2, borderWidth: 0.5, castsShadow: false)
     }

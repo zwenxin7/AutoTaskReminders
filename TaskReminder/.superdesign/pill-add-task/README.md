@@ -1,6 +1,6 @@
 # Add a task from the pill
 
-Interactive prototype, created December 1, 2026. Open `prototype.html` directly. It uses sample data and no network. **Not approved yet, and not in the Mac app.**
+Interactive prototype, created December 1, 2026. Open `prototype.html` directly. It uses sample data and no network. **Built in the Mac app on December 1, 2026** (`AddTaskController`, `NewTask.swift`), with the review waiting an hour and the window closing after each task.
 
 ## Goal
 

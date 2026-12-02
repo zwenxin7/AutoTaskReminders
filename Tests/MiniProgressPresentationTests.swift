@@ -98,6 +98,103 @@ final class MiniProgressPresentationTests: XCTestCase {
         XCTAssertEqual(controller.activeTimerCountForTesting, 0)
     }
 
+    func testPlusOpensTheAddWindowAboveThePillAndKeepsEveryDraft() async throws {
+        _ = NSApplication.shared
+        for attribute in ["AXManualAccessibility", "AXEnhancedUserInterface"] {
+            NSApp.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: NSNumber(value: true), with: attribute)
+        }
+        let suite = "AddTaskJourney.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let controller = MiniProgressController(defaults: defaults)
+        let add = AddTaskController.shared
+        let original = (add.companion, add.loadLists, add.addTask, add.removeTask, add.queueReview, add.dropReview)
+        var reviews: [String] = [], removed: [String] = [], dashboards = 0
+        add.companion = controller
+        add.loadLists = { ([ReminderListSnapshot(calendarIdentifier: "inbox", title: "Inbox")], "inbox") }
+        add.addTask = { draft in
+            NewTaskResult(task: TaskItem(id: "new", title: draft.title, reminderID: "new", reminderListIdentifier: draft.listID,
+                                         reminderListName: "Inbox"), detailsSaved: true)
+        }
+        add.removeTask = { removed.append($0.id) }
+        add.queueReview = { reviews.append($0.id) }
+        add.dropReview = { reviews.removeAll(where: { $0 == "new" }) ; _ = $0 }
+        defer {
+            add.close(); add.clear()
+            (add.companion, add.loadLists, add.addTask, add.removeTask, add.queueReview, add.dropReview) = original
+            controller.stopDesktopCompanion(); controller.closeAll()
+            defaults.removePersistentDomain(forName: suite)
+        }
+        controller.startDesktopCompanion { _ in dashboards += 1 }
+        let companion = try petPanel()
+        let idleFrame = companion.frame
+
+        // + opens the window just above the pill, ready to type, without changing the pill.
+        try await press("focus-add-task", in: companion)
+        XCTAssertTrue(add.isOpen)
+        let window = try XCTUnwrap(add.panel)
+        XCTAssertTrue(window.isVisible)
+        XCTAssertTrue(window.styleMask.contains(.nonactivatingPanel))
+        XCTAssertEqual(window.frame.maxX, companion.frame.maxX, accuracy: 0.5)
+        XCTAssertEqual(window.frame.minY + MiniProgressLayout.companionInset,
+                       companion.frame.minY + MiniProgressLayout.companionInset + MiniProgressLayout.companionHeight
+                           + MiniProgressLayout.companionPanelSpacing, accuracy: 0.5)
+        XCTAssertEqual(companion.frame, idleFrame)
+        XCTAssertEqual(add.draft.listID, "inbox")
+
+        // Pressing + again, Escape-style closing and clicks elsewhere all keep the draft.
+        add.draft.title = "Call home"
+        try await press("focus-add-task", in: companion)
+        XCTAssertFalse(add.isOpen)
+        XCTAssertFalse(window.isVisible)
+        XCTAssertTrue(add.hasWaitingDraft)
+        try await press("focus-add-task", in: companion)
+        add.handleClick(in: window)
+        add.handleClick(in: companion)
+        XCTAssertTrue(add.isOpen, "Clicks in the window or the pill don't close it")
+        add.handleClick(in: nil)
+        XCTAssertFalse(add.isOpen)
+        XCTAssertEqual(add.draft.title, "Call home")
+
+        // With session details open, + folds them to the strip, and typing above doesn't fold the strip.
+        XCTAssertTrue(controller.show(title: "Focus", id: "journey", progress: 0.2, estimatedMinutes: 25, type: .task))
+        let details = try panel(controller, id: "journey")
+        let model = try XCTUnwrap(controller.viewModelForTesting(id: "journey"))
+        model.draftNote = "Keep the note"
+        XCTAssertFalse(model.isCompact)
+        try await press("focus-add-task", in: details)
+        XCTAssertTrue(add.isOpen)
+        XCTAssertTrue(model.isCompact)
+        controller.handleClick(in: window)
+        XCTAssertEqual(controller.visibleTaskIDForTesting, "journey")
+        // Opening the timer closes the window, keeping both drafts.
+        controller.restoreTask(id: "journey")
+        XCTAssertFalse(add.isOpen)
+        XCTAssertEqual(model.draftNote, "Keep the note")
+        XCTAssertEqual(add.draft.title, "Call home")
+
+        // Adding an unrated task queues its review, shows Undo, and Undo brings the draft back.
+        add.open()
+        add.save()
+        await add.saveTask?.value
+        XCTAssertEqual(reviews, ["new"])
+        XCTAssertEqual(add.lastAdded?.title, "Call home")
+        XCTAssertFalse(add.isOpen)
+        XCTAssertTrue(window.isVisible, "The message with Undo shows in the same place")
+        XCTAssertTrue(add.draft.isEmpty)
+        add.undo()
+        await add.saveTask?.value
+        XCTAssertEqual(removed, ["new"])
+        XCTAssertEqual(reviews, [])
+        XCTAssertEqual(add.draft.title, "Call home")
+        XCTAssertTrue(add.isOpen)
+
+        // Dashboard closes it and keeps the draft.
+        try await press("focus-open-dashboard", in: details)
+        XCTAssertEqual(dashboards, 1)
+        XCTAssertFalse(add.isOpen)
+        XCTAssertTrue(add.hasWaitingDraft)
+    }
+
     private func panel(_ controller: MiniProgressController, id: String) throws -> NSPanel {
         try XCTUnwrap(NSApp.windows.compactMap { $0 as? NSPanel }.first {
             ($0.contentView as? NSHostingView<MiniProgressView>)?.rootView.model === controller.viewModelForTesting(id: id)

@@ -1437,6 +1437,70 @@ extension ReminderSyncEngine {
         requestSync(reason: .taskMutation)
     }
 
+    // MARK: New tasks
+
+    /// Lists a new task can be added to: writable, and not the Ideas list.
+    func newTaskLists() async throws -> (lists: [ReminderListSnapshot], defaultID: String?) {
+        guard let service = reminderService as? any ReminderIdeasServicing else { throw NewTaskError.unavailable }
+        let catalog = try await service.fetchListCatalog()
+        let lists = NewTaskRules.choosableLists(catalog.lists, ideasListID: ideasStore?.list?.id)
+        return (lists, NewTaskRules.defaultListID(in: lists, preferred: catalog.defaultListID))
+    }
+
+    /// Creates the reminder and saves its details before another sync can see it, so a rated task
+    /// never opens the new-task review. The caller decides when an unrated task is reviewed.
+    func addTask(_ draft: NewTaskDraft) async throws -> NewTaskResult {
+        let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { throw NewTaskError.emptyTitle }
+        return try await syncGate.run { [self] in try await addTaskNow(draft, title: title) }
+    }
+
+    private func addTaskNow(_ draft: NewTaskDraft, title: String) async throws -> NewTaskResult {
+        guard let service = reminderService as? any ReminderHierarchyServicing else { throw NewTaskError.unavailable }
+        let snapshot = try await service.createReminder(title: title, dueDate: draft.dueDate, notes: nil,
+                                                        calendarIdentifier: draft.listID, hierarchy: nil)
+        knownReminderIDs.insert(snapshot.id)
+        var task = mapToTaskItem(snapshot)
+        task.title = title
+        task.priorityAssessment = draft.assessment
+        if let assessment = draft.assessment { task.priority = assessment.priority }
+        task.durationMinutes = draft.durationMinutes
+        task.difficulty = min(max(draft.difficulty, 1), 10)
+        task = preparedTask(task, status: .pending, isCompleted: false)
+        var detailsSaved = true
+        do {
+            try stageTaskMetadata(for: task.reminderID, priority: task.priority, category: task.category,
+                                  durationMinutes: task.durationMinutes, difficulty: task.difficulty,
+                                  progress: 0, status: .pending,
+                                  priorityAssessment: task.priorityAssessment, writesPriorityAssessment: true)
+            try savePersistenceContext()
+        } catch {
+            // The reminder exists, so never report a failure that would invite a duplicate.
+            persistenceContext.rollback()
+            detailsSaved = false
+            lastSyncError = "The task was added, but its details couldn't be saved: \(error.localizedDescription)"
+        }
+        publishPreparedTask(task)
+        return NewTaskResult(task: task, detailsSaved: detailsSaved)
+    }
+
+    /// Undo for `addTask`. Deletes the reminder only while it is still exactly as it was added.
+    func removeAddedTask(_ added: TaskItem) async throws {
+        try await syncGate.run { [self] in try await removeAddedTaskNow(added) }
+        requestSync(reason: .taskMutation)
+    }
+
+    private func removeAddedTaskNow(_ added: TaskItem) async throws {
+        if let current = allTasks.first(where: { $0.id == added.id }) {
+            guard NewTaskRules.isUnchanged(current, since: added) else { throw NewTaskError.changedSinceAdded }
+        }
+        try await reminderDeleter.deleteReminder(withID: added.reminderID)
+        allTasks.removeAll { $0.id == added.id }
+        knownReminderIDs.remove(added.id)
+        deleteTaskMetadata(for: added.reminderID)
+        dailyPlanTaskRemover(added.id)
+    }
+
     // MARK: Ideas
 
     struct IdeaChange: Equatable {
