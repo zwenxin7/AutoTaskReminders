@@ -102,6 +102,11 @@ final class EdgeCalendarNativeScrollView: NSScrollView {
     }
 }
 
+/// Like the rest of the panel, the first press works while another app is active, so a block can be dragged at once.
+final class EdgeCalendarDocumentView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 struct EdgeCalendarTimeScroll<Content: View>: NSViewRepresentable {
     var contentHeight: CGFloat
     var position: CGFloat
@@ -110,6 +115,8 @@ struct EdgeCalendarTimeScroll<Content: View>: NSViewRepresentable {
     var onPosition: (CGFloat) -> Void
     var onPreview: (CGFloat) -> Void
     var onDay: (Int) -> Void
+    /// Hands the native scroll view to code that follows drags.
+    var onScrollView: (NSScrollView) -> Void = { _ in }
     @ViewBuilder var content: () -> Content
 
     final class Coordinator {
@@ -119,7 +126,7 @@ struct EdgeCalendarTimeScroll<Content: View>: NSViewRepresentable {
 
     func makeNSView(context: Context) -> EdgeCalendarNativeScrollView {
         let scroll = EdgeCalendarNativeScrollView()
-        let host = NSHostingView(rootView: content())
+        let host = EdgeCalendarDocumentView(rootView: content())
         host.sizingOptions = []
         scroll.documentView = host
         return scroll
@@ -127,12 +134,13 @@ struct EdgeCalendarTimeScroll<Content: View>: NSViewRepresentable {
 
     func updateNSView(_ scroll: EdgeCalendarNativeScrollView, context: Context) {
         withTransaction(context.transaction) {
-            (scroll.documentView as? NSHostingView<Content>)?.rootView = content()
+            (scroll.documentView as? EdgeCalendarDocumentView<Content>)?.rootView = content()
         }
         scroll.contentHeight = contentHeight
         scroll.onPosition = onPosition
         scroll.onPreview = onPreview
         scroll.onDay = onDay
+        onScrollView(scroll)
         scroll.setGestureEnabled(enabled)
         scroll.needsLayout = true
         let reset = context.coordinator.reset != positionReset

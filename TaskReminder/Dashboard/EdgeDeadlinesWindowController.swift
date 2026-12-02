@@ -126,7 +126,8 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
             .store(in: &subscriptions)
         let choosing = planning.$choices.map { $0 != nil }
             .combineLatest(ideas.$prompt.map { $0 != nil }, ideas.$isTyping).map { $0 || $1 || $2 }
-        let busy = planning.$checkingTaskID.map { $0 != nil }.combineLatest(ideas.$holdsOpen).map { $0 || $1 }
+        let busy = planning.$checkingTaskID.map { $0 != nil }.combineLatest(ideas.$holdsOpen, presentation.$holdsCalendar)
+            .map { $0 || $1 || $2 }
         choosing.combineLatest(busy)
             .removeDuplicates { $0 == $1 }
             .sink { [weak self] choosing, busy in self?.activityChanged(choosing: choosing, busy: busy) }
@@ -198,7 +199,7 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
         var blockID: String?
         var anchorID: UUID?
         switch entry.source {
-        case .event: return false
+        case .event, .work: return false
         case .deadline(let id): return startTask(id: id)
         case .planned(let id, let block):
             taskID = id; blockID = block

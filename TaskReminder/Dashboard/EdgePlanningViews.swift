@@ -115,8 +115,12 @@ struct EdgePlanningFooter: View {
     let now: Date
     let onRetry: () -> Void
 
-    static func isNeeded(_ planning: EdgePlanningModel) -> Bool {
-        planning.lastChange != nil || planning.message != nil || planning.calendarFailed
+    /// Calendar shows its own calendar errors.
+    var showsCalendarStatus = true
+    var usesUndoKey = false
+
+    static func isNeeded(_ planning: EdgePlanningModel, showsCalendarStatus: Bool = true) -> Bool {
+        planning.lastChange != nil || planning.message != nil || (showsCalendarStatus && planning.calendarFailed)
     }
 
     var body: some View {
@@ -125,14 +129,16 @@ struct EdgePlanningFooter: View {
                 Text("✓ \(summary(change))").foregroundColor(.textPrimary).monospacedDigit().lineLimit(2)
                     .accessibilityIdentifier("edge-plan-result")
                 Spacer(minLength: 2)
-                Button("Undo") { planning.undo() }.accessibilityIdentifier("edge-plan-undo")
+                // Only where nothing is typed, so ⌘Z never takes over a text field's undo.
+                Button("Undo") { planning.undo() }.keyboardShortcut(usesUndoKey ? KeyboardShortcut("z", modifiers: .command) : nil)
+                    .help(usesUndoKey ? "Undo · ⌘Z" : "Undo").accessibilityIdentifier("edge-plan-undo")
                 if case .scheduled = change.action {
                     Button("Change") { planning.changeLast() }.accessibilityIdentifier("edge-plan-change")
                 }
             } else if let message = planning.message {
                 text(message)
                 Spacer(minLength: 0)
-            } else if planning.calendarFailed {
+            } else if showsCalendarStatus, planning.calendarFailed {
                 text(.error("Your calendar couldn't be checked. You can still choose a time."))
                 Spacer(minLength: 2)
                 Button("Retry", action: onRetry).accessibilityIdentifier("edge-plan-retry")
@@ -160,7 +166,17 @@ struct EdgePlanningFooter: View {
                 "\(EdgeDeadlineRules.sessionTime(value.saved.startDate, now: now)) · \(value.saved.durationMinutes) min"
         case .addedIdea(_, let week): return "Added to \(week)"
         case .removed(let block): return "Removed \(EdgeDeadlineRules.sessionTime(block.startDate, now: now))"
+        case .edited(let original, let saved):
+            return edited(saved.interval, changedLength: saved.durationMinutes != original.durationMinutes)
+        case .editedAnchor(let original, let saved):
+            return edited(DateInterval(start: saved.startDate, end: saved.endDate),
+                          changedLength: saved.endDate.timeIntervalSince(saved.startDate) != original.endDate.timeIntervalSince(original.startDate))
         }
+    }
+
+    private func edited(_ interval: DateInterval, changedLength: Bool) -> String {
+        (changedLength ? "Changed to " : "Moved to ") +
+            "\(EdgeDeadlineRules.sessionTime(interval.start, now: now)) · \(Int(interval.duration / 60)) min"
     }
 }
 

@@ -22,6 +22,9 @@ final class EdgePlanningModel: ObservableObject {
     struct Change {
         enum Action {
             case scheduled(LaterChange), removed(DailyPlanBlock)
+            /// Moved or resized in the sidebar Calendar.
+            case edited(original: DailyPlanBlock, saved: DailyPlanBlock)
+            case editedAnchor(original: LongTermAnchor, saved: LongTermAnchor)
             case addedIdea(ReminderSyncEngine.IdeaChange, week: String)
         }
         let taskID: String
@@ -90,6 +93,19 @@ final class EdgePlanningModel: ObservableObject {
     func suggestion(for taskID: String) -> Suggestion {
         guard checkingTaskID != taskID else { return .checking }
         guard let request = suggestedRequest(for: taskID) else { return .unavailable("This task is no longer available.") }
+        return suggestion(for: request)
+    }
+
+    /// The next free time for this exact session, however long ago it was missed.
+    func freeTime(moving block: DailyPlanBlock) -> (suggestion: Suggestion, request: LaterRequest?) {
+        guard checkingTaskID != block.taskID else { return (.checking, nil) }
+        guard let request = coordinator.request(forTaskID: block.taskID, moving: block) else {
+            return (.unavailable("This task is no longer available."), nil)
+        }
+        return (suggestion(for: request), request)
+    }
+
+    private func suggestion(for request: LaterRequest) -> Suggestion {
         switch calendarState {
         case .loading: return .checking
         case .failed: return .unavailable("Your calendar couldn't be checked.")
@@ -144,6 +160,35 @@ final class EdgePlanningModel: ObservableObject {
         return true
     }
 
+    /// Times chosen by hand may overlap other plans.
+    @discardableResult
+    func edit(_ block: DailyPlanBlock, to interval: DateInterval) -> Bool {
+        guard checkingTaskID == nil else { return false }
+        guard isReady() else { fail(Self.notReady); return false }
+        switch coordinator.edit(block, to: interval) {
+        case .success(let saved):
+            finish(Change(taskID: block.taskID, action: .edited(original: block, saved: saved)))
+            return true
+        case .failure(let error):
+            fail(error.message)
+            return false
+        }
+    }
+
+    @discardableResult
+    func edit(_ anchor: LongTermAnchor, to interval: DateInterval) -> Bool {
+        guard checkingTaskID == nil else { return false }
+        guard isReady() else { fail(Self.notReady); return false }
+        switch coordinator.editAnchor(anchor, to: interval) {
+        case .success(let saved):
+            finish(Change(taskID: anchor.reminderID, action: .editedAnchor(original: anchor, saved: saved)))
+            return true
+        case .failure(let error):
+            fail(error.message)
+            return false
+        }
+    }
+
     func remove(_ block: DailyPlanBlock) {
         guard checkingTaskID == nil else { return }
         guard isReady() else { return fail(Self.notReady) }
@@ -160,6 +205,8 @@ final class EdgePlanningModel: ObservableObject {
         switch change.action {
         case .scheduled(let value): error = coordinator.undo(value)
         case .removed(let block): error = coordinator.restore(block)
+        case .edited(let original, let saved): error = coordinator.revert(saved, to: original)
+        case .editedAnchor(let original, let saved): error = coordinator.restoreAnchor(saved, to: original)
         case .addedIdea(let idea, _):
             checkingTaskID = change.taskID
             Task {

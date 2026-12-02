@@ -11,6 +11,8 @@ final class EdgeDeadlinePresentation: ObservableObject {
     @Published var actionError: String?
     @Published var tab: Tab = .deadlines
     @Published var calendarDay = Calendar.autoupdatingCurrent.startOfDay(for: Date())
+    /// A drag or unsaved change in Calendar. The panel stays open, even if the pointer leaves.
+    @Published var holdsCalendar = false
     var calendarPosition: CGFloat = {
         let calendar = Calendar.autoupdatingCurrent
         let day = calendar.startOfDay(for: Date())
@@ -111,7 +113,7 @@ struct EdgeDeadlinesView: View {
             .padding(.horizontal, 13).frame(height: presentation.tab == .deadlines ? 58 : 45)
             Divider()
             if presentation.tab == .calendar {
-                EdgeCalendarWorkspace(presentation: presentation, onStart: onStartCalendar, onClose: onClose)
+                EdgeCalendarWorkspace(presentation: presentation, planning: planning, onStart: onStartCalendar, onClose: onClose)
             } else if let unavailable {
                 Text(unavailable).font(.system(size: 12)).foregroundColor(.secondary)
                     .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -127,6 +129,12 @@ struct EdgeDeadlinesView: View {
             if presentation.tab == .deadlines, unavailable != nil {
                 Divider()
                 summary(snapshot).frame(height: EdgeDeadlineLayout.footerHeight)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            // Change, after a one-click move in Calendar, shows the same times as Deadlines.
+            if presentation.tab == .calendar, let choices = planning.choices {
+                EdgePlanChoicesView(choices: choices, planning: planning, now: presentation.now).id(choices.id)
             }
         }
         .background {

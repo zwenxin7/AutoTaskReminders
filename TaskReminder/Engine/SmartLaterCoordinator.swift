@@ -222,6 +222,30 @@ final class SmartLaterCoordinator {
         plan.revertCalendarBlock(change.saved, to: change.original)
     }
 
+    /// A time chosen by hand, such as a drag in the sidebar Calendar. Overlaps are allowed.
+    func edit(_ block: DailyPlanBlock, to interval: DateInterval) -> Result<DailyPlanBlock, LaterError> {
+        var value = block
+        value.startDate = interval.start
+        value.durationMinutes = Int((interval.duration / 60).rounded())
+        if let error = plan.editCalendarBlock(value, replacing: block, tasks: sync.allTasks) { return .failure(LaterError(error)) }
+        guard let saved = plan.scheduledBlock(id: block.id) else { return .failure(LaterError("The new time could not be saved. Try again.")) }
+        return .success(saved)
+    }
+
+    func revert(_ saved: DailyPlanBlock, to original: DailyPlanBlock) -> String? {
+        plan.revertCalendarBlock(saved, to: original)
+    }
+
+    func editAnchor(_ anchor: LongTermAnchor, to interval: DateInterval) -> Result<LongTermAnchor, LaterError> {
+        store.moveAnchor(anchor, to: interval, now: nowProvider())
+    }
+
+    func restoreAnchor(_ saved: LongTermAnchor, to original: LongTermAnchor) -> String? {
+        store.restoreAnchor(saved, to: original)
+    }
+
+    func anchor(id: UUID) -> LongTermAnchor? { store.anchors.first { $0.id == id } }
+
     func remove(_ block: DailyPlanBlock) -> String? {
         plan.editCalendarBlock(nil, replacing: block, tasks: sync.allTasks)
     }

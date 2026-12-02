@@ -103,14 +103,17 @@ class MiniProgressController: NSObject, ObservableObject {
     static let shared = MiniProgressController()
     private let defaults: UserDefaults
     private let dailyPlan: DailyPlanManager
+    private let workHistory: WorkHistoryStore
     private let recoveryKey = "miniProgressRecoveryRecords"
     private var applicationObserver: NSObjectProtocol?
     @Published private(set) var recoveryRecords: [MiniProgressRecoveryRecord] = []
     @Published private(set) var activeItems: [MiniProgressItem] = []
 
-    init(defaults: UserDefaults = .standard, dailyPlan: DailyPlanManager = .shared) {
+    init(defaults: UserDefaults = .standard, dailyPlan: DailyPlanManager = .shared, workHistory: WorkHistoryStore? = nil) {
         self.defaults = defaults
         self.dailyPlan = dailyPlan
+        // Tests with their own defaults keep their work history there too.
+        self.workHistory = workHistory ?? (defaults === UserDefaults.standard ? .shared : WorkHistoryStore(defaults: defaults))
         super.init()
         if let data = defaults.data(forKey: recoveryKey),
            let records = try? JSONDecoder().decode([MiniProgressRecoveryRecord].self, from: data) {
@@ -267,6 +270,7 @@ class MiniProgressController: NSObject, ObservableObject {
         )
         if settings.mode == .pomodoro { item.focusTimer = FocusTimerState(settings: settings) }
         miniItems[id] = item
+        if !isRestoringState { recordWork(item) }
         let viewModel = MiniProgressViewModel(item: item)
         viewModel.timerSettings = settings
         viewModels[id] = viewModel
@@ -348,6 +352,7 @@ class MiniProgressController: NSObject, ObservableObject {
     }
     
     func closeWindow(id: String) {
+        if let item = miniItems[id] { recordWork(item, working: false, isOpen: false) }
         let wasVisible = visibleTaskID == id
         timers[id]?.invalidate(); timers.removeValue(forKey: id)
         miniWindows[id]?.close(); miniWindows.removeValue(forKey: id)
@@ -555,6 +560,7 @@ class MiniProgressController: NSObject, ObservableObject {
     func prepareForSleep() {
         isSleeping = true
         checkpointElapsedTimes()
+        workHistory.stopAll()
         collapseAllToPet(animated: false)
         timers.values.forEach { $0.invalidate() }
         timers.removeAll()
@@ -575,6 +581,7 @@ class MiniProgressController: NSObject, ObservableObject {
             if !item.isPaused {
                 startTimes[id] = Self.resumedStartDate(elapsedTime: item.elapsedTime, now: now)
             }
+            recordWork(item, at: now)
             guard miniWindows[id] != nil, timers[id] == nil else { continue }
             timers[id] = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
                 self?.updateTimer(id: id)
@@ -635,6 +642,7 @@ class MiniProgressController: NSObject, ObservableObject {
         let item = checkpoint(current, at: now)
         miniItems[id] = item
         publish(item, id: id)
+        workHistory.heartbeat(at: now)
         announceTimerIfNeeded(item)
         if item.focusTimer?.phase != current.focusTimer?.phase { saveAllState() }
     }
@@ -1077,9 +1085,18 @@ class MiniProgressController: NSObject, ObservableObject {
     }
 
     private func publish(_ item: MiniProgressItem, id: String) {
+        recordWork(item)
         viewModels[id]?.item = item
         if let settings = item.focusTimer?.settings { viewModels[id]?.timerSettings = settings }
         refreshPetState()
+    }
+
+    /// Work counts while the timer runs, except during a Pomodoro break.
+    private func recordWork(_ item: MiniProgressItem, working: Bool? = nil, isOpen: Bool = true, at now: Date = Date()) {
+        guard item.type == .task, !isSleeping || working == false else { return }
+        let isWorking = working ?? (!item.isPaused && (item.focusTimer.map { $0.phase == .work } ?? true))
+        workHistory.update(taskID: item.id, title: item.title, listID: item.reminderListIdentifier,
+                           working: isWorking, isOpen: isOpen, at: now)
     }
 
     static func itemByUpdatingProgress(

@@ -1247,7 +1247,9 @@ class ReminderSyncEngine: ObservableObject {
         // Keep changes that haven't reached Apple Reminders: hide reopened tasks and keep completed ones.
         let fetched = reminders.filter { overlayPendingState(on: $0).isCompleted }.map {
             var task = TaskItem(
-                id: $0.id, title: $0.title, reminderID: $0.id, isCompleted: true,
+                id: $0.id, title: $0.title, reminderID: $0.id,
+                // Kept so the sidebar Calendar can show a finished deadline on its day.
+                dueDate: $0.dueDate, dueDateHasTime: $0.dueDateHasTime, isCompleted: true,
                 reminderListIdentifier: $0.listIdentifier, reminderListName: $0.listName,
                 hierarchy: $0.hierarchy
             )

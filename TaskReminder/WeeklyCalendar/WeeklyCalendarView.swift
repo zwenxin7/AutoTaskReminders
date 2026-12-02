@@ -771,11 +771,11 @@ struct WeeklyCalendarView: View {
         return true
     }
     @discardableResult private func changeAnchor(_ old: LongTermAnchor, to interval: DateInterval, manual: Bool = true) -> Bool {
-        guard let current = store.anchors.first(where: { $0.id == old.id }), current == old,
-              [.planned, .needsReplan].contains(current.state) else { currentStatus("The focus block changed. Select it again."); return false }
-        var value = old; value.startDate = interval.start; value.endDate = interval.end; value.isManuallyScheduled = manual ? true : nil
-        value.state = .planned; value.reminderCount = 0; value.lastReminderAt = nil; value.updatedAt = Date()
-        guard value.startDate >= Date(), interval.duration >= 25 * 60, store.saveAnchor(value) else { currentStatus(store.calendarError ?? "Choose a future time and at least 25 minutes."); return false }
+        let value: LongTermAnchor
+        switch store.moveAnchor(old, to: interval, manual: manual) {
+        case .success(let saved): value = saved
+        case .failure(let error): currentStatus(error.message); return false
+        }
         currentStatus(nil)
         history.record("Move Focus Block", in: undoManager) {
             if let current = store.anchors.first(where: { $0.id == old.id }),

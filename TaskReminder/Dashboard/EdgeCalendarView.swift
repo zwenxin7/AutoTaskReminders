@@ -7,19 +7,35 @@ struct EdgeCalendarPage {
     var entries: [EdgeCalendarEntry]
 }
 
+/// A change made in details. Nothing is saved until Save.
+struct EdgeCalendarDraft: Equatable {
+    var entry: EdgeCalendarEntry
+    var interval: DateInterval
+}
+
 @MainActor
 struct EdgeCalendarWorkspace: View {
     @ObservedObject var presentation: EdgeDeadlinePresentation
+    @ObservedObject var planning: EdgePlanningModel
     @ObservedObject private var sync = ReminderSyncEngine.shared
     @ObservedObject private var store = LongTermStore.shared
     @ObservedObject private var plans = DailyPlanManager.shared
     @ObservedObject private var health = AppHealthState.shared
     @ObservedObject private var themes = ListThemeStore.shared
+    @ObservedObject private var history = WorkHistoryStore.shared
     @StateObject private var feed = EdgeCalendarFeed()
     @State private var selectedIDs = LongTermStore.shared.selectedCalendarIDs
     @State private var revision = 0
     let onStart: (EdgeCalendarEntry) -> Void
     let onClose: () -> Void
+
+    init(presentation: EdgeDeadlinePresentation, planning: EdgePlanningModel = .shared,
+         onStart: @escaping (EdgeCalendarEntry) -> Void, onClose: @escaping () -> Void) {
+        self.presentation = presentation
+        self.planning = planning
+        self.onStart = onStart
+        self.onClose = onClose
+    }
 
     private struct Query: Equatable {
         var day: Date
@@ -32,18 +48,27 @@ struct EdgeCalendarWorkspace: View {
         .init(day: presentation.calendarDay, calendars: selectedIDs, revision: revision,
               active: presentation.isPresented && health.canPresentAutomatically, health: health.calendar)
     }
-    private var pages: [EdgeCalendarPage] {
+    private var work: EdgeCalendarWork {
+        EdgeCalendarWork(
+            runs: history.runs, completed: health.hasReminderSnapshot ? sync.recentlyCompletedTasks : [],
+            addedStarts: history.addedStarts,
+            sessions: history.sessions, now: presentation.now)
+    }
+    private func pages(_ work: EdgeCalendarWork) -> [EdgeCalendarPage] {
         (-1...1).map { offset in
             let day = Calendar.autoupdatingCurrent.date(byAdding: .day, value: offset, to: presentation.calendarDay)!
             return .init(day: day, entries: health.canUseLocalData ? EdgeCalendarRules.entries(on: day, tasks: health.hasReminderSnapshot ? sync.planningTasks : [],
                 blocks: plans.plannedCalendarBlocks, events: store.scheduleEvents, exceptions: store.scheduleExceptions,
                 external: health.calendar.isUsable ? feed.events.filter { selectedIDs.contains($0.calendarID) } : [],
-                anchors: store.anchors, colors: themes.colors) : [])
+                anchors: store.anchors, colors: themes.colors, work: work) : [])
         }
     }
     var body: some View {
+        let work = work
         VStack(spacing: 0) {
-            EdgeCalendarDayView(presentation: presentation, pages: pages,
+            EdgeCalendarDayView(presentation: presentation, pages: pages(work),
+                summary: health.canUseLocalData ? EdgeCalendarRules.summary(on: presentation.calendarDay, work: work) : (0, 0),
+                planning: planning,
                 showsEmptyState: !feed.loading && feed.error == nil && health.calendar.isUsable && health.hasReminderSnapshot,
                 onStart: onStart, onClose: onClose)
             if let message = health.storage.message ?? feed.error ?? health.calendar.message {
@@ -73,6 +98,12 @@ struct EdgeCalendarWorkspace: View {
                 .help("Uses the calendars selected in Calendar. Local events, planned tasks and deadlines are already shown.")
                 .frame(maxWidth: .infinity, alignment: .leading).padding(8)
             }
+            // Calendar's own messages are above, so this shows only changes, Undo and errors.
+            if EdgePlanningFooter.isNeeded(planning, showsCalendarStatus: false) {
+                Divider()
+                EdgePlanningFooter(planning: planning, now: presentation.now, onRetry: {},
+                                   showsCalendarStatus: false, usesUndoKey: true)
+            }
         }
         .task(id: query) {
             guard query.active, query.health.isUsable else { feed.suspend(); return }
@@ -91,14 +122,23 @@ struct EdgeCalendarWorkspace: View {
     }
 }
 
+private struct EdgeCalendarArrowFrames: PreferenceKey {
+    static var defaultValue: [Int: CGRect] = [:]
+    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) { value.merge(nextValue()) { $1 } }
+}
+
 @MainActor
 struct EdgeCalendarDayView: View {
     @ObservedObject var presentation: EdgeDeadlinePresentation
+    @ObservedObject var planning: EdgePlanningModel
     let pages: [EdgeCalendarPage]
+    let summary: (done: Int, focus: TimeInterval)
     let showsEmptyState: Bool
     let onStart: (EdgeCalendarEntry) -> Void
     let onClose: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @StateObject private var dragging = EdgeCalendarDragController()
     @State private var offset: CGFloat = 0
     @State private var sliding = false
     @State private var generation = UUID()
@@ -107,15 +147,26 @@ struct EdgeCalendarDayView: View {
     @State private var selectedID: String?
     @State private var groupIDs: Set<String> = []
     @State private var allDayExpanded = false
+    @State private var draft: EdgeCalendarDraft?
+    @State private var addedStart: Date?
     private var calendar: Calendar { .autoupdatingCurrent }
     private var current: [EdgeCalendarEntry] { pages.first { calendar.isDate($0.day, inSameDayAs: presentation.calendarDay) }?.entries ?? [] }
-    private var selected: EdgeCalendarEntry? { current.first { $0.id == selectedID } }
+    /// Details stay open while their change previews on another day.
+    private var selected: EdgeCalendarEntry? {
+        if let draft, draft.entry.id == selectedID { return draft.entry }
+        return current.first { $0.id == selectedID }
+    }
     private var selectedGroup: [EdgeCalendarEntry] { current.filter { groupIDs.contains($0.id) } }
+    private var today: Date { calendar.startOfDay(for: presentation.now) }
+    private var holds: Bool { dragging.drag != nil || draft != nil }
 
-    init(presentation: EdgeDeadlinePresentation, pages: [EdgeCalendarPage], showsEmptyState: Bool = true,
+    init(presentation: EdgeDeadlinePresentation, pages: [EdgeCalendarPage], summary: (done: Int, focus: TimeInterval) = (0, 0),
+         planning: EdgePlanningModel = .shared, showsEmptyState: Bool = true,
          onStart: @escaping (EdgeCalendarEntry) -> Void, onClose: @escaping () -> Void) {
         self.presentation = presentation
+        self.planning = planning
         self.pages = pages
+        self.summary = summary
         self.showsEmptyState = showsEmptyState
         self.onStart = onStart
         self.onClose = onClose
@@ -129,23 +180,29 @@ struct EdgeCalendarDayView: View {
             allDay
             GeometryReader { geometry in
                 EdgeCalendarTimeScroll(contentHeight: CGFloat(EdgeCalendarRules.hours(on: presentation.calendarDay)) * 56 + 20,
-                    position: position, positionReset: positionReset, enabled: presentation.isPresented && selected == nil && selectedGroup.isEmpty,
+                    position: position, positionReset: positionReset,
+                    enabled: presentation.isPresented && selected == nil && selectedGroup.isEmpty && dragging.drag == nil,
                     onPosition: { presentation.calendarPosition = $0 }, onPreview: { value in
                         guard !sliding else { return }
                         if value == 0 { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { offset = 0 } }
                         else { offset = value }
-                    }, onDay: { move($0, width: geometry.size.width) }) {
+                    }, onDay: { move($0, width: geometry.size.width) },
+                    onScrollView: { dragging.scrollView = $0 }) {
                         ZStack(alignment: .topLeading) {
                             ForEach(Array(pages.enumerated()), id: \.element.day) { index, page in
-                                EdgeCalendarTimeline(page: page, now: presentation.now,
-                                    onSelect: { selectedID = $0.id }, onGroup: { groupIDs = Set($0.map(\.id)) })
+                                EdgeCalendarTimeline(page: page, now: presentation.now, ghostID: ghostID,
+                                    onSelect: select, onGroup: { groupIDs = Set($0.map(\.id)) },
+                                    onArm: { dragging.arm($0, mode: $1) }, consumesClick: { dragging.consumesClick() })
                                     .frame(width: geometry.size.width)
                                     .offset(x: CGFloat(index - 1) * geometry.size.width + offset)
                                     .accessibilityHidden(index != 1)
                             }
+                            preview(width: geometry.size.width)
                         }
                         .frame(width: geometry.size.width, height: CGFloat(EdgeCalendarRules.hours(on: presentation.calendarDay)) * 56 + 20, alignment: .topLeading)
                         .clipped()
+                        // Save or cancel first, so a click elsewhere can't lose the change.
+                        .allowsHitTesting(draft == nil)
                         .focusable()
                         .onMoveCommand(perform: handleMove)
                         .onExitCommand(perform: handleEscape)
@@ -157,6 +214,10 @@ struct EdgeCalendarDayView: View {
                                 .accessibilityIdentifier("edge-calendar-empty")
                         }
                     }
+                    .background(GeometryReader { proxy in
+                        Color.clear.onAppear { dragging.scrollFrame = proxy.frame(in: .global) }
+                            .onChange(of: proxy.frame(in: .global)) { dragging.scrollFrame = $0 }
+                    })
             }
         }
         .overlay(alignment: .bottom) {
@@ -166,7 +227,7 @@ struct EdgeCalendarDayView: View {
             } else if !selectedGroup.isEmpty {
                 VStack(spacing: 6) {
                     HStack {
-                        Text("\(selectedGroup.count) overlapping items").font(.system(size: 11, weight: .medium))
+                        Text(groupTitle(selectedGroup)).font(.system(size: 11, weight: .medium))
                         Spacer()
                         Button { groupIDs = [] } label: { Image(systemName: "xmark").frame(width: 24, height: 24) }
                             .buttonStyle(.plain).accessibilityLabel("Close overlapping items")
@@ -175,10 +236,13 @@ struct EdgeCalendarDayView: View {
                         VStack(spacing: 0) {
                             ForEach(selectedGroup) { entry in
                                 Button { groupIDs = []; selectedID = entry.id } label: {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(entry.title).font(.system(size: 11)).lineLimit(2)
-                                        Text("\(entry.kind) · \(entry.start.formatted(date: .omitted, time: .shortened))")
-                                            .font(.system(size: 9)).foregroundColor(.secondary)
+                                    HStack(spacing: 6) {
+                                        if entry.isDone { EdgeCalendarCheck(colorHex: entry.colorHex) }
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(entry.title).font(.system(size: 11)).lineLimit(2)
+                                            Text("\(entry.kind) · \(entry.start.formatted(date: .omitted, time: .shortened))")
+                                                .font(.system(size: 9)).foregroundColor(.secondary)
+                                        }
                                     }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 7).contentShape(Rectangle())
                                 }.buttonStyle(.plain).accessibilityIdentifier("edge-calendar-overlap-\(entry.id)")
                                 Divider()
@@ -191,23 +255,49 @@ struct EdgeCalendarDayView: View {
         .focusable()
         .onMoveCommand(perform: handleMove)
         .onExitCommand(perform: handleEscape)
-        .onChange(of: presentation.calendarDay) { _ in selectedID = nil; groupIDs = []; allDayExpanded = false }
-        .onChange(of: selectedID) { _ in cancelSwipe() }
-        .onChange(of: groupIDs) { _ in cancelSwipe() }
-        .onChange(of: presentation.isPresented) { shown in
-            if !shown { cancelSwipe(); selectedID = nil; groupIDs = [] }
+        .onPreferenceChange(EdgeCalendarArrowFrames.self) { dragging.arrowFrames = $0 }
+        .onAppear(perform: configureDragging)
+        .onChange(of: presentation.calendarDay) { _ in
+            // A change being previewed on another day keeps its details open.
+            guard dragging.drag == nil, draft == nil else { return }
+            if let selectedID, !current.contains(where: { $0.id == selectedID }) { self.selectedID = nil }
+            groupIDs = []; allDayExpanded = false
         }
-        .onDisappear { cancelSwipe() }
+        .onChange(of: selectedID) { _ in cancelSwipe(); addedStart = nil }
+        .onChange(of: groupIDs) { _ in cancelSwipe() }
+        .onChange(of: holds) { presentation.holdsCalendar = $0 }
+        .onChange(of: presentation.isPresented) { shown in
+            if !shown { dragging.cancel(); discardDraft(); cancelSwipe(); selectedID = nil; groupIDs = [] }
+        }
+        .onDisappear { cancelSwipe(); dragging.cancel(); presentation.holdsCalendar = false }
     }
 
+    // MARK: Navigation
+
     private var navigation: some View {
-        HStack(spacing: 4) {
-            Text(presentation.calendarDay.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))
-                .font(.system(size: 11, weight: .medium)).lineLimit(1)
-                .accessibilityIdentifier("edge-calendar-date")
-                .accessibilityLabel(presentation.calendarDay.formatted(date: .complete, time: .omitted))
+        let movingBlock = dragging.isMoving && dragging.drag?.mode == .move
+        return HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(presentation.calendarDay.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))
+                    .font(.system(size: 11, weight: .medium)).lineLimit(1)
+                    .accessibilityIdentifier("edge-calendar-date")
+                    .accessibilityLabel(presentation.calendarDay.formatted(date: .complete, time: .omitted))
+                if movingBlock {
+                    Text("Hold on ‹ › to change day").font(.system(size: 9)).foregroundColor(.secondary).lineLimit(1)
+                } else if let text = summaryText {
+                    HStack(spacing: 3) {
+                        if summary.done > 0 { Image(systemName: "checkmark").font(.system(size: 7, weight: .bold)) }
+                        Text(text).monospacedDigit()
+                    }
+                    .font(.system(size: 9)).foregroundColor(.secondary).lineLimit(1)
+                    .accessibilityElement(children: .ignore).accessibilityLabel(text).accessibilityIdentifier("edge-calendar-summary")
+                }
+            }
+            .layoutPriority(-1)
             Spacer(minLength: 2)
             Button { navigate(-1) } label: { Image(systemName: "chevron.left").frame(width: 24, height: 26) }
+                .background(arrowBackground(-1, active: movingBlock && presentation.calendarDay > today))
+                .background(GeometryReader { Color.clear.preference(key: EdgeCalendarArrowFrames.self, value: [-1: $0.frame(in: .global)]) })
                 .help("Previous day · Left arrow").accessibilityLabel("Previous day").accessibilityIdentifier("edge-calendar-previous")
             Button("Today") {
                 cancelSwipe(); presentation.calendarDay = calendar.startOfDay(for: presentation.now)
@@ -217,10 +307,27 @@ struct EdgeCalendarDayView: View {
                 positionReset = UUID(); selectedID = nil; groupIDs = []
             }.font(.system(size: 10)).accessibilityIdentifier("edge-calendar-today")
             Button { navigate(1) } label: { Image(systemName: "chevron.right").frame(width: 24, height: 26) }
+                .background(arrowBackground(1, active: movingBlock))
+                .background(GeometryReader { Color.clear.preference(key: EdgeCalendarArrowFrames.self, value: [1: $0.frame(in: .global)]) })
                 .help("Next day · Right arrow").accessibilityLabel("Next day").accessibilityIdentifier("edge-calendar-next")
         }
         .buttonStyle(.plain).padding(.horizontal, 10).frame(height: 35)
+        .disabled(draft != nil)
         .help("Swipe horizontally with two fingers to change day; scroll vertically to browse time")
+    }
+
+    private var summaryText: String? {
+        let parts = [summary.done > 0 ? "\(summary.done) done" : nil,
+                     summary.focus >= 60 ? "\(EdgeCalendarFormat.duration(summary.focus)) focus" : nil].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    @ViewBuilder private func arrowBackground(_ direction: Int, active: Bool) -> some View {
+        if active {
+            RoundedRectangle(cornerRadius: 6)
+                .fill(dragging.arrow == direction ? EdgePlanningStyle.accent(colorScheme) : Color.primary.opacity(0.08))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.15), lineWidth: 0.5))
+        }
     }
 
     @ViewBuilder private var allDay: some View {
@@ -234,7 +341,10 @@ struct EdgeCalendarDayView: View {
                             ForEach(allDayExpanded ? entries : Array(entries.prefix(2))) { entry in
                                 Button { selectedID = entry.id } label: {
                                     HStack(spacing: 4) {
-                                        if entry.isDeadline { Image(systemName: "diamond").font(.system(size: 8)) }
+                                        if entry.isDeadline {
+                                            Image(systemName: entry.status == .done ? "checkmark" : "diamond")
+                                                .font(.system(size: 8, weight: entry.status == .done ? .bold : .regular))
+                                        }
                                         Text(entry.title).lineLimit(1)
                                         Spacer(minLength: 0)
                                     }
@@ -259,15 +369,136 @@ struct EdgeCalendarDayView: View {
         }
     }
 
-    private func detail(_ entry: EdgeCalendarEntry) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
+    // MARK: Moving and editing
+
+    /// The block being moved, or the time being changed in details.
+    private var change: (entry: EdgeCalendarEntry, original: DateInterval, interval: DateInterval)? {
+        if let drag = dragging.drag, drag.moved { return (drag.entry, drag.original, drag.current) }
+        if let draft { return (draft.entry, DateInterval(start: draft.entry.start, end: draft.entry.end), draft.interval) }
+        return nil
+    }
+    private var ghostID: String? {
+        guard let change, change.original != change.interval else { return nil }
+        return change.entry.id
+    }
+
+    @ViewBuilder private func preview(width: CGFloat) -> some View {
+        if let change, calendar.isDate(change.interval.start, inSameDayAs: presentation.calendarDay) {
+            let day = calendar.startOfDay(for: presentation.calendarDay)
+            let y = CGFloat(change.interval.start.timeIntervalSince(day) / 3600) * 56
+            let height = max(26, CGFloat(change.interval.duration / 3600) * 56 - 2)
+            let entry = moved(change.entry, to: change.interval)
+            EdgeCalendarBlock(entry: entry, height: height, now: presentation.now, moving: true,
+                              note: EdgeCalendarEditRules.conflict(change.interval, in: current, excluding: entry.id))
+                .frame(width: max(1, width - 48), height: height, alignment: .topLeading)
+                .offset(x: 37, y: y + 5)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .zIndex(10)
+        }
+    }
+
+    private func moved(_ entry: EdgeCalendarEntry, to interval: DateInterval) -> EdgeCalendarEntry {
+        var value = entry
+        value.start = interval.start; value.end = interval.end
+        return value
+    }
+
+    private func configureDragging() {
+        dragging.calendar = calendar
+        dragging.day = { [presentation] in presentation.calendarDay }
+        dragging.now = { [presentation] in presentation.now }
+        dragging.turn = { [presentation] direction in
+            let today = Calendar.autoupdatingCurrent.startOfDay(for: presentation.now)
+            guard direction > 0 || presentation.calendarDay > today else { return false }
+            presentation.moveCalendarDay(direction)
+            NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+                .announcement: presentation.calendarDay.formatted(date: .complete, time: .omitted), .priority: NSAccessibilityPriorityLevel.high.rawValue])
+            return true
+        }
+        dragging.restore = { day, scroll in
+            presentation.calendarDay = day
+            position = scroll; presentation.calendarPosition = scroll; positionReset = UUID()
+        }
+        dragging.commit = { drag in _ = save(drag.entry, from: drag.original, to: drag.current) }
+        dragging.noRoom = { planning.report("There's no room left that day, so it wasn't moved.") }
+    }
+
+    /// Saves a drag or a change in details through the panel's shared Undo.
+    @discardableResult
+    private func save(_ entry: EdgeCalendarEntry, from original: DateInterval, to interval: DateInterval) -> Bool {
+        let changed = "This session has changed. Try again."
+        switch entry.source {
+        case .planned(_, let blockID):
+            guard let block = planning.coordinator.session(id: blockID),
+                  block.startDate == original.start, block.endDate == original.end else { planning.report(changed); return false }
+            return planning.edit(block, to: interval)
+        case .anchor(_, let anchorID):
+            guard let anchor = planning.coordinator.anchor(id: anchorID),
+                  anchor.startDate == original.start, anchor.endDate == original.end else { planning.report(changed); return false }
+            return planning.edit(anchor, to: interval)
+        default:
+            return false
+        }
+    }
+
+    private func select(_ entry: EdgeCalendarEntry) { selectedID = entry.id }
+
+    private func updateDraft(_ entry: EdgeCalendarEntry, _ interval: DateInterval) {
+        let original = DateInterval(start: entry.start, end: entry.end)
+        draft = interval == original ? nil : EdgeCalendarDraft(entry: entry, interval: interval)
+        // The preview follows the date.
+        let day = calendar.startOfDay(for: interval.start)
+        if !calendar.isDate(day, inSameDayAs: presentation.calendarDay) { presentation.calendarDay = day }
+    }
+
+    private func discardDraft() {
+        guard let draft else { return }
+        self.draft = nil
+        presentation.calendarDay = calendar.startOfDay(for: draft.entry.start)
+    }
+
+    // MARK: Details
+
+    @ViewBuilder private func detail(_ entry: EdgeCalendarEntry) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(entry.kind).font(.system(size: 10)).foregroundColor(Color(hex: entry.colorHex))
+                Text(entry.kind).font(.system(size: 10, weight: entry.status == .missed ? .semibold : .regular))
+                    .foregroundColor(entry.status == .missed ? EdgeCalendarFormat.replan(colorScheme) : Color(hex: entry.colorHex))
+                if entry.isDone { EdgeCalendarCheck(colorHex: entry.colorHex) }
                 Spacer()
-                Button { selectedID = nil } label: { Image(systemName: "xmark").frame(width: 24, height: 24) }
-                    .buttonStyle(.plain).accessibilityLabel("Close event details").accessibilityIdentifier("edge-calendar-detail-close")
+                Button { closeDetails() } label: { Image(systemName: "xmark").frame(width: 24, height: 24) }
+                    .buttonStyle(.plain).accessibilityLabel("Close details").accessibilityIdentifier("edge-calendar-detail-close")
             }
             Text(entry.title).font(.system(size: 13, weight: .medium)).lineLimit(3)
+            if entry.editable { editor(entry) } else { information(entry) }
+        }
+        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+        .background(.regularMaterial)
+        .overlay(alignment: .top) { Divider() }
+        .environment(\.hoverWheelFont, .system(size: 11, weight: .medium))
+    }
+
+    private func closeDetails() {
+        discardDraft()
+        selectedID = nil
+    }
+
+    @ViewBuilder private func information(_ entry: EdgeCalendarEntry) -> some View {
+        if entry.isWork {
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(Array(entry.runs.enumerated()), id: \.offset) { index, run in
+                    let open = index == entry.runs.count - 1 && entry.status == .live(running: true)
+                    row(index == 0 ? "Worked" : "", open ? "\(LaterText.time(run.start)) – now" : LaterText.range(run))
+                }
+                if let finished = entry.completedAt { row("Finished", LaterText.time(finished)) }
+                if let focus = entry.focus, focus >= 1 { row("Focus", EdgeCalendarFormat.duration(focus)) }
+                else if entry.id.hasSuffix(":added") { row("Start time", "Added by you") }
+                else if entry.status == .finished { row("Start time", "Not recorded") }
+            }
+            .font(.system(size: 10)).accessibilityElement(children: .contain)
+            if entry.status == .finished, let finished = entry.completedAt, let taskID = entry.taskID { addStart(taskID, finished: finished) }
+        } else {
             Text(entry.allDay ? "All day" : entry.isDeadline
                  ? entry.start.formatted(date: .abbreviated, time: .shortened)
                  : "\(entry.start.formatted(date: .abbreviated, time: .shortened)) – \(entry.end.formatted(date: calendar.isDate(entry.start, inSameDayAs: entry.end) ? .omitted : .abbreviated, time: .shortened))")
@@ -275,20 +506,171 @@ struct EdgeCalendarDayView: View {
             if !entry.detail.isEmpty {
                 ScrollView { Text(entry.detail).font(.system(size: 11)).frame(maxWidth: .infinity, alignment: .leading) }.frame(maxHeight: 80)
             }
-            if entry.canStart {
-                Button { onStart(entry) } label: { Label("Start", systemImage: "play.fill").frame(maxWidth: .infinity) }
-                    .buttonStyle(.borderedProminent).controlSize(.small)
-                    .accessibilityIdentifier("edge-calendar-start")
+            if entry.canStart { startButton(entry) }
+        }
+    }
+
+    private func row(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(label).foregroundColor(.secondary)
+            Spacer(minLength: 8)
+            Text(value).monospacedDigit().multilineTextAlignment(.trailing)
+        }
+    }
+
+    /// Only a missing start can be added. It shows the time but never counts as focus.
+    @ViewBuilder private func addStart(_ taskID: String, finished: Date) -> some View {
+        if let start = addedStart {
+            let binding = Binding(get: { start }, set: { addedStart = min($0, finished.addingTimeInterval(-60)) })
+            HStack(spacing: 6) {
+                Text("Started").font(.system(size: 10)).foregroundColor(.secondary)
+                Spacer()
+                CompactHoverTimeWheel(date: binding, compactWidth: 66, minuteStep: 5, panelAlignment: .bottom,
+                                      accessibilityLabel: "Start time")
+            }
+            HStack {
+                Button("Cancel") { addedStart = nil }
+                Spacer()
+                Button("Save") {
+                    WorkHistoryStore.shared.addStart(start, for: taskID)
+                    addedStart = nil
+                    selectedID = "work:\(taskID):added"
+                }.buttonStyle(.borderedProminent).accessibilityIdentifier("edge-calendar-save-start")
+            }.controlSize(.small)
+        } else {
+            Button("Add start time") {
+                let minutes = (finished.addingTimeInterval(-30 * 60).timeIntervalSinceReferenceDate / 300).rounded(.down) * 300
+                addedStart = max(calendar.startOfDay(for: finished), Date(timeIntervalSinceReferenceDate: minutes))
+            }
+            .controlSize(.small).help("Shows when you started. It doesn't add focus time.")
+            .accessibilityIdentifier("edge-calendar-add-start")
+        }
+    }
+
+    private func startButton(_ entry: EdgeCalendarEntry) -> some View {
+        Button { onStart(entry) } label: { Label("Start", systemImage: "play.fill").frame(maxWidth: .infinity) }
+            .buttonStyle(.borderedProminent).controlSize(.small)
+            .accessibilityIdentifier("edge-calendar-start")
+    }
+
+    /// Date, start and length. A change previews on the timeline and waits for Save.
+    @ViewBuilder private func editor(_ entry: EdgeCalendarEntry) -> some View {
+        let original = DateInterval(start: entry.start, end: entry.end)
+        let value = draft?.interval ?? original
+        let problem = draft.flatMap { EdgeCalendarEditRules.problem($0.interval, original: original, minimum: entry.minimumMinutes,
+                                                                     maximum: entry.maximumMinutes, now: presentation.now) }
+        let isCurrent = original.start <= presentation.now && original.end > presentation.now
+        if entry.status == .missed, draft == nil, case .planned(_, let blockID) = entry.source { quickMove(blockID) }
+        VStack(spacing: 2) {
+            field("Date") {
+                CompactHoverDateWheel(date: Binding(get: { value.start }, set: { day in
+                    let offset = value.start.timeIntervalSince(calendar.startOfDay(for: value.start))
+                    updateDraft(entry, DateInterval(start: calendar.startOfDay(for: day).addingTimeInterval(offset), duration: value.duration))
+                }), minimumDate: presentation.now, compactWidth: 92, accessibilityLabel: "Date",
+                    compactTitle: value.start.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()), panelAlignment: .bottom)
+            }
+            field("Start") {
+                CompactHoverTimeWheel(date: Binding(get: { value.start }, set: {
+                    updateDraft(entry, DateInterval(start: $0, duration: value.duration))
+                }), compactWidth: 92, minuteStep: 15, panelAlignment: .bottom, accessibilityLabel: "Start")
+            }
+            field("Length") {
+                let minutes = Int((value.duration / 60).rounded())
+                let options = Set(EdgeCalendarEditRules.lengthOptions(minimum: entry.minimumMinutes, maximum: entry.maximumMinutes) + [minutes]).sorted()
+                CompactHoverWheelPicker(selection: Binding(get: { minutes }, set: { length in
+                    // A session that has started keeps its start.
+                    updateDraft(entry, DateInterval(start: value.start, duration: TimeInterval(length * 60)))
+                }), options: options.map { HoverWheelOption(value: $0, title: HoverWheelRules.durationTitle(minutes: $0)) },
+                    compactWidth: 92, accessibilityLabel: "Length", panelAlignment: .bottom)
             }
         }
-        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial)
-        .overlay(alignment: .top) { Divider() }
+        .font(.system(size: 10.5))
+        if let problem {
+            Text(problem).font(.system(size: 10)).foregroundColor(EdgeCalendarFormat.replan(colorScheme))
+                .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("edge-calendar-edit-problem")
+        } else if draft != nil, let deadline = entry.deadline, deadline > presentation.now, value.end > deadline {
+            Text("After its deadline, \(EdgeDeadlineRules.deadlineLabel(deadline))").font(.system(size: 10))
+                .foregroundColor(EdgeCalendarFormat.replan(colorScheme)).fixedSize(horizontal: false, vertical: true)
+        }
+        HStack(spacing: 6) {
+            if let draft {
+                Button("Cancel") { discardDraft() }.accessibilityIdentifier("edge-calendar-cancel-edit")
+                Spacer()
+                Button("Save") {
+                    if save(entry, from: original, to: draft.interval) { self.draft = nil; selectedID = nil }
+                }
+                .buttonStyle(.borderedProminent).disabled(problem != nil || planning.checkingTaskID != nil)
+                .accessibilityIdentifier("edge-calendar-save-edit")
+            } else {
+                if case .planned(_, let blockID) = entry.source {
+                    Button("Remove from plan") {
+                        guard let block = planning.coordinator.session(id: blockID) else { return }
+                        planning.remove(block)
+                        selectedID = nil
+                    }
+                    .foregroundColor(.primaryRed).help("Keeps the task and its deadline")
+                    .accessibilityIdentifier("edge-calendar-remove")
+                }
+                Spacer()
+                if entry.canStart, entry.status != .missed, calendar.isDate(entry.start, inSameDayAs: presentation.now) {
+                    Button { onStart(entry) } label: { Label("Start", systemImage: "play.fill") }
+                        .buttonStyle(.borderedProminent).accessibilityIdentifier("edge-calendar-start")
+                }
+            }
+        }
+        .controlSize(.small)
+        .help(isCurrent ? "This session has started, so its start can't move earlier." : "")
     }
+
+    private func field<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack {
+            Text(label).foregroundColor(.secondary)
+            Spacer(minLength: 6)
+            content()
+        }.frame(minHeight: 26)
+    }
+
+    /// For a missed session: its next free time, using Later's rules. It moves this session, not a copy.
+    @ViewBuilder private func quickMove(_ blockID: String) -> some View {
+        if let block = planning.coordinator.session(id: blockID) {
+            let found = planning.freeTime(moving: block)
+            switch found.suggestion {
+            case .time(let slot, let isPartial, let detail):
+                Button {
+                    guard let request = found.request else { return }
+                    Task {
+                        if await planning.schedule(slot, for: request, isSuggested: true) {
+                            selectedID = nil
+                            presentation.calendarDay = calendar.startOfDay(for: slot.start)
+                        }
+                    }
+                } label: {
+                    Text("Move to \(EdgeDeadlineRules.sessionTime(slot.start, now: presentation.now))" +
+                         (isPartial ? " · \(Int(slot.duration / 60)) min" : ""))
+                        .monospacedDigit().lineLimit(1).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent).controlSize(.small)
+                .disabled(planning.checkingTaskID != nil)
+                .help("Moves this session to \(LaterText.day(slot.start, now: presentation.now)), \(LaterText.range(slot))" + (detail.map { ". \($0)" } ?? ""))
+                .accessibilityIdentifier("edge-calendar-move-free")
+            case .checking:
+                Text("Checking your calendar…").font(.system(size: 10)).foregroundColor(.secondary)
+            case .unavailable(let reason):
+                Text("\(reason) You can still choose a time.").font(.system(size: 10)).foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("edge-calendar-no-free-time")
+            }
+        }
+    }
+
+    private func groupTitle(_ group: [EdgeCalendarEntry]) -> String {
+        group.allSatisfy(\.isDone) ? "\(group.count) tasks done" : "\(group.count) overlapping items"
+    }
+
+    // MARK: Keys and swipes
 
     private func cancelSwipe() { generation = UUID(); sliding = false; offset = 0 }
     private func handleMove(_ direction: MoveCommandDirection) {
-        guard selected == nil, selectedGroup.isEmpty else { return }
+        guard selected == nil, selectedGroup.isEmpty, dragging.drag == nil else { return }
         switch direction {
         case .left: navigate(-1)
         case .right: navigate(1)
@@ -299,13 +681,14 @@ struct EdgeCalendarDayView: View {
         }
     }
     private func handleEscape() {
-        if selectedID != nil { selectedID = nil }
+        if dragging.drag != nil { dragging.cancel() }
+        else if selectedID != nil { closeDetails() }
         else if !groupIDs.isEmpty { groupIDs = [] }
         else { onClose() }
     }
     private func navigate(_ direction: Int) { cancelSwipe(); presentation.moveCalendarDay(direction) }
     private func move(_ direction: Int, width: CGFloat) {
-        guard !sliding, selected == nil, selectedGroup.isEmpty else { return }
+        guard !sliding, selected == nil, selectedGroup.isEmpty, dragging.drag == nil else { return }
         guard !reduceMotion else { navigate(direction); return }
         sliding = true
         let request = UUID(); generation = request
@@ -318,12 +701,152 @@ struct EdgeCalendarDayView: View {
     }
 }
 
+enum EdgeCalendarFormat {
+    static func duration(_ seconds: TimeInterval) -> String {
+        let minutes = Int((seconds / 60).rounded())
+        guard minutes >= 60 else { return "\(minutes) min" }
+        return minutes % 60 == 0 ? "\(minutes / 60)h" : "\(minutes / 60)h \(minutes % 60)m"
+    }
+    static func range(_ entry: EdgeCalendarEntry) -> String {
+        LaterText.range(DateInterval(start: entry.start, end: max(entry.start, entry.end)))
+    }
+    static func replan(_ scheme: ColorScheme) -> Color { Color(hex: scheme == .dark ? "#F2BD69" : "#835000") }
+}
+
+/// A check in the task's color, dark enough to read against its fill.
+struct EdgeCalendarCheck: View {
+    let colorHex: String
+    var size: CGFloat = 14
+    @Environment(\.colorScheme) private var colorScheme
+    var body: some View {
+        ZStack {
+            Circle().fill(Color(hex: colorHex))
+            Circle().fill(colorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.18))
+            Image(systemName: "checkmark").font(.system(size: size * 0.5, weight: .bold))
+                .foregroundColor(colorScheme == .dark ? .black : .white)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// How one item looks on the timeline. Work is filled; plans are lighter; a finish without the timer is an outline.
+struct EdgeCalendarBlock: View {
+    let entry: EdgeCalendarEntry
+    let height: CGFloat
+    let now: Date
+    var wide = true
+    var moving = false
+    var note: String?
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var color: Color { Color(hex: entry.colorHex) }
+    private var workOpacity: Double { colorScheme == .dark ? 0.38 : 0.27 }
+    private var isWorkFill: Bool {
+        switch entry.status { case .worked, .done: return entry.isWork; default: return false }
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            if case .live = entry.status {
+                // Work so far is filled to now. The rest of the planned time is only outlined.
+                Rectangle().fill(color.opacity(workOpacity))
+                    .frame(height: max(0, min(height, CGFloat(min(now, entry.end).timeIntervalSince(entry.start) / 3600) * 56)))
+                    .overlay(alignment: .leading) { Rectangle().fill(color).frame(width: 3) }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 3) {
+                    if entry.isDeadline {
+                        Image(systemName: entry.status == .done ? "checkmark" : "diamond")
+                            .font(.system(size: 7, weight: entry.status == .done ? .bold : .regular))
+                    }
+                    Text(entry.title).font(.system(size: 11)).lineLimit(1)
+                    Spacer(minLength: 0)
+                    if let short { Text(short).font(.system(size: 8)).monospacedDigit().foregroundColor(.secondary).lineLimit(1).layoutPriority(-1) }
+                    if entry.isDone && !entry.isDeadline { EdgeCalendarCheck(colorHex: entry.colorHex) }
+                }
+                if showsSubtitle { subtitle.font(.system(size: 8)).monospacedDigit().lineLimit(wide ? 1 : 2) }
+                if let note, height >= 54 { Text(note).font(.system(size: 8)).foregroundColor(.primary).lineLimit(1) }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 6).padding(.vertical, entry.status == .finished ? 4 : 5)
+        }
+        .frame(height: height, alignment: .topLeading)
+        .background(fill)
+        .overlay(alignment: .leading) { bar }
+        .overlay(border)
+        .clipShape(RoundedRectangle(cornerRadius: 3))
+        .shadow(color: moving ? .black.opacity(0.2) : .clear, radius: 8, y: 4)
+    }
+
+    private var showsSubtitle: Bool { !entry.isDeadline && entry.status != .finished && height >= 42 }
+
+    /// Short blocks put their time beside the title.
+    private var short: String? {
+        guard !showsSubtitle, wide || moving else { return nil }
+        switch entry.status {
+        case .finished: return entry.completedAt.map { "Done \(LaterText.time($0))" }
+        case .missed: return "Needs replan"
+        default: return entry.isDeadline ? nil : EdgeCalendarFormat.range(entry)
+        }
+    }
+
+    @ViewBuilder private var subtitle: some View {
+        let time = EdgeCalendarFormat.range(entry)
+        switch entry.status {
+        case .missed:
+            (Text("Needs replan").fontWeight(.semibold).foregroundColor(EdgeCalendarFormat.replan(colorScheme))
+             + Text(" · \(time)").foregroundColor(.secondary))
+        case .done:
+            (Text("Done").fontWeight(.semibold) + Text(" · \(time)")).foregroundColor(.primary.opacity(0.82))
+        case .worked:
+            Text("Worked · \(time)").foregroundColor(.primary.opacity(0.82))
+        case .live(let running):
+            Text(running ? "In progress since \(LaterText.time(entry.start))" : "Paused · \(LaterText.range(entry.runs.last ?? DateInterval(start: entry.start, end: entry.end)))")
+                .foregroundColor(.primary.opacity(0.82))
+        default:
+            Text(time).foregroundColor(moving ? .primary : .secondary)
+        }
+    }
+
+    @ViewBuilder private var fill: some View {
+        switch entry.status {
+        case .finished: Color.clear
+        case .live: color.opacity(0.05)
+        default:
+            if moving { color.opacity(0.24) }
+            else { color.opacity(isWorkFill ? workOpacity : entry.isDeadline ? 0.05 : 0.14) }
+        }
+    }
+
+    @ViewBuilder private var bar: some View {
+        if !entry.isDeadline, entry.status != .finished {
+            Rectangle().fill(isWorkFill || moving ? color : color.opacity(0.7)).frame(width: isWorkFill ? 3 : 2)
+        }
+    }
+
+    @ViewBuilder private var border: some View {
+        if moving {
+            RoundedRectangle(cornerRadius: 3).stroke(EdgePlanningStyle.accent(colorScheme), lineWidth: 1)
+        } else if entry.status == .finished {
+            RoundedRectangle(cornerRadius: 3).stroke(color.opacity(0.7), lineWidth: 0.75)
+        } else {
+            RoundedRectangle(cornerRadius: 3).stroke(color.opacity(isWorkFill ? 0.55 : 0.4),
+                style: StrokeStyle(lineWidth: 0.5, dash: entry.isDeadline ? [3, 2] : []))
+        }
+    }
+}
+
 @MainActor
 private struct EdgeCalendarTimeline: View {
     let page: EdgeCalendarPage
     let now: Date
+    /// The block being moved. Its old place is outlined, so nothing else moves.
+    var ghostID: String?
     let onSelect: (EdgeCalendarEntry) -> Void
     let onGroup: ([EdgeCalendarEntry]) -> Void
+    var onArm: (EdgeCalendarEntry, EdgeCalendarDragController.Mode) -> Void = { _, _ in }
+    var consumesClick: () -> Bool = { false }
     private let hourHeight: CGFloat = 56
     private var calendar: Calendar { .autoupdatingCurrent }
 
@@ -349,40 +872,23 @@ private struct EdgeCalendarTimeline: View {
                     let available = max(1, geometry.size.width - 45)
                     let width = available / CGFloat(column.1)
                     let y = max(0, CGFloat(entry.start.timeIntervalSince(day) / 3600) * hourHeight)
-                    let end = min(CGFloat(hours) * hourHeight, CGFloat(entry.end.timeIntervalSince(day) / 3600) * hourHeight)
-                    Button { onSelect(entry) } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 3) {
-                                if entry.isDeadline { Image(systemName: "diamond").font(.system(size: 7)) }
-                                Text(entry.title).font(.system(size: 11)).lineLimit(1)
-                                Spacer(minLength: 0)
-                            }
-                            if !entry.isDeadline && end - y >= 42 {
-                                Text("\(entry.start.formatted(date: .omitted, time: .shortened)) – \(entry.end.formatted(date: .omitted, time: .shortened))")
-                                    .font(.system(size: 8)).foregroundColor(.secondary).lineLimit(1)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 6).padding(.vertical, 5)
-                        .frame(width: max(1, width - 3), height: entry.isDeadline ? 26 : max(26, end - y - 2), alignment: .topLeading)
-                        .background(Color(hex: entry.colorHex).opacity(entry.isDeadline ? 0.05 : 0.14))
-                        .overlay(alignment: .leading) {
-                            if !entry.isDeadline { Rectangle().fill(Color(hex: entry.colorHex).opacity(0.7)).frame(width: 2) }
-                        }
-                        .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color(hex: entry.colorHex).opacity(0.4), style: StrokeStyle(lineWidth: 0.5, dash: entry.isDeadline ? [3, 2] : [])))
-                        .clipShape(RoundedRectangle(cornerRadius: 3)).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain).help("\(entry.kind): \(entry.title)")
-                    .accessibilityLabel("\(entry.kind), \(entry.title), \(entry.start.formatted(date: .omitted, time: .shortened))")
-                    .accessibilityIdentifier("edge-calendar-item-\(entry.id)")
-                    .offset(x: 37 + CGFloat(column.0) * width, y: min(CGFloat(hours) * hourHeight - 26, y) + 5)
+                    let end = min(CGFloat(hours) * hourHeight, CGFloat(max(entry.end, entry.plannedEnd ?? entry.end).timeIntervalSince(day) / 3600) * hourHeight)
+                    let height = entry.isDeadline || entry.status == .finished ? 26 : max(26, end - y - 2)
+                    item(entry, width: max(1, width - 3), height: height, wide: column.1 == 1)
+                        .offset(x: 37 + CGFloat(column.0) * width, y: min(CGFloat(hours) * hourHeight - 26, y) + 5)
+                        .zIndex(entry.status == .live(running: true) || entry.status == .live(running: false) ? 4 : 1)
                 }
                 ForEach(dense, id: \.first!.id) { group in
                     let first = group[0]
                     let y = max(0, CGFloat(first.start.timeIntervalSince(day) / 3600) * hourHeight)
+                    let done = group.filter(\.isDone).count
                     Button { onGroup(group) } label: {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("\(group.count) overlapping items").font(.system(size: 11))
+                            HStack(spacing: 4) {
+                                if done == group.count { EdgeCalendarCheck(colorHex: first.colorHex) }
+                                Text(done == group.count ? "\(done) tasks done"
+                                     : "\(group.count) overlapping items" + (done > 0 ? " · \(done) done" : "")).font(.system(size: 11))
+                            }
                             Text(group.map(\.title).joined(separator: " · ")).font(.system(size: 9)).foregroundColor(.secondary).lineLimit(1)
                         }
                         .padding(6).frame(width: max(1, geometry.size.width - 45), alignment: .leading)
@@ -397,10 +903,80 @@ private struct EdgeCalendarTimeline: View {
                         Circle().fill(Color.red.opacity(0.85)).frame(width: 4, height: 4)
                         Rectangle().fill(Color.red.opacity(0.65)).frame(height: 0.5)
                     }.padding(.leading, 33).offset(y: CGFloat(now.timeIntervalSince(day) / 3600) * hourHeight + 5)
-                        .allowsHitTesting(false).accessibilityHidden(true)
+                        .allowsHitTesting(false).accessibilityHidden(true).zIndex(3)
                 }
             }
         }
         .frame(height: CGFloat(hours) * hourHeight + 20)
+    }
+
+    @ViewBuilder private func item(_ entry: EdgeCalendarEntry, width: CGFloat, height: CGFloat, wide: Bool) -> some View {
+        if entry.id == ghostID {
+            RoundedRectangle(cornerRadius: 3)
+                .stroke(Color(hex: entry.colorHex).opacity(0.75), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                .opacity(0.6)
+                .frame(width: width, height: height)
+                .accessibilityHidden(true)
+        } else {
+            Button { if !consumesClick() { onSelect(entry) } } label: {
+                EdgeCalendarBlock(entry: entry, height: height, now: now, wide: wide)
+                    .frame(width: width, height: height, alignment: .topLeading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(help(entry))
+            .accessibilityLabel(accessibilityLabel(entry))
+            .accessibilityHint(entry.editable ? "Opens the time to change it. You can also drag it." : "")
+            .accessibilityAction(named: "Edit time") { if entry.editable { onSelect(entry) } }
+            .accessibilityIdentifier("edge-calendar-item-\(entry.id)")
+            .modifier(EdgeCalendarDragHandles(entry: entry, now: now, onArm: onArm))
+        }
+    }
+
+    private func help(_ entry: EdgeCalendarEntry) -> String {
+        let label = "\(entry.kind): \(entry.title)"
+        guard entry.editable else { return label }
+        return label + (entry.status == .missed ? "\nDrag to move · Click for its next free time" : "\nDrag to move · Drag an edge to change its length · Click to edit")
+    }
+
+    private func accessibilityLabel(_ entry: EdgeCalendarEntry) -> String {
+        let time: String
+        switch entry.status {
+        case .finished: time = entry.completedAt.map(LaterText.time) ?? ""
+        case .live(true): time = "since \(LaterText.time(entry.start))"
+        default: time = entry.isDeadline ? LaterText.time(entry.start) : EdgeCalendarFormat.range(entry)
+        }
+        return "\(entry.kind), \(entry.title), \(time)"
+    }
+}
+
+/// Pressing a planned block starts a possible move. Its top and bottom edges change its length.
+private struct EdgeCalendarDragHandles: ViewModifier {
+    let entry: EdgeCalendarEntry
+    let now: Date
+    let onArm: (EdgeCalendarEntry, EdgeCalendarDragController.Mode) -> Void
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        if entry.editable {
+            content
+                .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in onArm(entry, .move) })
+                .overlay(alignment: .top) {
+                    // A start that has passed can't change, and a missed session keeps its length.
+                    if entry.status != .missed, entry.start > now { edge(.top) }
+                }
+                .overlay(alignment: .bottom) { if entry.status != .missed { edge(.bottom) } }
+                .onHover { hovering = $0 }
+        } else {
+            content
+        }
+    }
+
+    private func edge(_ mode: EdgeCalendarDragController.Mode) -> some View {
+        Capsule().fill(Color.primary.opacity(hovering ? 0.5 : 0)).frame(width: 22, height: 2)
+            .frame(maxWidth: .infinity).frame(height: 7).contentShape(Rectangle())
+            .onHover { if $0 { NSCursor.resizeUpDown.set() } else { NSCursor.arrow.set() } }
+            .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in onArm(entry, mode) })
+            .accessibilityHidden(true)
     }
 }
