@@ -50,7 +50,7 @@ button.half:hover .hit{background:var(--inset)}.half[aria-expanded=true] .hit{ba
 .half:focus-visible{outline:0}.half:focus-visible .hit{outline:2px solid var(--blue);outline-offset:1px}
 
 /* The add-task window */
-.add{width:360px;max-width:100%;padding:12px;border:.5px solid var(--rule);border-radius:12px;background:var(--panel);box-shadow:var(--shadow);display:grid;gap:10px;font-size:12px;transform-origin:calc(100% - 28px) 100%;animation:open .16s ease-out}
+.add{width:372px;max-width:100%;padding:12px;border:.5px solid var(--rule);border-radius:12px;background:var(--panel);box-shadow:var(--shadow);display:grid;gap:10px;font-size:12px;transform-origin:calc(100% - 28px) 100%;animation:open .16s ease-out}
 @keyframes open{from{opacity:0;transform:scale(.96)}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 .title{width:100%;height:32px;border:0;border-bottom:1px solid var(--rule);background:none;padding:0 2px;font-size:16px;outline:0}
@@ -63,11 +63,18 @@ button.half:hover .hit{background:var(--inset)}.half[aria-expanded=true] .hit{ba
 .axes{display:flex;justify-content:space-between;width:180px;margin-top:3px;font-size:10px;color:var(--muted)}
 .fields{display:grid;align-content:space-between;min-width:0}
 .field{display:flex;align-items:center;justify-content:space-between;gap:2px;height:28px;color:var(--muted)}
-.wheel{display:flex;align-items:center;border:1px solid transparent;border-radius:6px;color:var(--text);height:26px;white-space:nowrap}
-.wheel:hover,.wheel:focus-within{border-color:var(--rule);background:var(--surface)}
-.wheel button{border:0;background:none;padding:0;height:24px}.wheel .step{width:18px;color:var(--blue);opacity:0}.wheel:hover .step,.wheel:focus-within .step{opacity:1}
-.wheel .value{min-width:42px;padding:0 2px;text-align:right;cursor:ns-resize;font-variant-numeric:tabular-nums}
-.wheel input{width:76px;height:22px;border:0;background:none;text-align:center;font-size:11px;outline:0}.wheel input:invalid{color:var(--red)}
+/* Matches HoverWheelField: 28 px field, a 0.3 s hover opens an 88 px wheel over it, 26 px rows. */
+.wheel{position:relative;flex:none;width:92px;height:28px;border:1px solid var(--rule);border-radius:6px;background:color-mix(in srgb,var(--muted) 10%,transparent);color:var(--text)}
+.wheel.bad{border-color:var(--red)}
+.wheel .value{width:100%;height:100%;border:0;background:none;padding:0 4px;display:flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.wheel .chev{font-size:8px;color:var(--muted);opacity:0}.wheel:hover .chev,.wheel.open .chev,.wheel:focus-within .chev{opacity:1}
+.wheel input{width:100%;height:100%;border:0;background:none;text-align:center;font-size:11px;outline:0}
+.drum{position:absolute;right:-4px;top:50%;z-index:20;width:108px;height:88px;margin-top:-44px;border:1px solid var(--rule);border-radius:9px;background:var(--surface);box-shadow:0 4px 16px rgba(0,0,0,.24);overflow:hidden;cursor:ns-resize;animation:fade .12s ease-out}
+@keyframes fade{from{opacity:0}}
+.drum::before{content:"";position:absolute;left:5px;right:5px;top:30px;height:28px;border-radius:5px;background:color-mix(in srgb,var(--muted) 13%,transparent)}
+.drum div{position:relative;height:26px;line-height:26px;text-align:center;font:600 15px/26px ui-rounded,-apple-system,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
+.drum div:nth-child(1),.drum div:nth-child(5){opacity:.3;margin-top:0}.drum div:nth-child(2),.drum div:nth-child(4){opacity:.55}
+.drum div:first-child{margin-top:-21px}
 .state{min-height:17px;font-size:11px;color:var(--muted)}.state.bad{color:var(--red)}
 .foot{display:flex;align-items:center;gap:8px;border-top:.5px solid var(--rule);padding-top:10px}
 .list{display:flex;align-items:center;gap:6px;min-width:0;margin-right:auto}.list i{flex:none;width:8px;height:8px;border-radius:50%}
@@ -78,7 +85,8 @@ button.half:hover .hit{background:var(--inset)}.half[aria-expanded=true] .hit{ba
 .toast div{min-width:0}.toast b{display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.toast small{color:var(--muted);font-size:11px}.toast .plain{color:var(--blue);flex:none}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 @media (max-width:780px){.layout{grid-template-columns:minmax(0,1fr)}.dock{right:12px;bottom:12px}.doc{right:24px}}
-@media (max-width:380px){.body{grid-template-columns:1fr}.fields{gap:2px}}
+/* Stack the fields under the map when the window is too narrow for both. */
+.add{container-type:inline-size}@container (max-width:340px){.body{grid-template-columns:1fr}.fields{gap:2px}}
 </style>
 
 <div class="page">
@@ -119,7 +127,7 @@ button.half:hover .hit{background:var(--inset)}.half[aria-expanded=true] .hit{ba
       <section><h2>Try it</h2><ul>
         <li><b>Quick add:</b> click +, type a name and press Return.</li>
         <li><b>Set the priority:</b> click the map. Due follows its urgency until you change the date.</li>
-        <li><b>Change a value:</b> scroll over it, use − and +, or click it to type.</li>
+        <li><b>Change a value:</b> hover over it to show the wheel, then scroll. Click to type an exact value.</li>
         <li><b>Close:</b> press Escape, or click + or anywhere outside. A dot on + means a draft is waiting.</li>
       </ul></section>
       <section class="added"><h2>Added in this demo</h2><ul id="added"></ul></section>
@@ -137,7 +145,8 @@ const LISTS = [['Personal', '#2f7de1'], ['School', '#c23b38'], ['Work', '#8a5cd1
 const TODAY = new Date(2026, 11, 1), DAY = 864e5;
 const dayDate = n => new Date(2026, 11, 1 + n);
 const fmtDay = n => n === null ? 'None' : n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : dayDate(n).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
-const fmtMin = m => m < 60 ? m + ' min' : Math.floor(m / 60) + ' hr' + (m % 60 ? ' ' + m % 60 + ' min' : '');
+// Same wording as HoverWheelRules.durationTitle.
+const fmtMin = m => m < 60 ? m + ' min' : m % 60 ? Math.floor(m / 60) + 'h ' + m % 60 + 'm' : m === 60 ? '1 hour' : m / 60 + ' hours';
 // Same cutoffs as DueDateEditorRules.defaultDueDate and PriorityAssessment.summary.
 const suggestDue = u => u >= .85 ? 0 : u >= .6 ? 1 : u >= 1 / 3 ? 3 : 7;
 const summary = p => (p.x < 1 / 3 ? 'Small impact' : p.x < 2 / 3 ? 'Meaningful value' : 'Very important') + ', ' +
@@ -169,8 +178,7 @@ const FIELDS = {
     set(t) { const n = +t; if (!t || n < 1 || n > 10 || n % 1) return false; draft.difficulty = n; return true; } }
 };
 
-$('#fields').innerHTML = Object.entries(FIELDS).map(([k, f]) => `<div class="field"><span>${f.label}</span><span class="wheel" data-field="${k}">
-  <button type="button" class="step" data-step="-1" tabindex="-1" aria-label="Decrease ${f.label}">−</button><button type="button" class="value"></button><button type="button" class="step" data-step="1" tabindex="-1" aria-label="Increase ${f.label}">+</button></span></div>`).join('');
+$('#fields').innerHTML = Object.entries(FIELDS).map(([k, f]) => `<div class="field"><span>${f.label}</span><span class="wheel" data-field="${k}"><button type="button" class="value" title="Hover and scroll to adjust. Click to enter an exact value."><span></span><span class="chev" aria-hidden="true">⌃⌄</span></button></span></div>`).join('');
 $('#list').innerHTML = LISTS.map(l => `<option>${l[0]}</option>`).join('');
 $('#dash .hit').innerHTML = ICON.dash; $('#plus .hit').innerHTML = ICON.plus + '<span class="dot" hidden></span>';
 
@@ -200,7 +208,10 @@ function render() {
   for (const [k, f] of Object.entries(FIELDS)) {
     if (editing === k) continue;
     const b = $(`[data-field=${k}] .value`);
-    b.textContent = f.text(); b.setAttribute('aria-label', `${f.label}: ${f.text()}. Use the up and down arrow keys, or press Return to type a value.`);
+    b.firstChild.textContent = f.text(); b.setAttribute('aria-label', `${f.label}: ${f.text()}. Use the up and down arrow keys, or press Return to type a value.`);
+    const drum = $(`[data-field=${k}] .drum`);
+    // Change the rows' text in place. Replacing the rows under the pointer would lose track of the hover.
+    if (drum) [...drum.children].forEach((row, i) => { row.textContent = peek(k, i - 2); });
   }
   $('#state').className = 'state' + (error ? ' bad' : '');
   const note = error || (p ? summary(p) : 'Priority is optional. You can rate it in an hour.');
@@ -208,7 +219,7 @@ function render() {
   $('#list').value = draft.list; $('.list i').style.background = LISTS.find(l => l[0] === draft.list)[1];
   $('#clear').hidden = !hasDraft();
   $('#go').disabled = saving || !draft.title.trim(); $('#go').textContent = saving ? 'Adding…' : error ? 'Try again' : 'Add';
-  $('#add').querySelectorAll('input,select,.wheel button,#clear').forEach(e => e.disabled = saving);
+  $('#add').querySelectorAll('input,select,.wheel .value,#clear').forEach(e => e.disabled = saving);
   $('#added').innerHTML = '';
   if (!tasks.length) $('#added').innerHTML = '<li><small>Nothing yet</small></li>';
   for (const t of tasks) { const li = document.createElement('li'), s = document.createElement('small'); li.textContent = t.title; s.textContent = describe(t); li.append(s); $('#added').append(li); }
@@ -216,7 +227,7 @@ function render() {
 const describe = t => `${t.list} · ${t.due === null ? 'No due date' : 'Due ' + fmtDay(t.due)} · ${t.point ? 'Rated' : 'Rate in 1 hour'}`;
 
 function show() { open = true; hideToast(); render(); $('#title').focus(); }
-function hide(refocus) { finishEdit(); open = false; render(); if (refocus) $('#plus').focus(); }
+function hide(refocus) { finishEdit('leave'); Object.keys(FIELDS).forEach(closeDrum); open = false; render(); if (refocus) $('#plus').focus(); }
 function hideToast() { clearTimeout(toastTimer); $('#toast').hidden = true; }
 function startToastTimer() { clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, 8000); }
 function setPoint(x, y) {
@@ -226,7 +237,7 @@ function setPoint(x, y) {
   render();
 }
 function save() {
-  finishEdit();
+  if (!finishEdit()) return;
   if (saving || !draft.title.trim()) return;
   saving = true; error = ''; render();
   setTimeout(() => {
@@ -247,26 +258,34 @@ function undo() {
   // Never replace a newer draft.
   if (!hasDraft()) { draft = last; last = null; show(); } else { last = null; hideToast(); render(); }
 }
+// What the wheel would show n steps away, without changing the draft. Ends of the range show nothing.
+function peek(k, n) {
+  const saved = JSON.stringify(draft); let text = FIELDS[k].text(), prev = text;
+  for (let i = 0; i < Math.abs(n); i++) { FIELDS[k].step(Math.sign(n)); text = FIELDS[k].text(); if (text === prev) { text = ''; break; } prev = text; }
+  draft = JSON.parse(saved); return text;
+}
 function beginEdit(k) {
-  finishEdit(); editing = k;
+  finishEdit('leave'); closeDrum(k); editing = k;
   const f = FIELDS[k], w = $(`[data-field=${k}]`), input = document.createElement('input');
   input.type = f.type; input.value = f.exact(); input.setAttribute('aria-label', f.label);
   if (f.range) [input.min, input.max, input.step] = f.range; else input.min = '2026-12-01';
-  w.querySelector('.value').hidden = true; w.querySelectorAll('.step').forEach(b => b.hidden = true);
-  w.insertBefore(input, w.lastElementChild); input.focus(); if (f.range) input.select();
+  w.querySelector('.value').hidden = true;
+  w.append(input); input.focus(); if (f.range) input.select();
   input.addEventListener('keydown', e => {
     if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); if (finishEdit()) w.querySelector('.value').focus(); }
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finishEdit(true); w.querySelector('.value').focus(); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finishEdit('cancel'); w.querySelector('.value').focus(); }
   });
-  input.addEventListener('blur', () => { if (editing === k) finishEdit(); });
+  input.addEventListener('blur', () => { if (editing === k) finishEdit('leave'); });
 }
-function finishEdit(cancel) {
+// mode: undefined for Return, 'cancel' for Escape, 'leave' when focus or the window goes away.
+function finishEdit(mode) {
   if (!editing) return true;
   const k = editing, w = $(`[data-field=${k}]`), input = w.querySelector('input');
   const unchanged = input.value === String(FIELDS[k].exact());
-  if (!cancel && !unchanged) FIELDS[k].set(input.value); // An invalid value leaves the old one.
-  editing = null; input.remove();
-  w.querySelectorAll('button').forEach(b => b.hidden = false); render();
+  // As in the app, Return on an invalid value keeps the field open in red; leaving it cancels.
+  if (mode !== 'cancel' && !unchanged && !FIELDS[k].set(input.value) && mode !== 'leave') { w.classList.add('bad'); return false; }
+  w.classList.remove('bad'); editing = null; input.remove();
+  w.querySelector('.value').hidden = false; render();
   return true;
 }
 
@@ -305,15 +324,33 @@ map.onkeydown = e => {
   e.preventDefault(); const p = draft.point || { x: .5, y: .5 }; setPoint(p.x + d[0], p.y + d[1]);
 };
 
+const drums = {};
+function openDrum(k) {
+  const w = $(`[data-field=${k}]`);
+  if (editing === k || saving || w.querySelector('.drum')) return;
+  const d = document.createElement('div'); d.className = 'drum'; d.setAttribute('aria-hidden', 'true'); d.innerHTML = '<div></div>'.repeat(5);
+  w.append(d); w.classList.add('open'); render();
+  d.addEventListener('click', () => beginEdit(k)); // Clicking the wheel also types an exact value, as in the app.
+}
+function closeDrum(k) { const w = $(`[data-field=${k}]`); w.querySelector('.drum')?.remove(); w.classList.remove('open'); }
 document.querySelectorAll('.wheel').forEach(w => {
-  const k = w.dataset.field; let sum = 0;
+  const k = w.dataset.field; let sum = 0, at = 0;
   const step = d => { if (editing !== k && !saving) { FIELDS[k].step(d); render(); } };
+  const hover = on => {
+    clearTimeout(drums[k]);
+    drums[k] = on ? setTimeout(() => openDrum(k), 300) : setTimeout(() => closeDrum(k), 180);
+  };
+  w.addEventListener('mouseenter', () => hover(true));
+  w.addEventListener('mouseleave', () => { sum = 0; hover(false); });
   w.addEventListener('wheel', e => {
-    e.preventDefault(); sum += e.deltaY;
-    while (Math.abs(sum) >= 30) { step(sum < 0 ? 1 : -1); sum -= Math.sign(sum) * 30; }
+    if (editing === k) return;
+    e.preventDefault(); clearTimeout(drums[k]); openDrum(k);
+    if (e.timeStamp - at > 250) sum = 0; at = e.timeStamp;
+    // Scrolling down moves to later values, like HoverWheelPicker.
+    sum += e.deltaY;
+    while (Math.abs(sum) >= 26) { step(Math.sign(sum)); sum -= Math.sign(sum) * 26; }
   }, { passive: false });
-  w.addEventListener('mouseleave', () => { sum = 0; });
-  w.addEventListener('click', e => { const s = e.target.closest('.step'); if (s) step(+s.dataset.step); else if (e.target.closest('.value')) beginEdit(k); });
+  w.querySelector('.value').addEventListener('click', () => beginEdit(k));
   w.querySelector('.value').addEventListener('keydown', e => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); step(e.key === 'ArrowUp' ? 1 : -1); } });
 });
 

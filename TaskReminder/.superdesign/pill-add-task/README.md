@@ -20,7 +20,7 @@ It opens above the pill, ready to type. It replaces today's separate review for 
 |---|---|
 | Add quickly | Type a name and press Return. Everything else is optional. |
 | Set the priority | Click or drag on the map, or use the arrow keys. |
-| Change Due, Time or Difficulty | Scroll over the value, use − and +, or click it to type. |
+| Change Due, Time or Difficulty | Hover over a value for 0.3 seconds to show the app's wheel, then scroll. Scrolling down moves to later or larger values. Click to type an exact value. |
 | Choose the list | Use the menu at the bottom left. It starts on the default Apple Reminders list. |
 | Close | Press Escape, or click + or anywhere outside. The draft stays, with a dot on +. Clear removes it. |
 
@@ -28,6 +28,7 @@ It opens above the pill, ready to type. It replaces today's separate review for 
 - **Not rated:** the normal review opens in an hour, as if the user had clicked Skip for 1 Hour. It starts with the values entered here. The task has no due date unless the user picks one.
 - **After adding:** a message shows the list and due date for 8 seconds, or longer while the pointer or keyboard focus is on it. Undo removes the task and brings its details back, unless there's a newer draft. In that case, it only removes the task.
 - **If saving fails,** everything stays, and Add becomes Try again.
+- **Values:** these use the app's existing hover wheel. Hovering alone doesn't change anything. While typing an exact value, an invalid one turns the field red. Escape or clicking elsewhere keeps the old value. If the window is narrow, the fields move below the map.
 - **Timer:** it keeps running. Only one panel is open above the pill at a time, so opening the timer closes this window and keeps the draft.
 
 Timed reminders, long-term goals and Move to Small To-Dos stay in the review, so a task needs to be left unrated to get them there. Steps and notes stay in task details.
@@ -54,7 +55,7 @@ Timed reminders, long-term goals and Move to Small To-Dos stay in the review, so
 
 ## What this prototype leaves out
 
-It doesn't save between visits. Clicking the ring with three sessions doesn't open the session picker, and there are no full session details. It also leaves out timer alerts, reminders that appear while typing, missing access, multiple displays and Spaces. The − and + buttons stand in for the Mac app's wheel panel.
+It doesn't save between visits. Clicking the ring with three sessions doesn't open the session picker, and there are no full session details. It also leaves out timer alerts, reminders that appear while typing, missing access, multiple displays and Spaces. The wheel uses one column for every value. In the app, Time has separate hour and minute columns, and dragging works too.
 
 ## Checks
 

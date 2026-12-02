@@ -13,9 +13,9 @@ const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
     page.on('pageerror', e => errors.push(String(e)));
     page.on('request', r => { if (/^https?:/.test(r.url())) requests.push(r.url()); });
     const test = async (name, f) => { await page.goto(url); await f(); passed++; console.log('ok', name); };
-    const value = k => page.locator(`[data-field=${k}] .value`).innerText();
+    const value = k => page.locator(`[data-field=${k}] .value span:first-child`).innerText();
     const tap = async (x, y) => { const b = await page.locator('#map').boundingBox(); await page.mouse.click(b.x + b.width * x, b.y + b.height * (1 - y)); };
-    const scroll = async (k, dy) => { await page.hover(`[data-field=${k}] .value`); await page.mouse.wheel(0, dy); await page.waitForTimeout(60); };
+    const scroll = async (k, dy) => { await page.hover(`[data-field=${k}]`, { force: true }); await page.mouse.wheel(0, dy); await page.waitForTimeout(60); };
     const added = () => page.locator('#added').innerText();
     const shown = s => page.locator(s).isVisible();
 
@@ -26,6 +26,7 @@ const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
       assert.doesNotMatch(await page.locator('#pill').innerText(), /Dashboard/);
       const xs = async () => [(await page.locator('#dash').boundingBox()).x, (await page.locator('#plus').boundingBox()).x];
       const first = await xs(); assert.ok(first[0] < first[1]);
+      await page.click('#plus'); assert.equal(await page.locator('.body').evaluate(e => getComputedStyle(e).gridTemplateColumns.split(' ').length), 2); await page.keyboard.press('Escape');
       for (const s of ['strip', 'many', 'none']) { await page.click(`[data-scene=${s}]`); assert.deepEqual(await xs(), first); }
     });
     await test('quick add: click +, type, Return', async () => {
@@ -46,22 +47,31 @@ const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
       await page.click('#plus');
       for (const [u, d] of [[.95, 'Today'], [.7, 'Tomorrow'], [.45, 'Fri, Dec 4'], [.1, 'Tue, Dec 8']]) { await tap(.8, u); assert.equal(await value('due'), d); }
       assert.equal(await page.locator('#state').innerText(), 'Very important, can wait');
-      await scroll('due', -30); assert.equal(await value('due'), 'Wed, Dec 9');
+      await scroll('due', 30); assert.equal(await value('due'), 'Wed, Dec 9');
       await tap(.8, .95); assert.equal(await value('due'), 'Wed, Dec 9');
-      for (let i = 0; i < 12; i++) await scroll('due', 30);
+      for (let i = 0; i < 12; i++) await scroll('due', -30);
       assert.equal(await value('due'), 'Today');
     });
     await test('values change by scrolling, buttons, arrow keys and typing, but not hovering', async () => {
       await page.click('#plus');
-      await page.hover('[data-field=minutes] .value'); assert.equal(await value('minutes'), '30 min');
-      await scroll('minutes', -60); assert.equal(await value('minutes'), '40 min');
-      await page.click('[data-field=difficulty] [data-step="1"]'); assert.equal(await value('difficulty'), '6 / 10');
-      await page.focus('[data-field=difficulty] .value'); await page.keyboard.press('ArrowDown'); assert.equal(await value('difficulty'), '5 / 10');
+      await page.hover('[data-field=minutes] .value'); assert.ok(!await shown('.drum'));
+      await page.waitForTimeout(400); assert.equal(await value('minutes'), '30 min');
+      assert.deepEqual(await page.locator('[data-field=minutes] .drum div').allInnerTexts(), ['20 min', '25 min', '30 min', '35 min', '40 min']);
+      await page.mouse.wheel(0, 52); await page.waitForTimeout(60); assert.equal(await value('minutes'), '40 min');
+      assert.equal(await page.locator('[data-field=minutes] .drum div').nth(2).innerText(), '40 min');
+      await page.mouse.move(5, 5); await page.waitForTimeout(250); assert.ok(!await shown('.drum'));
+      await page.hover('[data-field=difficulty] .value'); await page.waitForTimeout(400);
+      for (let i = 0; i < 8; i++) await page.mouse.wheel(0, 26);
+      await page.waitForTimeout(60); assert.equal(await value('difficulty'), '10 / 10');
+      assert.deepEqual(await page.locator('[data-field=difficulty] .drum div').allInnerTexts(), ['8 / 10', '9 / 10', '10 / 10', '', '']);
+      await page.focus('[data-field=difficulty] .value'); await page.keyboard.press('ArrowDown'); assert.equal(await value('difficulty'), '9 / 10');
+      await page.mouse.move(5, 5); await page.waitForTimeout(250); assert.ok(!await shown('.drum'));
       const type = async (k, t) => { await page.click(`[data-field=${k}] .value`); await page.fill(`[data-field=${k}] input`, t); await page.keyboard.press('Enter'); };
-      await type('minutes', '90'); assert.equal(await value('minutes'), '1 hr 30 min');
-      await type('minutes', '7'); assert.equal(await value('minutes'), '1 hr 30 min');
+      await type('minutes', '90'); assert.equal(await value('minutes'), '1h 30m');
+      await type('minutes', '7'); assert.ok(await shown('.wheel.bad input')); await page.keyboard.press('Escape');
+      assert.equal(await value('minutes'), '1h 30m');
       await type('due', '2026-12-15'); assert.equal(await value('due'), 'Tue, Dec 15');
-      await type('due', '2026-11-01'); assert.equal(await value('due'), 'Tue, Dec 15');
+      await type('due', '2026-11-01'); await page.click('.title'); assert.equal(await value('due'), 'Tue, Dec 15');
       assert.match(await added(), /Nothing yet/);
       await page.click('[data-field=minutes] .value'); await page.keyboard.press('Escape');
       assert.ok(await shown('#add'));
@@ -78,7 +88,7 @@ const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
     await test('closing keeps the draft and Clear removes it', async () => {
       await page.click('#plus'); assert.ok(!await shown('#clear'));
       await page.keyboard.type('Half a thought'); await tap(.8, .7);
-      for (const close of [() => page.keyboard.press('Escape'), () => page.click('.doc'), () => page.click('#plus')]) {
+      for (const close of [() => page.keyboard.press('Escape'), () => page.click('.doc', { position: { x: 20, y: 60 } }), () => page.click('#plus')]) {
         await close(); assert.ok(!await shown('#add')); assert.ok(await shown('#plus .dot'));
         await page.click('#plus'); assert.equal(await page.inputValue('#title'), 'Half a thought'); assert.equal(await value('due'), 'Tomorrow');
       }
@@ -119,17 +129,19 @@ const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
           if (state === 'long') await page.evaluate(() => { draft.due = 22; draft.minutes = 475; draft.difficulty = 10; render(); });
           if (state === 'error') { await page.click('#fail'); await page.click('#go'); await page.waitForSelector('.state.bad'); }
           if (state === 'toast') { await page.click('#go'); await page.waitForSelector('#toast:visible'); }
+          if (state === 'long') { await page.hover('[data-field=minutes] .value'); await page.waitForTimeout(400); }
           await page.waitForTimeout(200);
           const bad = await page.evaluate(() => {
             const out = [], vis = e => e.getClientRects().length && getComputedStyle(e).opacity !== '0';
             if (document.documentElement.scrollWidth > innerWidth) out.push('page scrolls sideways');
             const desk = document.querySelector('.desk').getBoundingClientRect();
-            for (const e of document.querySelectorAll('.dock, .add, .pill > *, .wheel, .foot > *, .toast, .toast > *')) {
+            for (const e of document.querySelectorAll('.dock, .add, .pill > *, .wheel, .drum, .foot > *, .toast, .toast > *')) {
               if (!vis(e) || e.closest('.compare')) continue; const r = e.getBoundingClientRect();
               if (r.left < desk.left - 1 || r.right > desk.right + 1 || r.top < desk.top - 1 || r.bottom > desk.bottom + 1) out.push('outside desk ' + (e.id || e.className));
             }
-            for (const f of document.querySelectorAll('.field')) if (vis(f) && f.scrollWidth > f.clientWidth) out.push('field cut off ' + f.innerText);
-            for (const e of document.querySelectorAll('.state, .foot')) if (vis(e) && e.scrollWidth > e.clientWidth) out.push('cut off ' + e.className);
+            for (const f of document.querySelectorAll('.field')) if (vis(f) && !f.querySelector('.drum') && f.scrollWidth > f.clientWidth) out.push('field cut off ' + f.innerText);
+            for (const d of document.querySelectorAll('.drum div')) if (d.scrollWidth > d.clientWidth) out.push('wheel row cut off ' + d.textContent);
+            for (const e of document.querySelectorAll('.state, .foot, .wheel .value')) if (vis(e) && e.scrollWidth > e.clientWidth) out.push('cut off ' + e.className);
             const rgb = c => (c.match(/[\d.]+/g) || []).map(Number);
             const lum = c => rgb(c).slice(0, 3).map(v => (v /= 255) <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((a, v, i) => a + v * [.2126, .7152, .0722][i], 0);
             const bg = e => { for (; e; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor, v = rgb(c); if (v.length === 3 || v[3] > .5) return c; } return 'rgb(255,255,255)'; };
