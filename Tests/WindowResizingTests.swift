@@ -76,7 +76,7 @@ final class WindowResizingTests: XCTestCase {
 
         for width: CGFloat in [DashboardWindowLayout.minimumSize.width, 818, 900, 1100, 1491] {
             window.setContentSize(NSSize(width: width, height: 900))
-            for section in ["dashboard", "achievements", "settings"] {
+            for section in ["dashboard", "data", "settings"] {
                 try await press("dashboard-navigation-\(section)", in: window)
                 XCTAssertEqual(try XCTUnwrap(window.contentView?.subviews.first).frame.width, width)
                 try capture(window, "resize-\(section)-\(Int(width))")

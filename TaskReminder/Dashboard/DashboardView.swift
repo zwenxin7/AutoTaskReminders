@@ -12,7 +12,7 @@ enum DashboardSection: String, CaseIterable, Identifiable {
     var navigationTitle: String {
         switch self {
         case .main: return "Dashboard"
-        case .achievements: return "Achievements"
+        case .achievements: return "Data"
         case .settings: return "Settings"
         }
     }
@@ -1290,7 +1290,7 @@ private struct AchievementsDashboardView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.lg) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("YOUR ACHIEVEMENTS")
+                    Text("YOUR DATA")
                         .font(.system(size: 11, weight: .medium))
                         .tracking(1.7)
                         .foregroundColor(.primaryOrange)
