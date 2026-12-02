@@ -434,4 +434,91 @@ final class WorkspaceAppearanceTests: XCTestCase {
             }
         }
     }
+
+    func testFocusDayFoldReadsTimesUnfoldsAndFillsTheSpaceBesideTheChart() async throws {
+        let stack = CoreDataStack.shared
+        try await stack.prepare()
+        let context = stack.viewContext
+        let defaults = UserDefaults.standard, colorKey = "appleReminderListColors"
+        let savedColors = defaults.object(forKey: colorKey), savedLists = Array(ListThemeStore.shared.lists.values)
+        XCTAssertTrue(BehaviorAnalyticsStore.shared.fetchAllEvents().allSatisfy { $0.recordedFocusSeconds == nil },
+                      "This check needs an empty focus history.")
+        ListThemeStore.shared.receive([("fold-class", "ClassWork This Week", "#FF3B3F"), ("fold-school", "School", "#007AFF")].map {
+            ReminderListSnapshot(calendarIdentifier: $0.0, title: $0.1, colorHex: $0.2)
+        })
+        let calendar = Calendar.current, today = calendar.startOfDay(for: Date())
+        var records: [NSManagedObject] = []
+        defer {
+            records.forEach(context.delete)
+            try? context.save()
+            ListThemeStore.shared.receive(savedLists)
+            defaults.set(savedColors, forKey: colorKey)
+            AchievementStore.shared.refreshMetrics()
+        }
+        // Saved at the hour and minute given, with that much focus before it. Times are estimated from these.
+        for (daysAgo, hour, minute, focus, list) in [
+            (1, 10, 50, 100.0, "fold-school"), (1, 15, 5, 85, "fold-class"), (2, 10, 30, 40, "fold-school"),
+            (3, 11, 45, 65, "fold-class"), (3, 16, 0, 50, "fold-school"), (8, 10, 40, 60, "fold-school"),
+            (9, 11, 0, 75, "fold-class"), (9, 21, 30, 45, "fold-class"), (10, 10, 20, 50, "fold-school")
+        ] {
+            let day = try XCTUnwrap(calendar.date(byAdding: .day, value: -daysAgo, to: today))
+            let saved = try XCTUnwrap(calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day))
+            let object = NSEntityDescription.insertNewObject(forEntityName: "BehaviorEventEntity", into: context)
+            object.setValuesForKeys([
+                "id": UUID(), "typeRaw": "progress", "occurredAt": saved, "itemID": list + "-task", "itemKindRaw": "task",
+                "title": "Fold task", "sourceRaw": "app", "activeSeconds": focus * 60,
+                "reminderListIdentifier": list, "reminderListName": list == "fold-class" ? "ClassWork This Week" : "School"
+            ])
+            records.append(object)
+        }
+        try context.save()
+        // Timed work of its own, so runs saved by other checks don't show.
+        let suite = "focus-day-fold-\(UUID().uuidString)"
+        let work = WorkHistoryStore(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+
+        for scheme in [ColorScheme.light, .dark] {
+            let suffix = scheme == .dark ? "dark" : "light"
+            let window = await host(FocusDayFoldView(work: work).padding(16).background(Color(nsColor: .windowBackgroundColor)),
+                                    size: CGSize(width: 380, height: 640), scheme: scheme)
+            defer { window.close() }
+            let graph = try find("focus-day-graph", in: window)
+            let summary = try XCTUnwrap(graph.accessibilityLabel?())
+            XCTAssertTrue(summary.contains("6 days folded into one day"), summary)
+            XCTAssertTrue(summary.contains("Prime time"), summary)
+            XCTAssertTrue(elements(window).contains { ($0.accessibilityLabel?() ?? "").hasPrefix("Usual start") })
+            try await capture(window, name: "focus-day-folded-" + suffix)
+
+            // VoiceOver and the keyboard read any time of day.
+            XCTAssertTrue(graph.accessibilityPerformIncrement?() ?? false)
+            await settle()
+            let value = try XCTUnwrap(try find("focus-day-graph", in: window).accessibilityLabel?())
+            XCTAssertTrue(value.contains("focusing on") && value.contains("of 6 days"), value)
+            try await capture(window, name: "focus-day-reading-" + suffix)
+
+            let unfold = try XCTUnwrap(elements(window).first { $0.accessibilityLabel?() == "Unfold" })
+            _ = unfold.accessibilityPerformPress?()
+            await settle()
+            XCTAssertTrue(elements(window).contains { $0.accessibilityLabel?() == "Estimated" })
+            try await capture(window, name: "focus-day-unfolded-" + suffix)
+
+            let week = try XCTUnwrap(elements(window).first { $0.accessibilityLabel?() == "7 days" })
+            _ = week.accessibilityPerformPress?()
+            await settle()
+            XCTAssertTrue(try XCTUnwrap(try find("focus-day-graph", in: window).accessibilityLabel?()).contains("3 days folded"))
+        }
+
+        // On the Data page it sits beside the chart.
+        let health = AppHealthState.shared, storage = health.storage, reminders = health.reminders
+        defer { health.setStorage(storage); health.setReminders(reminders) }
+        health.setStorage(.ready(lastSuccess: Date())); health.setReminders(.ready(lastSuccess: Date()))
+        let page = await host(DashboardView(), size: CGSize(width: 1491, height: 900), scheme: .dark)
+        defer { page.close() }
+        XCTAssertTrue(try find("dashboard-navigation-data", in: page).accessibilityPerformPress?() ?? false)
+        await settle()
+        try await capture(page, name: "data-page-dark")
+        let fold = try XCTUnwrap(try find("focus-day-graph", in: page).accessibilityFrame?())
+        let chart = try XCTUnwrap(try find("achievement-focus-history-interval", in: page).accessibilityFrame?())
+        XCTAssertGreaterThan(fold.minX, chart.maxX)
+    }
 }

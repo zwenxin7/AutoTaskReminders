@@ -1211,7 +1211,9 @@ struct AchievementOverviewLayout: Layout {
         let awardsWidth = stacked ? width : (width - spacing) * 0.3
         let chart = subviews[0].sizeThatFits(ProposedViewSize(width: chartWidth, height: nil))
         let awards = subviews[1].sizeThatFits(ProposedViewSize(width: awardsWidth, height: nil))
-        return CGSize(width: width, height: stacked ? chart.height + spacing + awards.height : max(chart.height, awards.height))
+        // Beside the chart, the second card takes the chart's height unless it can't shrink that far.
+        let awardsMinimum = subviews[1].sizeThatFits(ProposedViewSize(width: awardsWidth, height: 0))
+        return CGSize(width: width, height: stacked ? chart.height + spacing + awards.height : max(chart.height, awardsMinimum.height))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
@@ -1225,8 +1227,9 @@ struct AchievementOverviewLayout: Layout {
         let origin = stacked
             ? CGPoint(x: bounds.minX, y: bounds.minY + chartHeight + spacing)
             : CGPoint(x: bounds.minX + chartWidth + spacing, y: bounds.minY)
+        // Beside the chart, the second card fills the row's height.
         subviews[1].place(at: origin, anchor: .topLeading,
-                          proposal: ProposedViewSize(width: awardsWidth, height: nil))
+                          proposal: ProposedViewSize(width: awardsWidth, height: stacked ? nil : bounds.height))
     }
 }
 
@@ -1270,19 +1273,10 @@ private struct AchievementsDashboardView: View {
         store.records.filter { $0.metric == .light }
     }
 
-    @ViewBuilder
     private var overview: some View {
-        if featuredRecords.isEmpty {
+        AchievementOverviewLayout {
             ListFocusReviewView()
-        } else {
-            AchievementOverviewLayout {
-                ListFocusReviewView()
-                VStack(spacing: 12) {
-                    ForEach(featuredRecords) { record in
-                        AchievementMilestoneCard(record: record, compact: true)
-                    }
-                }
-            }
+            FocusDayFoldView()
         }
     }
 
@@ -1329,11 +1323,15 @@ private struct AchievementsDashboardView: View {
                     .cornerRadius(12)
                 } else {
                     HStack(alignment: .top, spacing: Spacing.lg) {
-                        if !earlierRecords.isEmpty {
+                        if !featuredRecords.isEmpty || !earlierRecords.isEmpty {
                             VStack(alignment: .leading, spacing: Spacing.md) {
                                 Text("Milestones along the way")
                                     .font(.system(size: 15, weight: .medium))
                                 LazyVGrid(columns: columns, alignment: .leading, spacing: Spacing.md) {
+                                    // The highest of each kind leads, in its own color.
+                                    ForEach(featuredRecords) { record in
+                                        AchievementMilestoneCard(record: record, compact: true)
+                                    }
                                     ForEach(earlierRecords) { record in
                                         AchievementRecordCard(record: record)
                                     }
