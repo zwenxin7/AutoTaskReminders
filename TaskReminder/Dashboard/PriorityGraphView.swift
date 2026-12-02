@@ -39,7 +39,7 @@ struct PriorityGraphSection: View {
                 }
             }
             .padding(Spacing.md)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(WorkspaceSurface().clipShape(RoundedRectangle(cornerRadius: 12)))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5)
                 .allowsHitTesting(false))
@@ -197,7 +197,7 @@ private struct PriorityGraphPlot: View {
             Text("Urgency →")
                 .font(.system(size: 11, weight: .semibold)).foregroundColor(.textSecondary)
                 .fixedSize().rotationEffect(.degrees(-90))
-                .frame(width: 16, height: PriorityGraphRules.height)
+                .frame(width: 16, height: max(size.height, PriorityGraphRules.height))
                 .help("Further delay could have consequences")
             VStack(alignment: .leading, spacing: 4) {
                 plot(markers, hasUnrated: !unrated.isEmpty)
@@ -283,7 +283,7 @@ private struct PriorityGraphPlot: View {
             }
             .animation(animation(0.22), value: drafts)
         }
-        .frame(height: PriorityGraphRules.height)
+        .frame(minHeight: PriorityGraphRules.height, maxHeight: PriorityGraphRules.maximumHeight)
         .background(GeometryReader { proxy in
             Color.clear
                 .onAppear { size = proxy.size }

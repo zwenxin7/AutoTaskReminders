@@ -26,6 +26,8 @@ enum PriorityGraphQuadrant: String, CaseIterable {
 /// Dashboard's priority map. Its axes match PriorityMapView.
 enum PriorityGraphRules {
     static let height: CGFloat = 270
+    /// Beside Focus, the map grows up to this height to match it.
+    static let maximumHeight: CGFloat = 480
     /// Keeps markers fully visible at the edges without changing their saved positions.
     static let inset: CGFloat = 11
     /// Markers are never closer than this, so none covers another.

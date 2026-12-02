@@ -958,13 +958,14 @@ private struct MainDashboardView: View {
         ScrollViewReader { scroll in
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Spacing.lg) {
-                FocusSection(now: now)
+                DashboardPairLayout(spacing: Spacing.md) {
+                    FocusSection(now: now)
+                        .dashboardEntrance(order: 0, pop: false)
+                    PriorityGraphSection(now: now) { id in
+                        scroll.scrollTo(PriorityGraphSection.detailsID(id))
+                    }
                     .dashboardEntrance(order: 0, pop: false)
-
-                PriorityGraphSection(now: now) { id in
-                    scroll.scrollTo(PriorityGraphSection.detailsID(id))
                 }
-                .dashboardEntrance(order: 0, pop: false)
 
                 HStack(alignment: .top, spacing: Spacing.md) {
                     DashboardInformationCard(
@@ -1036,6 +1037,45 @@ private struct MainDashboardView: View {
         if offersPlan { FocusStore.shared.refreshHistory() }
         let hasNewPeriod = FocusStore.shared.refreshPlan()
         if offersPlan || hasNewPeriod { FocusStore.shared.offerPlan() }
+    }
+}
+
+/// Places Focus and the priority map side by side with equal heights when both have room.
+/// Otherwise they stack, and a section with nothing to show gives the other the full width.
+struct DashboardPairLayout: Layout {
+    static let minimumColumnWidth: CGFloat = 440
+    var spacing: CGFloat
+
+    static func isSideBySide(width: CGFloat, spacing: CGFloat) -> Bool {
+        width >= minimumColumnWidth * 2 + spacing
+    }
+
+    private func frames(_ subviews: Subviews, width: CGFloat) -> [CGRect] {
+        let column = (width - spacing) / 2
+        let shown = subviews.map { $0.sizeThatFits(ProposedViewSize(width: column, height: nil)).height > 0 }
+        if subviews.count == 2, shown.allSatisfy({ $0 }), Self.isSideBySide(width: width, spacing: spacing) {
+            let height = subviews.map { $0.sizeThatFits(ProposedViewSize(width: column, height: nil)).height }.max() ?? 0
+            return [CGRect(x: 0, y: 0, width: column, height: height),
+                    CGRect(x: column + spacing, y: 0, width: column, height: height)]
+        }
+        var y: CGFloat = 0
+        return subviews.map { subview in
+            let height = subview.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+            defer { if height > 0 { y += height + spacing } }
+            return CGRect(x: 0, y: y, width: width, height: height)
+        }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? Self.minimumColumnWidth
+        return CGSize(width: width, height: frames(subviews, width: width).map(\.maxY).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (subview, frame) in zip(subviews, frames(subviews, width: bounds.width)) {
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                          proposal: ProposedViewSize(frame.size))
+        }
     }
 }
 

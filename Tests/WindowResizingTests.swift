@@ -82,6 +82,19 @@ final class WindowResizingTests: XCTestCase {
                 try capture(window, "resize-\(section)-\(Int(width))")
                 assertFits(window, "\(section) at \(Int(width))")
             }
+            // Focus and the priority map share a row when both have room.
+            try await press("dashboard-navigation-dashboard", in: window)
+            let focus = try XCTUnwrap(try find("dashboard-focus", in: window).accessibilityFrame?())
+            let map = try XCTUnwrap(try find("dashboard-priority-map", in: window).accessibilityFrame?())
+            let content = width - (DashboardWindowLayout.deadlineColumnWidth(in: width) + 1) - 2 * Spacing.lg
+            if DashboardPairLayout.isSideBySide(width: content, spacing: Spacing.md) {
+                XCTAssertEqual(focus.minY, map.minY, accuracy: 1, "\(width)")
+                XCTAssertEqual(focus.height, map.height, accuracy: 1, "\(width)")
+                XCTAssertEqual(map.minX - focus.maxX, Spacing.md, accuracy: 1, "\(width)")
+            } else {
+                XCTAssertEqual(focus.minX, map.minX, accuracy: 1, "\(width)")
+                XCTAssertGreaterThan(focus.minY, map.maxY, "Focus must stay above the map at \(width).")
+            }
         }
 
         // Open details on the board and in the Deadlines column at their narrowest.

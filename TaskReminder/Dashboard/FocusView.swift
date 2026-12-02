@@ -38,6 +38,9 @@ struct FocusSection: View {
             }
             if error != nil || store.undo != nil { messageBar }
         }
+        // Beside the priority map, Focus grows to match its height, but its content never shrinks.
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(WorkspaceSurface())
         .cornerRadius(12)
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5))
