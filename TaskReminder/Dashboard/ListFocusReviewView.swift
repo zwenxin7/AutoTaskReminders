@@ -13,6 +13,7 @@ struct ListFocusReviewView: View {
     @ObservedObject private var reminders = ReminderSyncEngine.shared
     @ObservedObject private var themes = ListThemeStore.shared
     @ObservedObject private var settings = SettingsManager.shared
+    private let work = WorkHistoryStore.shared
     @Environment(\.colorScheme) private var colorScheme
     @State private var granularity: ListFocusReport.Granularity = .day
     @State private var page = 0
@@ -514,8 +515,10 @@ struct ListFocusReviewView: View {
         let events = analytics.fetchAllEvents()
         let tasks = (completedTasks ?? reminders.recentlyCompletedTasks) + (tasks ?? reminders.allTasks)
         let names = listNames ?? themes.lists.mapValues(\.title)
-        report = ListFocusReport.make(events: events, tasks: tasks, listNames: names, granularity: granularity, page: page)
-        previousAverage = ListFocusReport.make(events: events, granularity: granularity, page: page + 1).averageSeconds
+        let runs = work.runs
+        report = ListFocusReport.make(events: events, runs: runs, tasks: tasks, listNames: names,
+                                      granularity: granularity, page: page)
+        previousAverage = ListFocusReport.make(events: events, runs: runs, granularity: granularity, page: page + 1).averageSeconds
         if !report.periods.contains(where: { $0.date == selectedDate }) {
             selectedDate = nil
         }

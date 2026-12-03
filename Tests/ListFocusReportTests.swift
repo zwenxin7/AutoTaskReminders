@@ -26,6 +26,39 @@ final class ListFocusReportTests: XCTestCase {
         )
     }
 
+    func testThreeTimersAtOnceCountOneHourSplitAmongThem() {
+        let saved = date(10, 13, 10)
+        let report = ListFocusReport.make(events: [
+            event(saved, seconds: 3_600, task: "a", list: "work", name: "Work"),
+            event(saved.addingTimeInterval(30), seconds: 3_600, task: "b", list: "home", name: "Home"),
+            event(saved.addingTimeInterval(-30), seconds: 3_600, task: "c", list: "work", name: "Work")
+        ], now: date(10, 14, 18), calendar: calendar)
+        XCTAssertEqual(report.totalSeconds, 3_600, accuracy: 120)
+        XCTAssertEqual(report.periods.last?.seconds ?? 0, 3_600, accuracy: 120)
+        XCTAssertEqual(report.tasks.map(\.seconds).max() ?? 0, 1_200, accuracy: 60)
+        XCTAssertEqual(report.share(for: "list:work"), 2.0 / 3, accuracy: 0.02)
+    }
+
+    func testTimedRunsDecideWhatOverlaps() {
+        // A was paused 9-10 while B ran alone, so A's estimate (10-11) would wrongly overlap B.
+        let report = ListFocusReport.make(events: [
+            event(date(10, 13, 11), seconds: 3_600, task: "a"),
+            event(date(10, 13, 10), seconds: 3_600, task: "b")
+        ], runs: [
+            WorkRun(taskID: "a", title: "A", listID: "work", start: date(10, 13, 8), end: date(10, 13, 9), lastSeen: date(10, 13, 9)),
+            WorkRun(taskID: "b", title: "B", listID: "work", start: date(10, 13, 9), end: date(10, 13, 10), lastSeen: date(10, 13, 10))
+        ], now: date(10, 14, 18), calendar: calendar)
+        XCTAssertEqual(report.totalSeconds, 7_200, accuracy: 1)
+    }
+
+    func testSameTaskSavedTwiceIsNotSplitWithItself() {
+        let report = ListFocusReport.make(events: [
+            event(date(10, 13, 10), seconds: 3_600),
+            event(date(10, 13, 10).addingTimeInterval(60), seconds: 3_600)
+        ], now: date(10, 14, 18), calendar: calendar)
+        XCTAssertEqual(report.totalSeconds, 7_200, accuracy: 1)
+    }
+
     func testWednesdayShowsPreviousWednesdayThroughTuesdayWithExactBoundaries() {
         let report = ListFocusReport.make(events: [
             event(date(10, 7).addingTimeInterval(-1)),
@@ -129,8 +162,8 @@ final class ListFocusReportTests: XCTestCase {
         let moved = TaskItem(id: "task", reminderListIdentifier: "new", reminderListName: "New")
         let report = ListFocusReport.make(events: [
             event(date(10, 12), list: "original", name: "Original"),
-            event(date(10, 12), task: "deleted", list: "deleted-list", name: "Deleted list"),
-            event(date(10, 12), task: "unassigned", list: nil, name: "Unassigned")
+            event(date(10, 12, 2), task: "deleted", list: "deleted-list", name: "Deleted list"),
+            event(date(10, 12, 4), task: "unassigned", list: nil, name: "Unassigned")
         ], tasks: [moved], now: date(10, 14), calendar: calendar)
         XCTAssertEqual(Set(report.lists.map(\.id)), ["list:original", "list:deleted-list", "unassigned"])
         XCTAssertFalse(report.usesLegacyListAttribution)
@@ -141,7 +174,7 @@ final class ListFocusReportTests: XCTestCase {
         let task = TaskItem(id: "task", reminderListIdentifier: "work", reminderListName: "Work")
         let report = ListFocusReport.make(events: [
             event(date(10, 12), list: nil, name: nil),
-            event(date(10, 12), seconds: 300, task: "deleted", list: nil, name: nil)
+            event(date(10, 12, 2), seconds: 300, task: "deleted", list: nil, name: nil)
         ], tasks: [task], now: date(10, 14), calendar: calendar)
         XCTAssertEqual(report.share(for: "list:work"), 2 / 3.0)
         XCTAssertEqual(report.share(for: "unassigned"), 1 / 3.0)
@@ -250,7 +283,7 @@ final class ListFocusReportTests: XCTestCase {
         renamed.title = "Renamed"
         let report = ListFocusReport.make(events: [
             event(date(10, 12), seconds: 600), renamed,
-            event(date(10, 13), seconds: 900, task: "other", list: "study", name: "Study")
+            event(date(10, 13, 2), seconds: 900, task: "other", list: "study", name: "Study")
         ], now: date(10, 14), calendar: calendar)
         XCTAssertEqual(report.tasks.map(\.seconds), [900, 900])
         XCTAssertTrue(report.tasks.contains { $0.title == "Renamed" && $0.seconds == 900 })

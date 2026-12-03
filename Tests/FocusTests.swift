@@ -116,6 +116,17 @@ final class FocusTests: XCTestCase {
         XCTAssertEqual(history.minutesTodayByTask, ["b": 25])
     }
 
+    func testTimersAtOnceCountOnceTodayButKeepEachTasksMinutes() {
+        func event(_ id: String) -> BehaviorEvent {
+            BehaviorEvent(id: UUID(), type: .progress, occurredAt: at(8, day: 20), itemID: id, itemKind: .task, title: id,
+                          creditedProgress: 0, activeSeconds: 3_600, source: .app)
+        }
+        now = at(9, day: 20)
+        let history = FocusHistory.make(events: [event("a"), event("b"), event("c")], now: now, calendar: calendar)
+        XCTAssertEqual(history.minutesToday, 60)
+        XCTAssertEqual(history.minutesTodayByTask, ["a": 60, "b": 60, "c": 60])
+    }
+
     // MARK: Suggestions
 
     func testUrgentWorkAndOneWeeklyPriorityStartSelectedAndTheRestOnlyIfItFits() {

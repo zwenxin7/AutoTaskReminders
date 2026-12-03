@@ -48,7 +48,8 @@ struct FocusDayFold: Equatable {
         let stretches: [Stretch]
 
         var id: Date { date }
-        var seconds: TimeInterval { stretches.reduce(0) { $0 + $1.end.timeIntervalSince($1.start) } }
+        /// Clock time: stretches on several tasks at once count once.
+        var seconds: TimeInterval { FocusOverlap.coveredSeconds(stretches.map { $0.start..<$0.end }) }
         /// Same rule as the focus averages: the day's focus must round to at least a minute.
         var counts: Bool { ListFocusReport.countsTowardAverage(seconds) }
         var firstStart: Double? { stretches.first?.startMinute }
@@ -188,9 +189,10 @@ struct FocusDayFold: Equatable {
         }
         let primeDays = primeTime.map { window in
             days.filter { day in
-                day.counts && day.stretches.reduce(0) { sum, stretch in
-                    sum + max(0, min(stretch.endMinute, Double(window.upperBound)) - max(stretch.startMinute, Double(window.lowerBound)))
-                } >= primeDayMinutes
+                day.counts && FocusOverlap.union(day.stretches.map { stretch in
+                    max(stretch.startMinute, Double(window.lowerBound))..<max(stretch.startMinute, Double(window.lowerBound),
+                                                                              min(stretch.endMinute, Double(window.upperBound)))
+                }).reduce(0) { $0 + $1.upperBound - $1.lowerBound } >= primeDayMinutes
             }.count
         } ?? 0
 

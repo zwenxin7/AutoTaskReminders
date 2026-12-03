@@ -76,7 +76,7 @@ final class FocusStore: ObservableObject {
 
     func refreshHistory() {
         let latest = FocusHistory.make(events: BehaviorAnalyticsStore.shared.fetchAllEvents(),
-                                       now: nowProvider(), calendar: calendar)
+                                       runs: WorkHistoryStore.shared.runs, now: nowProvider(), calendar: calendar)
         if latest != history { history = latest }
     }
 

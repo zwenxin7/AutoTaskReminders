@@ -98,6 +98,19 @@ final class FocusDayFoldTests: XCTestCase {
         XCTAssertEqual(fold.peak, 2)
     }
 
+    func testThreeTimersAtOnceAreOneHourOfTheDay() throws {
+        let fold = FocusDayFold.make(events: [], runs: [
+            run(date(11, 30, 9), date(11, 30, 10), task: "a"),
+            run(date(11, 30, 9), date(11, 30, 10), task: "b"),
+            run(date(11, 30, 9), date(11, 30, 10), task: "c")
+        ], span: .week, now: date(12, 2, 8), calendar: calendar)
+
+        let day = try XCTUnwrap(fold.days.first { $0.date == date(11, 30) })
+        XCTAssertEqual(day.stretches.count, 3)
+        XCTAssertEqual(day.seconds, 3_600)
+        XCTAssertEqual(fold.density[9 * 60 + 30], 1)
+    }
+
     func testUsualTimesPrimeTimeAndRange() throws {
         let fold = FocusDayFold.make(events: [
             event(date(11, 27, 10), minutes: 60), event(date(11, 27, 21), minutes: 30),

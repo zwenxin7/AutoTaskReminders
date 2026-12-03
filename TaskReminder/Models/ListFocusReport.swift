@@ -126,8 +126,10 @@ struct ListFocusReport {
     }
 
     /// Page 0 is the latest seven completed periods. Each higher page goes back another seven.
+    /// Time with timers on several tasks at once is split among them, so totals match the clock.
     static func make(
         events: [BehaviorEvent],
+        runs: [WorkRun] = [],
         tasks: [TaskItem] = [],
         listNames: [String: String] = [:],
         granularity: Granularity = .day,
@@ -153,7 +155,7 @@ struct ListFocusReport {
         var usesLegacyAttribution = false
         var hasEarlierFocus = false
 
-        for event in events.sorted(by: { $0.occurredAt < $1.occurredAt }) {
+        for event in FocusOverlap.shared(events, runs: runs).sorted(by: { $0.occurredAt < $1.occurredAt }) {
             guard event.occurredAt < end, let seconds = event.recordedFocusSeconds else { continue }
             guard event.occurredAt >= start else {
                 hasEarlierFocus = true

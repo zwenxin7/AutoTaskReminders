@@ -46,6 +46,7 @@ struct AchievementMetrics: Equatable, Sendable {
 
     static func make(
         events: [BehaviorEvent],
+        runs: [WorkRun] = [],
         completedLongTermTasks: Int,
         now: Date,
         calendar: Calendar = .current
@@ -53,7 +54,8 @@ struct AchievementMetrics: Equatable, Sendable {
         var metrics = AchievementMetrics(completedLongTermTasks: completedLongTermTasks)
         let dayStart = calendar.startOfDay(for: now)
         let weekStart = LongTermPlanningRules.mondayStart(for: now, calendar: calendar)
-        for event in events {
+        // Timers on several tasks at once count as the clock time they share.
+        for event in FocusOverlap.shared(events, runs: runs) {
             if event.type == .taskCompleted || event.type == .quickTodoCompleted {
                 metrics.completedTasks += 1
             }
@@ -267,6 +269,7 @@ final class AchievementStore: ObservableObject {
     private func currentMetrics(now: Date) -> AchievementMetrics {
         AchievementMetrics.make(
             events: BehaviorAnalyticsStore.shared.fetchAllEvents(),
+            runs: WorkHistoryStore.shared.runs,
             completedLongTermTasks: LongTermStore.shared.plans.filter {
                 $0.state == .completed
             }.count,

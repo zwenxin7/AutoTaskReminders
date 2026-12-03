@@ -204,7 +204,9 @@ final class WorkspaceAppearanceTests: XCTestCase {
             let object = NSEntityDescription.insertNewObject(forEntityName: "BehaviorEventEntity", into: context)
             let day = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -daysAgo, to: today))
             let values: [String: Any] = [
-                "id": UUID(), "typeRaw": "progress", "occurredAt": day.addingTimeInterval(12 * 3600),
+                // Different lists at different hours, so their timers never overlap.
+                "id": UUID(), "typeRaw": "progress",
+                "occurredAt": day.addingTimeInterval(Double(["focus-app": 15, "focus-school": 18][list] ?? 12) * 3600),
                 "itemID": list + "-task", "itemKindRaw": "task", "title": name + " task", "sourceRaw": "app",
                 "activeSeconds": minutes * 60, "reminderListIdentifier": list, "reminderListName": name
             ]

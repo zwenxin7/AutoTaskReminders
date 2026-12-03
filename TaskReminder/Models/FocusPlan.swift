@@ -125,15 +125,18 @@ struct FocusHistory: Equatable {
 
     static let requiredDays = 5
 
-    static func make(events: [BehaviorEvent], now: Date, calendar: Calendar) -> FocusHistory {
+    /// Day totals count timers on several tasks at once as the clock time they share.
+    /// Each task's own minutes today stay whole: it was worked on for all of that time.
+    static func make(events: [BehaviorEvent], runs: [WorkRun] = [], now: Date, calendar: Calendar) -> FocusHistory {
         let today = calendar.startOfDay(for: now)
         guard let start = calendar.date(byAdding: .day, value: -28, to: today) else { return FocusHistory() }
         var days: [Date: TimeInterval] = [:]
         var tasks: [String: TimeInterval] = [:]
-        for event in events where event.occurredAt >= start && event.occurredAt <= now {
+        let shared = FocusOverlap.shared(events, runs: runs)
+        for (event, sharedEvent) in zip(events, shared) where event.occurredAt >= start && event.occurredAt <= now {
             guard let seconds = event.recordedFocusSeconds else { continue }
             let day = calendar.startOfDay(for: event.occurredAt)
-            days[day, default: 0] += seconds
+            days[day, default: 0] += sharedEvent.recordedFocusSeconds ?? 0
             if day == today { tasks[event.itemID, default: 0] += seconds }
         }
         let past = days.filter { $0.key != today }.values.sorted()
