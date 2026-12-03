@@ -68,6 +68,74 @@ struct WorkspaceControlStyle: ButtonStyle {
     }
 }
 
+/// One labeled pill for actions. Tinted is the main action of a row or card; quiet is for
+/// secondary links and icon actions, which show their shape on hover.
+struct PillButtonStyle: ButtonStyle {
+    enum Kind { case tinted, quiet }
+    enum Size { case regular, small }
+
+    var kind: Kind = .tinted
+    var size: Size = .small
+    /// Gray text for Skip, Cancel and dismiss buttons.
+    var isSecondary = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        PillButton(configuration: configuration, style: self)
+    }
+
+    private struct PillButton: View {
+        let configuration: ButtonStyleConfiguration
+        let style: PillButtonStyle
+        @State private var isHovered = false
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.colorScheme) private var colorScheme
+        @Environment(\.colorSchemeContrast) private var contrast
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        private var accent: Color { EdgePlanningStyle.accent(colorScheme) }
+        private var isActive: Bool { isEnabled && (isHovered || configuration.isPressed) }
+
+        private var fill: Color {
+            switch style.kind {
+            case .tinted:
+                return Color.primaryBlue.opacity(configuration.isPressed ? 0.26 : isActive ? 0.20 : 0.14)
+            case .quiet:
+                return Color.primary.opacity(configuration.isPressed ? 0.10 : isActive ? 0.06 : 0)
+            }
+        }
+
+        var body: some View {
+            configuration.label
+                .labelStyle(PillLabelStyle())
+                .font(.system(size: 12, weight: .medium))
+                .lineLimit(1).fixedSize()
+                .foregroundColor(style.isSecondary ? .textSecondary : accent)
+                .padding(.horizontal, style.size == .regular ? 12 : 9)
+                .frame(minWidth: style.size == .regular ? 28 : 22, minHeight: style.size == .regular ? 28 : 22)
+                .background(fill, in: Capsule())
+                .overlay {
+                    if contrast == .increased && style.kind == .tinted {
+                        Capsule().strokeBorder(accent.opacity(0.5), lineWidth: 0.5)
+                    }
+                }
+                .contentShape(Capsule())
+                .opacity(isEnabled ? 1 : 0.45)
+                .onHover { isHovered = $0 }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isActive)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+        }
+    }
+
+    private struct PillLabelStyle: LabelStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            HStack(spacing: 4) {
+                configuration.icon.font(.system(size: 9, weight: .bold)).imageScale(.medium)
+                configuration.title
+            }
+        }
+    }
+}
+
 extension View {
     func workspaceAppearance() -> some View {
         environment(\.usesWorkspaceAppearance, true).tint(.primaryBlue)

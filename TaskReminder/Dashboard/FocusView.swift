@@ -68,7 +68,7 @@ struct FocusSection: View {
                 } else if let undo = store.undo {
                     Text(undo.message).foregroundColor(.textSecondary)
                     Button("Undo") { store.undoLast() }
-                        .buttonStyle(.plain).foregroundColor(.primaryBlue)
+                        .buttonStyle(PillButtonStyle(kind: .quiet))
                         .accessibilityIdentifier("focus-undo")
                     Spacer()
                     closeButton { store.dismissUndo() }
@@ -80,8 +80,8 @@ struct FocusSection: View {
     }
 
     private func closeButton(_ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: "xmark").font(.system(size: 10)).frame(width: 20, height: 20) }
-            .buttonStyle(.plain).foregroundColor(.textSecondary).accessibilityLabel("Dismiss message")
+        Button(action: action) { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)) }
+            .buttonStyle(PillButtonStyle(kind: .quiet, isSecondary: true)).accessibilityLabel("Dismiss message")
     }
 }
 
@@ -187,10 +187,12 @@ private struct FocusNowLine: View {
                 Text(Self.clock(item.elapsedTime)).font(.system(size: 16, design: .monospaced))
                     .accessibilityLabel("Time worked")
                     .accessibilityValue(FocusText.minutes(Int(item.elapsedTime / 60)))
-                Button(item.isPaused ? "Resume" : "Pause") {
+                Button {
                     error = timers.togglePause(id: item.id) ? nil : "The timer couldn't be changed. Try again."
+                } label: {
+                    Label(item.isPaused ? "Resume" : "Pause", systemImage: item.isPaused ? "play.fill" : "pause.fill")
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(PillButtonStyle(size: .regular))
             }
         }
     }
@@ -202,15 +204,15 @@ private struct FocusNowLine: View {
     }
 
     private func startButton(_ task: TaskItem, session: FocusSession?) -> some View {
-        Button("Start") { error = FocusActions.start(task, session: session) }
-            .buttonStyle(.borderedProminent).controlSize(.large)
+        Button { error = FocusActions.start(task, session: session) } label: { Label("Start", systemImage: "play.fill") }
+            .buttonStyle(PillButtonStyle(size: .regular))
             .accessibilityLabel("Start \(planner.startable(task).title)")
             .accessibilityIdentifier("focus-start-now")
     }
 
     private var planButton: some View {
         Button("Plan today") { store.openPlan(.today) }
-            .buttonStyle(.borderedProminent).accessibilityIdentifier("focus-plan-today")
+            .buttonStyle(PillButtonStyle(size: .regular)).accessibilityIdentifier("focus-plan-today")
     }
 }
 
@@ -263,7 +265,8 @@ private struct FocusPlanList: View {
                 }
                 Spacer()
                 Button(draft.kind == .nextWeek ? "Cancel" : draft.todayDraft != nil ? "Back" : "Skip") { store.skipPlan() }
-                    .buttonStyle(GhostButtonStyle()).accessibilityIdentifier("focus-skip-plan")
+                    .buttonStyle(PillButtonStyle(kind: .quiet, size: .regular, isSecondary: true))
+                    .accessibilityIdentifier("focus-skip-plan")
                 useButton
             }
             if draft.continuesToToday && !isWeekPlanned { FocusWeekFirstReason() }
@@ -280,7 +283,7 @@ private struct FocusPlanList: View {
                 Text("\(dueOutside) \(dueOutside == 1 ? "task" : "tasks") due by tomorrow \(dueOutside == 1 ? "isn't" : "aren't") in This Week.")
                     .captionStyle().accessibilityIdentifier("focus-due-outside-week")
             }
-            HStack(spacing: Spacing.md) {
+            HStack(spacing: 2) {
                 if draft.kind != .today {
                     FocusAddButton(store: store, planner: planner, period: draft.period)
                 } else {
@@ -288,23 +291,24 @@ private struct FocusPlanList: View {
                         FocusAddButton(store: store, planner: planner, period: draft.period, onlyThisWeek: true)
                     }
                     Button("Change this week") { store.changeWeek() }
-                        .buttonStyle(.plain).foregroundColor(.primaryBlue)
+                        .buttonStyle(PillButtonStyle(kind: .quiet))
                         .accessibilityIdentifier("focus-change-week")
                 }
                 Spacer()
                 // A long list can scroll the button at the top out of view.
                 if draft.kind != .today, items.count > 12 {
                     Button(useLabel) { store.usePlan() }
-                        .buttonStyle(.plain).foregroundColor(.primaryBlue).disabled(!store.canUsePlan(planner))
+                        .buttonStyle(PillButtonStyle(kind: .quiet)).disabled(!store.canUsePlan(planner))
                         .accessibilityIdentifier("focus-use-plan-bottom")
                 }
                 if !more.isEmpty {
                     Button(draft.showsMore ? "Show less" : "\(more.count) more") { store.toggleMore() }
-                        .buttonStyle(.plain).foregroundColor(.primaryBlue)
+                        .buttonStyle(PillButtonStyle(kind: .quiet))
                         .accessibilityValue(draft.showsMore ? "Expanded" : "Collapsed")
                 }
             }
             .font(.system(size: 12))
+            .padding(.horizontal, -9)
         }
         .padding(Spacing.md)
     }
@@ -318,9 +322,9 @@ private struct FocusPlanList: View {
             .disabled(!store.canUsePlan(planner)).accessibilityIdentifier("focus-use-plan")
         // While a timer runs, its control is the highlighted button.
         if timers.activeItems.contains(where: { $0.type == .task }) {
-            button.buttonStyle(.bordered)
+            button.buttonStyle(PillButtonStyle(kind: .quiet, size: .regular))
         } else {
-            button.buttonStyle(.borderedProminent)
+            button.buttonStyle(PillButtonStyle(size: .regular))
         }
     }
 
@@ -418,7 +422,7 @@ private struct FocusGoalPlanningRow: View {
             Button("Plan in Calendar") {
                 WeeklyCalendarWindowController.shared.showWindow(on: period.start, view: .week, showTasks: true)
             }
-            .buttonStyle(.plain).font(.system(size: 12)).foregroundColor(.primaryBlue)
+            .buttonStyle(PillButtonStyle(kind: .quiet)).padding(.trailing, -9)
         }
         .frame(minHeight: 32)
     }
@@ -464,25 +468,22 @@ private struct FocusChoices: View {
             HStack {
                 Text("Focus priorities").font(.system(size: 16, weight: .semibold)).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Picker("Focus period", selection: $store.showsToday) {
-                    Text("Today").tag(true)
-                    Text("This Week").tag(false)
-                }
-                .labelsHidden().pickerStyle(.segmented).fixedSize()
-                .accessibilityIdentifier("focus-period")
+                FocusPeriodSwitch(showsToday: $store.showsToday)
             }
-            HStack(spacing: Spacing.md) {
+            HStack(spacing: 2) {
                 Text(store.showsToday ? planner.now.formatted(.dateTime.weekday(.wide).month(.wide).day())
                     : FocusText.week(planner.thisWeek, planner)).captionStyle()
-                Spacer()
+                Spacer(minLength: Spacing.md)
                 FocusAddButton(store: store, planner: planner, period: store.showsToday ? planner.today : planner.thisWeek)
                 if !store.showsToday {
                     Button("Plan next week") { store.openPlan(.nextWeek) }
-                        .buttonStyle(.plain).foregroundColor(.primaryBlue)
+                        .buttonStyle(PillButtonStyle(kind: .quiet))
                         .accessibilityIdentifier("focus-plan-next-week")
                 }
             }
             .font(.system(size: 12))
+            // Quiet pills show their shape only on hover, so their text lines up with the edge above.
+            .padding(.trailing, -9)
             if store.showsToday { today } else { week }
         }
         .padding(Spacing.md)
@@ -550,10 +551,38 @@ private struct FocusChoices: View {
                     .captionStyle()
                 Spacer()
                 Button("Review") { store.openPlan(kind) }
-                    .buttonStyle(.plain).font(.system(size: 12)).foregroundColor(.primaryBlue)
+                    .buttonStyle(PillButtonStyle(kind: .quiet))
                     .accessibilityIdentifier("focus-review")
             }
+            .padding(.trailing, -9)
         }
+    }
+}
+
+/// Today and This Week as two pills in one track, matching the card's other buttons.
+private struct FocusPeriodSwitch: View {
+    @Binding var showsToday: Bool
+
+    var body: some View {
+        HStack(spacing: 2) {
+            option("Today", isToday: true)
+            option("This Week", isToday: false)
+        }
+        .padding(2)
+        .background(Color.primary.opacity(0.05), in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Focus period")
+        .accessibilityIdentifier("focus-period")
+    }
+
+    private func option(_ title: String, isToday: Bool) -> some View {
+        let isSelected = showsToday == isToday
+        return Button(title) { showsToday = isToday }
+            .buttonStyle(PillButtonStyle(kind: isSelected ? .tinted : .quiet, isSecondary: !isSelected))
+            .accessibilityLabel("Show \(title)")
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .accessibilityIdentifier("focus-period-\(isToday ? "today" : "week")")
     }
 }
 
@@ -656,7 +685,7 @@ private struct FocusRow: View {
 
     private var actions: some View {
         HStack(spacing: 4) {
-            Button("Schedule") { showsSchedule = true }
+            Button { showsSchedule = true } label: { Label("Schedule", systemImage: "calendar") }
                 .focused($focused, equals: .schedule)
                 .accessibilityLabel("Schedule \(target.title)")
                 .accessibilityIdentifier("focus-schedule-\(task.id)")
@@ -664,18 +693,20 @@ private struct FocusRow: View {
                     FocusScheduleView(taskID: target.id) { showsSchedule = false }
                 }
             if canMoveUp {
-                Button { store.moveToTop(task.id) } label: { Image(systemName: "arrow.up") }
+                Button { store.moveToTop(task.id) } label: { Image(systemName: "arrow.up").font(.system(size: 10, weight: .semibold)) }
                     .focused($focused, equals: .top).help("Move to top")
                     .accessibilityLabel("Move \(task.title) to the top")
             }
             if !isGoal { removeButton }
         }
-        .buttonStyle(.borderless).font(.system(size: 12))
+        .buttonStyle(PillButtonStyle(kind: .quiet))
     }
 
     private var removeButton: some View {
-        Button { store.remove(task.id, from: period) } label: { Image(systemName: "xmark") }
-            .buttonStyle(.borderless).font(.system(size: 12)).disabled(isGoal).opacity(isGoal ? 0 : 1)
+        Button { store.remove(task.id, from: period) } label: {
+            Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
+        }
+            .buttonStyle(PillButtonStyle(kind: .quiet, isSecondary: true)).disabled(isGoal).opacity(isGoal ? 0 : 1)
             .focused($focused, equals: .remove).help("Remove from \(store.name(of: period))")
             .accessibilityLabel("Remove \(task.title) from \(store.name(of: period))")
             .accessibilityIdentifier("focus-remove-\(task.id)")
@@ -697,8 +728,8 @@ private struct FocusRow: View {
         if store.contains(target.id, in: planner.today) {
             Text("In Today").captionStyle()
         } else {
-            Button("Add to Today") { store.add(target.id, to: planner.today) }
-                .buttonStyle(.plain).font(.system(size: 12)).foregroundColor(.primaryBlue).fixedSize()
+            Button { store.add(target.id, to: planner.today) } label: { Label("Add to Today", systemImage: "plus") }
+                .buttonStyle(PillButtonStyle())
                 .focused($focused, equals: .add)
                 .accessibilityLabel("Add \(target.title) to Today")
                 .accessibilityIdentifier("focus-add-today-\(target.id)")
@@ -707,14 +738,14 @@ private struct FocusRow: View {
 
     @ViewBuilder private var start: some View {
         if timers.hasMiniWindow(for: task.id) || timers.hasMiniWindow(for: target.id) {
-            Image(systemName: "timer").foregroundColor(.primaryBlue).frame(width: 26)
-                .help("In session").accessibilityLabel("In session")
+            Label("In session", systemImage: "timer").font(.system(size: 12, weight: .medium))
+                .foregroundColor(.primaryBlue).padding(.horizontal, 9).frame(minHeight: 24)
         } else {
             Button { error = FocusActions.start(task, session: dueSession) } label: {
-                Image(systemName: "play").frame(width: 26, height: 26).contentShape(Rectangle())
+                Label("Start", systemImage: "play.fill")
             }
-            .buttonStyle(.plain).foregroundColor(.primaryBlue)
-            .focused($focused, equals: .start).help("Start")
+            .buttonStyle(PillButtonStyle())
+            .focused($focused, equals: .start)
             .accessibilityLabel("Start \(target.title)")
             .accessibilityIdentifier("focus-start-\(task.id)")
         }
@@ -800,7 +831,7 @@ private struct FocusAddButton: View {
         Button { isShown = true } label: {
             Label(onlyThisWeek ? "Add from This Week" : "Add task", systemImage: "plus")
         }
-            .buttonStyle(.plain).font(.system(size: 12)).foregroundColor(.primaryBlue)
+            .buttonStyle(PillButtonStyle(kind: .quiet))
             .accessibilityLabel("Add task \(onlyThisWeek ? "from This Week " : "")to \(store.name(of: period))")
             .accessibilityIdentifier("focus-add-task")
             .popover(isPresented: $isShown, arrowEdge: .bottom) {
