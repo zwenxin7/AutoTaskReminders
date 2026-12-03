@@ -121,6 +121,31 @@ struct MiniProgressTests {
             "The companion should remain inside the current screen's bottom-right margin"
         )
 
+        // The Dock: a hidden Dock (auto-hide, full-screen Space) still slides over the bottom edge.
+        let screen = NSRect(x: 0, y: 0, width: 1_710, height: 1_107)
+        let noDockReserved = NSRect(x: 0, y: 0, width: 1_710, height: 1_073)
+        let plainDock = DockSettings(edge: .bottom, tileSize: 59)
+        assert(
+            plainDock.clearArea(screenFrame: screen, visibleFrame: noDockReserved).minY == 71,
+            "A hidden bottom Dock should still keep panels above its full height"
+        )
+        let shownDock = NSRect(x: 0, y: 80, width: 1_710, height: 993)
+        assert(
+            plainDock.clearArea(screenFrame: screen, visibleFrame: shownDock).minY == 80,
+            "A shown Dock's reserved space should win when it is larger than the estimate"
+        )
+        let magnified = DockSettings(edge: .bottom, tileSize: 59, magnifiedSize: 76)
+        assert(
+            magnified.clearArea(screenFrame: screen, visibleFrame: noDockReserved).minY == 71 + 17,
+            "Magnified Dock icons should not reach the panels"
+        )
+        let rightDock = DockSettings(edge: .right, tileSize: 48)
+        let rightArea = rightDock.clearArea(screenFrame: screen, visibleFrame: noDockReserved)
+        assert(
+            rightArea.maxX == 1_710 - 60 && rightArea.minY == 0,
+            "A right-side Dock should move panels left, not up"
+        )
+
         var mainTask = TaskItem(
             id: item.id,
             title: item.title,

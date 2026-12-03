@@ -51,6 +51,7 @@ struct MiniProgressLayout {
     static let screenMargin: CGFloat = 20
     static let dashboardButtonWidth: CGFloat = 102
     static let companionHeight: CGFloat = 56
+    static let companionPetSize: CGFloat = 42
     static let companionInset: CGFloat = 10
     static let companionDivider: CGFloat = 1
     static let companionRingPadding: CGFloat = 7
@@ -69,6 +70,12 @@ struct MiniProgressLayout {
             width: petSelectorWidth,
             height: 48 + CGFloat(count) * petSelectorRowHeight + 24
         )
+    }
+
+    /// Where floating panels may sit on `screen` without the Dock covering them.
+    static func clearArea(on screen: NSScreen?) -> NSRect {
+        guard let screen else { return NSRect(x: 0, y: 0, width: 1440, height: 900) }
+        return DockSettings.current().clearArea(screenFrame: screen.frame, visibleFrame: screen.visibleFrame)
     }
 
     static func bottomRightFrame(in visibleFrame: NSRect, size: NSSize) -> NSRect {
@@ -952,6 +959,13 @@ class MiniProgressController: NSObject, ObservableObject {
         }
     }
 
+    /// The Dock moved or resized, or a display changed: keep the resting pill clear of the Dock.
+    func handleScreenChange() {
+        guard canRecoverCompanion, let panel = petPanel, panel.isVisible else { return }
+        let target = petFrame(selectorVisible: false)
+        if panel.frame != target { panel.setFrame(target, display: true) }
+    }
+
     private func recoverCollapsedBell() {
         guard canRecoverCompanion else { return }
         let generation = presentationGeneration
@@ -1130,8 +1144,7 @@ class MiniProgressController: NSObject, ObservableObject {
     }
 
     private func progressFrame(size: NSSize) -> NSRect {
-        let visibleFrame = activeScreen()?.visibleFrame
-            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let visibleFrame = MiniProgressLayout.clearArea(on: activeScreen())
         return MiniProgressLayout.bottomRightFrame(
             in: visibleFrame,
             size: size
@@ -1139,13 +1152,12 @@ class MiniProgressController: NSObject, ObservableObject {
     }
 
     private func petFrame(selectorVisible: Bool) -> NSRect {
-        let visibleFrame = activeScreen()?.visibleFrame
-            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let visibleFrame = MiniProgressLayout.clearArea(on: activeScreen())
         let selectorSize = MiniProgressLayout.petSelectorSize(taskCount: miniItems.count)
         let hoverSize = NSSize(width: 280, height: 96 + CGFloat(miniItems.count) * 60)
         let size: NSSize
         if openDashboard != nil {
-            let ringWidth = MiniProgressLayout.petIconSize.width + 2 * MiniProgressLayout.companionRingPadding
+            let ringWidth = MiniProgressLayout.companionPetSize + 2 * MiniProgressLayout.companionRingPadding
             let hoverSummarySize = NSSize(width: 280, height: 20 + CGFloat(miniItems.count) * 54)
             let above = selectorVisible ? selectorSize : (petViewModel.isHoverVisible ? hoverSummarySize : .zero)
             size = MiniProgressLayout.companionSize(timerWidth: miniItems.isEmpty ? 0 : ringWidth, above: above)

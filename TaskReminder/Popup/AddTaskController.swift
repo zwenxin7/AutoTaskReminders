@@ -229,7 +229,7 @@ final class AddTaskController: ObservableObject {
         let size = hosting.fittingSize
         guard size.width > 0, size.height > 0 else { return }
         let screen = companion.companionScreen()
-        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let visible = MiniProgressLayout.clearArea(on: screen)
         var frame = MiniProgressLayout.bottomRightFrame(in: visible, size: size)
         // Sit just above the pill, whose window has the same margin and inset.
         frame.origin.y += MiniProgressLayout.companionHeight + MiniProgressLayout.companionPanelSpacing

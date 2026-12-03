@@ -226,6 +226,11 @@ struct MiniProgressPetView: View {
         .onExitCommand(perform: onHideSelector)
     }
 
+    // Inside the pill the ring must fit within the pill's height.
+    private var petSize: CGFloat {
+        onOpenDashboard == nil ? MiniProgressLayout.petIconSize.width : MiniProgressLayout.companionPetSize
+    }
+
     private var petButton: some View {
         Button(action: model.isSelectorVisible ? onHideSelector : onShowSelector) {
             ZStack {
@@ -247,7 +252,7 @@ struct MiniProgressPetView: View {
                         .scaleEffect(shouldBreathe && isBreathing ? 1.06 : 0.98)
                 }
             }
-            .frame(width: MiniProgressLayout.petIconSize.width, height: MiniProgressLayout.petIconSize.height)
+            .frame(width: petSize, height: petSize)
             .overlay(alignment: .topTrailing) {
                 if model.state.taskCount > 1 {
                     Text("\(model.state.taskCount)")
@@ -260,7 +265,7 @@ struct MiniProgressPetView: View {
                         .offset(x: 2, y: -2)
                 }
             }
-            .scaleEffect(model.state.timerAlertID != nil && !reduceMotion ? 1.28 : 1)
+            .scaleEffect(model.state.timerAlertID != nil && !reduceMotion && onOpenDashboard == nil ? 1.28 : 1)
             .contentShape(Circle())
         }
         .buttonStyle(PetPressButtonStyle(reduceMotion: reduceMotion))
@@ -292,7 +297,7 @@ struct MiniProgressPetView: View {
                     .animation(reduceMotion ? .linear(duration: 0.1) : .easeInOut(duration: 0.25), value: task.ringProgress)
             }
         }
-        .frame(width: 52, height: 52)
+        .frame(width: petSize - 4, height: petSize - 4)
         .rotationEffect(.degrees(-90))
     }
 

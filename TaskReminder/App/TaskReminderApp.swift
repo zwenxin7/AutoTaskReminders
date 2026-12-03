@@ -104,6 +104,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             MiniProgressController.shared.handleActiveSpaceChange()
             EdgeDeadlinesWindowController.shared.handleActiveSpaceChange()
         }
+
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { _ in
+            MiniProgressController.shared.handleScreenChange()
+        }
         
         NotificationCenter.default.addObserver(
             forName: NSNotification.Name.NSCalendarDayChanged,

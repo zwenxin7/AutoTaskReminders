@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drag the pill within its corner</title>
+<style>
+/* Everything inside .screen is drawn in macOS points and scaled to fit. Pill sizes match
+   MiniProgressLayout: a 179 × 76 window (10 pt inset) holding a 159 × 56 pill, 20 pt from the edges. */
+:root{--page:#f0f1f4;--desk:#cdd5df;--win:#f9f9fb;--panel:#fff;--inset:#eef0f4;--rule:#d9dbe1;--text:#242428;--muted:#5c5e68;
+  --blue:#0059b8;--on-blue:#fff;--ring:#c23b38;--area:rgba(0,89,184,.10);--edge:#0059b8;--clear:#1d7f37;--dock:rgba(246,246,248,.62);
+  --shadow:0 10px 34px rgba(25,28,40,.2);color-scheme:light}
+:root[data-theme=dark]{--page:#17181b;--desk:#2b3038;--win:#1f2023;--panel:#2a2b2f;--inset:#3b3c42;--rule:#4b4d54;--text:#f3f3f5;--muted:#b4b6bf;
+  --blue:#84bbff;--on-blue:#0b1d31;--ring:#ff7b7f;--area:rgba(132,187,255,.14);--edge:#84bbff;--clear:#30d158;--dock:rgba(60,60,66,.62);
+  --shadow:0 10px 34px rgba(0,0,0,.5);color-scheme:dark}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;padding:20px 16px 40px;background:var(--page);color:var(--text);font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+h1,h2,p,ul{margin:0}h1{font-size:22px;margin-bottom:3px}h2{font-size:14px;margin-bottom:6px}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+.page{max-width:1180px;margin:auto;display:grid;gap:14px}.lead{color:var(--muted);font-size:14px;max-width:80ch}
+.bar{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center}.bar>div{display:flex;flex-wrap:wrap;gap:5px;align-items:center}.bar>div>span{color:var(--muted);font-size:12px;margin-right:2px}
+.btn{min-height:26px;padding:3px 9px;border:1px solid var(--rule);border-radius:6px;background:var(--panel);font-size:12px}
+.btn:hover{background:var(--inset)}.btn[aria-pressed=true]{background:var(--text);color:var(--panel);border-color:var(--text)}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:22px;align-items:start}
+.side{display:grid;gap:16px;font-size:12px;color:var(--muted)}.side ul{padding-left:16px;display:grid;gap:5px}.side b{color:var(--text);font-weight:600}
+.readout{padding:10px 12px;border:1px solid var(--rule);border-radius:10px;background:var(--panel);display:grid;gap:3px}
+.readout strong{color:var(--text);font-size:13px}
+
+/* The mock screen */
+.frame{position:relative;border-radius:12px;overflow:hidden;box-shadow:var(--shadow)}
+.screen{position:absolute;left:0;top:0;transform-origin:0 0;background:var(--desk);overflow:hidden;user-select:none;-webkit-user-select:none}
+.menubar{position:absolute;left:0;right:0;top:0;height:34px;display:flex;align-items:center;gap:22px;padding:0 18px;font-size:14px;background:rgba(255,255,255,.45);backdrop-filter:blur(10px)}
+:root[data-theme=dark] .menubar{background:rgba(30,30,34,.5)}
+.menubar b{font-weight:700}.menubar .right{margin-left:auto;display:flex;gap:18px;align-items:center}
+.extra{border:0;background:none;padding:3px 6px;border-radius:5px;display:grid;place-items:center}.extra[aria-expanded=true]{background:rgba(127,127,127,.25)}
+.menu{position:absolute;top:36px;width:230px;padding:5px;border-radius:9px;border:.5px solid var(--rule);background:var(--panel);box-shadow:var(--shadow);font-size:14px;z-index:30}
+.menu button{display:block;width:100%;text-align:left;border:0;background:none;padding:4px 10px;border-radius:5px}
+.menu button:hover:not(:disabled){background:var(--blue);color:var(--on-blue)}.menu button:disabled{color:var(--muted);opacity:.6;cursor:default}
+.menu hr{border:0;border-top:1px solid var(--rule);margin:4px 6px}
+.window{position:absolute;border-radius:12px;background:var(--win);border:1px solid var(--rule);padding:46px 30px;color:var(--muted);font-size:16px}
+.window::before{content:"";position:absolute;left:16px;top:16px;width:12px;height:12px;border-radius:50%;background:var(--rule);box-shadow:20px 0 var(--rule),40px 0 var(--rule)}
+.window b{display:block;color:var(--text);font-size:22px;margin-bottom:10px}
+
+/* Dock: icons rest at tile size and grow toward the pointer when magnification is on */
+.dock{position:absolute;bottom:4px;left:50%;transform:translateX(-50%);display:flex;align-items:flex-end;gap:4px;padding:6px 8px;border-radius:22px;
+  background:var(--dock);border:.5px solid rgba(255,255,255,.4);backdrop-filter:blur(14px);transition:transform .25s ease;z-index:5}
+.dock.hidden{transform:translate(-50%,calc(100% + 8px))}.dock.hidden.peek{transform:translateX(-50%)}
+.dock i{display:block;border-radius:22%;background:var(--c);flex:none;transition:width .08s,height .08s}
+.dock .sep{width:1px;align-self:stretch;margin:4px 3px;background:rgba(127,127,127,.4)}
+
+/* Guides */
+.area{position:absolute;border:2px dashed var(--edge);border-radius:30px;background:var(--area);opacity:0;transition:opacity .2s;pointer-events:none;z-index:3}
+.area.on{opacity:1}.area span{position:absolute;left:12px;top:8px;font-size:13px;font-weight:600;color:var(--edge)}
+.area.hit-left{border-left-style:solid;border-left-width:4px}.area.hit-top{border-top-style:solid;border-top-width:4px}
+.area.hit-right{border-right-style:solid;border-right-width:4px}.area.hit-bottom{border-bottom-style:solid;border-bottom-width:4px}
+.clearline{position:absolute;left:0;right:0;border-top:2px dashed var(--clear);opacity:0;transition:opacity .2s;pointer-events:none;z-index:4}
+.clearline.on{opacity:.9}.clearline span{position:absolute;right:16px;bottom:4px;font-size:13px;font-weight:600;color:var(--clear)}
+
+/* The pill */
+.pill{position:absolute;display:flex;align-items:center;width:159px;height:56px;border:.5px solid var(--rule);border-radius:28px;background:var(--panel);
+  box-shadow:0 2px 10px rgba(25,28,40,.12);z-index:10;touch-action:none;transition:left .25s ease,top .25s ease}
+.pill.dragging{transition:none;cursor:grabbing;box-shadow:0 10px 28px rgba(25,28,40,.28)}.pill.dragging button{cursor:grabbing}
+.pill button{border:0;background:none;padding:0;display:grid;place-items:center;flex:none}
+.half{width:51px;height:56px;color:var(--blue)}.half .hit{width:36px;height:36px;border-radius:50%;display:grid;place-items:center}
+.half:first-child .hit{margin-left:4px}.half.plus .hit{margin-right:6px}
+.half:hover .hit{background:var(--inset)}.half[aria-expanded=true] .hit{background:var(--blue);color:var(--on-blue)}
+.pill:not(.dragging) .half:focus-visible{outline:0}.half:focus-visible .hit{outline:2px solid var(--blue);outline-offset:1px}
+.split{flex:none;width:1px;height:26px;background:var(--rule)}
+.ringbtn{width:56px;height:56px}.ring{position:relative;width:42px;height:42px;display:grid;place-items:center}
+.ring svg{position:absolute;inset:-4px;width:50px;height:50px;transform:rotate(-90deg)}.ring circle{fill:none;stroke-width:2.5;stroke:var(--rule)}.ring .arc{stroke:var(--ring);stroke-linecap:round}
+.ring b{font:500 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace}
+.ringbtn[aria-expanded=true] .ring{background:var(--inset);border-radius:50%}
+
+/* Panels that open above the pill, right-aligned with it */
+.above{position:absolute;z-index:9;padding:14px;border:.5px solid var(--rule);border-radius:14px;background:var(--panel);box-shadow:var(--shadow);
+  font-size:13px;display:grid;gap:10px;transform-origin:100% 100%;animation:open .16s ease-out;transition:left .25s ease,top .25s ease}
+.dragging~.above{transition:none}
+@keyframes open{from{opacity:0;transform:scale(.96)}}
+.above h3{margin:0;font-size:15px}.above .muted{color:var(--muted)}.above input{font:inherit;font-size:16px;border:0;border-bottom:1px solid var(--rule);background:none;padding:4px 2px;outline:0;color:var(--text)}
+.above .big{font:300 40px/1 ui-monospace,SFMono-Regular,Menlo,monospace}.above .track{height:6px;border-radius:3px;background:var(--inset)}.above .track i{display:block;height:100%;width:38%;border-radius:3px;background:var(--ring)}
+.above .row{display:flex;gap:8px;justify-content:flex-end}
+.toast{position:absolute;left:50%;top:60px;transform:translateX(-50%);padding:8px 14px;border-radius:9px;background:var(--text);color:var(--panel);font-size:14px;z-index:40;animation:open .16s ease-out}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media (max-width:900px){.layout{grid-template-columns:1fr}}
+</style>
+
+<div class="page">
+  <header>
+    <h1>Drag the pill within its corner</h1>
+    <p class="lead">Drag the pill anywhere on it, buttons included. A press that moves less than 4 points is still a click. It can move up to a tenth of the screen left and a quarter up from its usual spot, never into the Dock’s space. Everything that opens from the pill follows it.</p>
+  </header>
+
+  <div class="bar" role="group" aria-label="Demo controls">
+    <div><span>Display</span>
+      <button class="btn" data-screen="air13">13″ 1470×956</button>
+      <button class="btn" data-screen="mbp16">16″ 1710×1107 (yours)</button>
+      <button class="btn" data-screen="studio">27″ 2560×1440</button></div>
+    <div><span>Dock</span>
+      <button class="btn" data-dock="shown">Shown</button>
+      <button class="btn" data-dock="hidden">Hidden</button>
+      <button class="btn" id="mag">Magnification</button></div>
+    <div><span>Show area</span>
+      <button class="btn" data-guide="drag">While dragging</button>
+      <button class="btn" data-guide="always">Always</button></div>
+    <div><span>Theme</span>
+      <button class="btn" data-theme-set="light">Light</button>
+      <button class="btn" data-theme-set="dark">Dark</button></div>
+  </div>
+
+  <div class="layout">
+    <div class="frame" id="frame">
+      <div class="screen" id="screen">
+        <div class="menubar"><b></b><b>Finder</b><span>File</span><span>Edit</span><span>View</span><span>Go</span><span>Window</span>
+          <div class="right">
+            <button class="extra" id="extra" aria-haspopup="menu" aria-expanded="false" aria-label="TaskReminder menu" title="TaskReminder">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66A7 7 0 0 0 5 11v5l-2 2v1h18v-1l-2-2Z"/><circle cx="18.5" cy="5.5" r="3.5" fill="var(--ring)"/></svg>
+            </button>
+            <span>Wed Dec 2 4:12 PM</span></div>
+        </div>
+        <div class="menu" id="menu" role="menu" hidden>
+          <button role="menuitem" data-act="Dashboard">Open Dashboard</button>
+          <button role="menuitem" id="reset">Reset Pill Position</button>
+          <hr><button role="menuitem" data-act="Settings">Settings…</button><button role="menuitem" data-act="Quit">Quit TaskReminder</button>
+        </div>
+        <div class="window" id="doc"><b>Quarterly plan.pages</b>Something you’re working on. The pill sits over its corner by default. Drag it up or left to see what’s underneath.</div>
+        <div class="clearline" id="clearline"><span>The Dock never reaches above this line</span></div>
+        <div class="area" id="area"><span>The pill can go anywhere in here</span></div>
+        <div class="pill" id="pill" role="group" aria-label="TaskReminder pill. Option-arrow keys move it.">
+          <button class="half" id="dash" aria-label="Open Dashboard" title="Open Dashboard"><span class="hit">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span></button>
+          <button class="half plus" id="plus" aria-label="Add a task" aria-expanded="false" title="Add a task"><span class="hit">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span></button>
+          <span class="split"></span>
+          <button class="ringbtn" id="ring" aria-label="Focus timer, 10 minutes 49 seconds" aria-expanded="false"><span class="ring">
+            <svg viewBox="0 0 50 50" aria-hidden="true"><circle cx="25" cy="25" r="22"/><circle class="arc" cx="25" cy="25" r="22" pathLength="100" stroke-dasharray="38 100"/></svg><b>10:49</b></span></button>
+        </div>
+        <div class="above" id="addwin" hidden style="width:372px">
+          <h3>New task</h3><input id="addtitle" placeholder="What needs doing?" aria-label="Task title">
+          <div class="muted">Due today · Work · 30 min</div>
+          <div class="row"><button class="btn" data-close>Cancel</button><button class="btn" data-close>Add</button></div>
+        </div>
+        <div class="above" id="timerwin" hidden style="width:340px">
+          <div class="muted">Focusing on</div><h3>Draft the Q1 budget</h3>
+          <div class="big">10:49</div><div class="track"><i></i></div>
+          <div class="muted">38% of 30 min</div>
+          <div class="row"><button class="btn" data-close>Pause</button><button class="btn" data-close>Finish</button></div>
+        </div>
+        <div class="dock" id="dock"></div>
+        <div class="toast" id="toast" hidden></div>
+      </div>
+    </div>
+
+    <aside class="side">
+      <div class="readout" aria-live="polite"><strong id="where">At the usual spot</strong><span id="room"></span></div>
+      <div><h2>Try</h2><ul>
+        <li>Drag the pill by its <b>+</b> or ring. Let go, then click: the button still works.</li>
+        <li>Drag past the area’s edge. The pill stops, and that edge turns solid.</li>
+        <li>Open <b>+</b> or the ring after moving. The panel opens above the pill’s new spot.</li>
+        <li>Switch <b>Display</b>. The same move is kept, cut down to fit a smaller screen.</li>
+        <li>Turn on <b>Hidden</b> and point at the screen’s bottom edge. The Dock slides up, below the pill.</li>
+        <li>Put it back with the bell menu → <b>Reset Pill Position</b>.</li>
+        <li>Keyboard: focus a pill button, then <b>⌥ + arrows</b> move it 10 points.</li>
+      </ul></div>
+      <div><h2>Rules</h2><ul>
+        <li><b>Area:</b> a tenth of the screen’s width to the left, and a quarter of the height above the Dock upward, from the usual spot.</li>
+        <li>The tallest panel above the pill, the 304 pt timer, must still fit below the menu bar. On short screens this limits how high the pill can go.</li>
+        <li>One move is saved for every display.</li>
+      </ul></div>
+    </aside>
+  </div>
+</div>
+
+<script>
+const SCREENS = {air13: {w: 1470, h: 956}, mbp16: {w: 1710, h: 1107}, studio: {w: 2560, h: 1440}};
+const MENU = 34, MARGIN = 20, INSET = 10, WIN = {w: 179, h: 76}, TALLEST = 388, THRESHOLD = 4, NUDGE = 10;
+const ICONS = ['#3b82f6','#22c55e','#2563eb','#16a34a','#9ca3af','#4ade80','|','#e5e7eb','#d1d5db'];
+const S = {screen: 'mbp16', dock: 'shown', mag: true, tile: 59, large: 76, guide: 'drag', saved: {x: 0, y: 0}, open: null, dragging: false};
+const $ = id => document.getElementById(id);
+const screenEl = $('screen'), pill = $('pill'), area = $('area'), dock = $('dock');
+let scale = 1, edges = {};
+
+// Same rule as DockSettings.clearArea: the Dock's full size, shown or hidden, plus magnification.
+function geo() {
+  const sc = SCREENS[S.screen];
+  const rise = S.mag ? Math.max(0, S.large - S.tile) : 0;
+  const floor = S.tile + 12 + rise;               // points from the bottom the Dock may reach
+  const clearH = sc.h - MENU - floor;
+  const maxX = Math.floor(sc.w / 10);
+  const maxY = Math.max(0, Math.min(Math.floor((sc.h - floor) / 4), clearH - MARGIN - TALLEST));
+  const home = {x: sc.w - MARGIN - WIN.w, y: floor + MARGIN};   // window origin, from bottom-left
+  const off = {x: Math.min(S.saved.x, maxX), y: Math.min(S.saved.y, maxY)};
+  return {sc, floor, maxX, maxY, home, off};
+}
+const cssTop = (sc, y, h) => sc.h - y - h;          // bottom-left points → CSS top
+
+function layout() {
+  const g = geo(), {sc} = g;
+  screenEl.style.width = sc.w + 'px'; screenEl.style.height = sc.h + 'px';
+  const frame = $('frame'); scale = frame.clientWidth / sc.w;
+  frame.style.height = sc.h * scale + 'px'; screenEl.style.transform = `scale(${scale})`;
+  Object.assign($('doc').style, {left: sc.w * .2 + 'px', top: '90px', width: sc.w * .68 + 'px', height: (sc.h - 90 - g.floor - 10) + 'px'});
+
+  const px = g.home.x + INSET - g.off.x, py = g.home.y + INSET + g.off.y;
+  pill.style.left = px + 'px'; pill.style.top = cssTop(sc, py, 56) + 'px';
+
+  const ax = g.home.x + INSET - g.maxX, ay = g.home.y + INSET;
+  Object.assign(area.style, {left: ax - 6 + 'px', top: cssTop(sc, ay - 6, 56 + g.maxY + 12) + 'px', width: 159 + g.maxX + 12 + 'px', height: 56 + g.maxY + 12 + 'px'});
+  area.classList.toggle('on', S.guide === 'always' || S.dragging);
+  for (const e of ['left', 'top', 'right', 'bottom']) area.classList.toggle('hit-' + e, !!(S.dragging && edges[e]));
+  $('clearline').style.top = sc.h - g.floor + 'px';
+  $('clearline').classList.toggle('on', S.guide === 'always' || S.dragging);
+
+  for (const [id, h] of [['addwin', 0], ['timerwin', 0]]) {
+    const el = $(id); if (el.hidden) continue;
+    el.style.left = (px + 159 - el.offsetWidth) + 'px';
+    el.style.top = cssTop(sc, py + 56 + 8, el.offsetHeight) + 'px';
+  }
+  dock.classList.toggle('hidden', S.dock === 'hidden');
+  sizeDock(null);
+
+  const moved = g.off.x || g.off.y;
+  $('where').textContent = moved ? `Moved ${g.off.x} pt left, ${g.off.y} pt up` : 'At the usual spot';
+  const cut = (S.saved.x > g.maxX || S.saved.y > g.maxY) ? ` Saved move (${S.saved.x} left, ${S.saved.y} up) is cut down to fit.` : '';
+  $('room').textContent = `This display allows up to ${g.maxX} pt left and ${g.maxY} pt up.${cut}`;
+  $('reset').disabled = !(S.saved.x || S.saved.y);
+  document.querySelectorAll('[data-screen]').forEach(b => b.setAttribute('aria-pressed', b.dataset.screen === S.screen));
+  document.querySelectorAll('[data-dock]').forEach(b => b.setAttribute('aria-pressed', b.dataset.dock === S.dock));
+  document.querySelectorAll('[data-guide]').forEach(b => b.setAttribute('aria-pressed', b.dataset.guide === S.guide));
+  $('mag').setAttribute('aria-pressed', S.mag);
+}
+
+// Dock
+dock.innerHTML = ICONS.map(c => c === '|' ? '<span class="sep"></span>' : `<i style="--c:${c}"></i>`).join('');
+function sizeDock(pointerX) {
+  dock.querySelectorAll('i').forEach(i => {
+    let s = S.tile;
+    if (S.mag && pointerX != null) {
+      const r = i.getBoundingClientRect(), d = Math.abs((r.left + r.width / 2) - pointerX) / scale;
+      s = S.tile + (S.large - S.tile) * Math.max(0, Math.cos(Math.min(d / (S.tile * 2.2), 1) * Math.PI / 2));
+    }
+    i.style.width = i.style.height = s + 'px';
+  });
+}
+screenEl.addEventListener('pointermove', e => {
+  if (S.dragging) return;
+  const r = screenEl.getBoundingClientRect(), fromBottom = (r.bottom - e.clientY) / scale;
+  if (S.dock === 'hidden') {
+    if (fromBottom < 6) dock.classList.add('peek');
+    else if (fromBottom > S.tile + 12 + (S.mag ? S.large - S.tile : 0) + 6) dock.classList.remove('peek');
+  }
+  const d = dock.getBoundingClientRect();
+  sizeDock(e.clientY >= d.top - 20 && e.clientX > d.left - 30 && e.clientX < d.right + 30 ? e.clientX : null);
+});
+screenEl.addEventListener('pointerleave', () => { dock.classList.remove('peek'); sizeDock(null); });
+
+// Panels and clicks
+function toast(t) { const el = $('toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => el.hidden = true, 1400); }
+function openPanel(name) {
+  S.open = S.open === name ? null : name;
+  $('addwin').hidden = S.open !== 'add'; $('timerwin').hidden = S.open !== 'timer';
+  $('plus').setAttribute('aria-expanded', S.open === 'add'); $('ring').setAttribute('aria-expanded', S.open === 'timer');
+  layout(); if (S.open === 'add') $('addtitle').focus();
+}
+function activate(btn) {
+  if (!btn) return;
+  if (btn.id === 'dash') toast('Dashboard opens');
+  if (btn.id === 'plus') openPanel('add');
+  if (btn.id === 'ring') openPanel('timer');
+}
+pill.addEventListener('click', e => { if (e.detail === 0) activate(e.target.closest('button')); });  // keyboard only; pointer handled below
+document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => openPanel(null));
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (S.open) openPanel(null); closeMenu(); } });
+
+// Drag: a press becomes a drag once it moves 4 points.
+let press = null;
+pill.addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  const g = geo();
+  press = {sx: e.clientX, sy: e.clientY, ox: g.off.x, oy: g.off.y, btn: e.target.closest('button'), id: e.pointerId};
+  pill.setPointerCapture(e.pointerId);
+});
+pill.addEventListener('pointermove', e => {
+  if (!press) return;
+  const dx = (e.clientX - press.sx) / scale, dy = (e.clientY - press.sy) / scale;
+  if (!S.dragging && Math.hypot(dx, dy) < THRESHOLD) return;
+  if (!S.dragging) { S.dragging = true; pill.classList.add('dragging'); if (S.open) openPanel(null); closeMenu(); }
+  const g = geo(), wantX = press.ox - dx, wantY = press.oy - dy;
+  const x = Math.round(Math.min(Math.max(wantX, 0), g.maxX)), y = Math.round(Math.min(Math.max(wantY, 0), g.maxY));
+  edges = {left: wantX >= g.maxX, right: wantX <= 0, top: wantY >= g.maxY, bottom: wantY <= 0};
+  S.saved = {x, y}; layout();
+});
+function endPress(e, cancelled) {
+  if (!press) return;
+  const wasDrag = S.dragging, btn = press.btn; press = null;
+  S.dragging = false; edges = {}; pill.classList.remove('dragging'); layout();
+  if (!wasDrag && !cancelled) activate(btn);
+}
+pill.addEventListener('pointerup', e => endPress(e, false));
+pill.addEventListener('pointercancel', e => endPress(e, true));
+pill.addEventListener('keydown', e => {
+  if (!e.altKey || !e.key.startsWith('Arrow')) return;
+  e.preventDefault();
+  const g = geo(), s = {x: g.off.x, y: g.off.y};
+  if (e.key === 'ArrowLeft') s.x += NUDGE; if (e.key === 'ArrowRight') s.x -= NUDGE;
+  if (e.key === 'ArrowUp') s.y += NUDGE; if (e.key === 'ArrowDown') s.y -= NUDGE;
+  S.saved = {x: Math.min(Math.max(s.x, 0), g.maxX), y: Math.min(Math.max(s.y, 0), g.maxY)}; layout();
+});
+
+// Menu bar extra
+const menu = $('menu'), extra = $('extra');
+function closeMenu() { menu.hidden = true; extra.setAttribute('aria-expanded', 'false'); }
+extra.onclick = e => {
+  e.stopPropagation(); const open = menu.hidden; menu.hidden = !open; extra.setAttribute('aria-expanded', open);
+  if (open) { const r = extra.getBoundingClientRect(), s = screenEl.getBoundingClientRect(); menu.style.left = ((r.left - s.left) / scale - 10) + 'px'; menu.querySelector('button:not(:disabled)').focus(); }
+};
+document.addEventListener('click', e => { if (!menu.contains(e.target)) closeMenu(); });
+$('reset').onclick = () => { S.saved = {x: 0, y: 0}; closeMenu(); layout(); toast('Pill is back in its usual spot'); };
+menu.querySelectorAll('[data-act]').forEach(b => b.onclick = () => { closeMenu(); toast(b.dataset.act === 'Dashboard' ? 'Dashboard opens' : b.dataset.act + ' (not part of this demo)'); });
+
+// Demo controls
+document.querySelectorAll('[data-screen]').forEach(b => b.onclick = () => { S.screen = b.dataset.screen; layout(); });
+document.querySelectorAll('[data-dock]').forEach(b => b.onclick = () => { S.dock = b.dataset.dock; layout(); });
+document.querySelectorAll('[data-guide]').forEach(b => b.onclick = () => { S.guide = b.dataset.guide; layout(); });
+$('mag').onclick = () => { S.mag = !S.mag; layout(); };
+document.querySelectorAll('[data-theme-set]').forEach(b => b.onclick = () => {
+  document.documentElement.dataset.theme = b.dataset.themeSet;
+  document.querySelectorAll('[data-theme-set]').forEach(x => x.setAttribute('aria-pressed', x === b));
+});
+document.querySelector('[data-theme-set=light]').setAttribute('aria-pressed', 'true');
+new ResizeObserver(layout).observe($('frame'));
+layout();
+</script>
