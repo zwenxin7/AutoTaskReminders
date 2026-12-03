@@ -7,6 +7,7 @@ final class InteractivePanel: NSPanel {
 }
 
 enum TextInputIdentifier: String, CaseIterable {
+    case calendarNewItem = "text-input.calendar-new-item"
     case ideaAdd = "text-input.idea-add"
     case habitName = "text-input.habit-name"
     case miniProgressNote = "text-input.mini-progress-note"

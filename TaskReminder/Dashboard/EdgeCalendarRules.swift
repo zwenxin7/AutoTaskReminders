@@ -30,10 +30,12 @@ struct EdgeCalendarEntry: Identifiable, Equatable {
     var completedAt: Date?
     /// An open session's planned end, shown as an outline past the work so far.
     var plannedEnd: Date?
-    /// Planned sessions that can be moved, resized or removed here.
+    /// Planned sessions and TaskReminder's own one-time events, which can be moved, resized or removed here.
     var editable = false
-    var minimumMinutes = 15
-    var maximumMinutes = 240
+    var minimumMinutes = DailyPlanRules.minimumMinutes
+    var maximumMinutes = 1_440
+    /// Set for an event saved in TaskReminder that doesn't repeat.
+    var eventID: UUID?
     var deadline: Date?
 
     var isDeadline: Bool { if case .deadline = source { return true }; return false }
@@ -101,10 +103,12 @@ enum EdgeCalendarRules {
         }
         for occurrence in CalendarScheduleRules.occurrences(events: events, exceptions: exceptions, on: day, calendar: calendar) {
             let event = occurrence.event
+            let ownsOneTime = event.recurrence == .none && !event.isAllDay
             result.append(.init(id: "schedule:\(occurrence.id)", title: event.title,
                                 start: occurrence.startDate, end: occurrence.endDate, allDay: event.isAllDay,
                                 colorHex: event.colorHex, source: .event,
-                                detail: [event.location, event.notes].filter { !$0.isEmpty }.joined(separator: "\n")))
+                                detail: [event.location, event.notes].filter { !$0.isEmpty }.joined(separator: "\n"),
+                                editable: ownsOneTime, eventID: ownsOneTime ? event.id : nil))
         }
         // Work replaces its plan: a session that was started, or worked on during its time.
         func wasWorked(_ taskID: String, _ start: Date, _ end: Date) -> Bool {

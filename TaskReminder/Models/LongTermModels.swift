@@ -268,7 +268,7 @@ struct ScheduleEvent: Identifiable, Codable, Equatable, Sendable {
         self.notes = notes
         self.colorHex = colorHex
         self.startDate = startDate
-        self.endDate = max(endDate, startDate.addingTimeInterval(15 * 60))
+        self.endDate = max(endDate, startDate.addingTimeInterval(Double(DailyPlanRules.minimumMinutes) * 60))
         self.isAllDay = isAllDay
         self.recurrence = recurrence
         self.weekdays = weekdays

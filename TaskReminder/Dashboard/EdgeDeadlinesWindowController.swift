@@ -125,7 +125,7 @@ final class EdgeDeadlinesWindowController: NSObject, NSWindowDelegate {
             .sink { [weak self] _, _ in self?.refreshAvailability() }
             .store(in: &subscriptions)
         let choosing = planning.$choices.map { $0 != nil }
-            .combineLatest(ideas.$prompt.map { $0 != nil }, ideas.$isTyping).map { $0 || $1 || $2 }
+            .combineLatest(ideas.$prompt.map { $0 != nil }, ideas.$isTyping, presentation.$isComposing).map { $0 || $1 || $2 || $3 }
         let busy = planning.$checkingTaskID.map { $0 != nil }.combineLatest(ideas.$holdsOpen, presentation.$holdsCalendar)
             .map { $0 || $1 || $2 }
         choosing.combineLatest(busy)

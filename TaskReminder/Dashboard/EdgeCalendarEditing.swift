@@ -1,10 +1,39 @@
 import AppKit
 import SwiftUI
 
-/// Time limits for moving and resizing a planned session in the sidebar Calendar.
-/// They match the main Calendar: 15-minute steps, within one day and never in the past.
+/// Time limits for creating, moving and resizing in the sidebar Calendar: within one day and never in the past.
+/// Moving uses 15-minute steps, like the main Calendar. Creating and resizing use 5, so 10 minutes is possible.
 enum EdgeCalendarEditRules {
     static let step: TimeInterval = 15 * 60
+    static let fineStep: TimeInterval = 5 * 60
+
+    static func nextFineStep(after now: Date) -> Date {
+        Date(timeIntervalSinceReferenceDate: ((now.timeIntervalSinceReferenceDate / fineStep).rounded(.down) + 1) * fineStep)
+    }
+
+    /// The box made by pressing at one time and dragging to another, in either direction.
+    /// Nil on a past day, or when today has no room left.
+    static func created(from press: Date, to pointer: Date, on day: Date, now: Date,
+                        minimum: Int = DailyPlanRules.minimumMinutes,
+                        calendar: Calendar = .autoupdatingCurrent) -> DateInterval? {
+        let start = calendar.startOfDay(for: day), today = calendar.startOfDay(for: now)
+        guard start >= today else { return nil }
+        let earliest = start > today ? start : nextFineStep(after: now)
+        let end = dayEnd(day, calendar: calendar), length = Double(minimum) * 60
+        guard end.timeIntervalSince(earliest) >= length else { return nil }
+        func snapped(_ date: Date) -> Date {
+            Date(timeIntervalSinceReferenceDate: (date.timeIntervalSinceReferenceDate / fineStep).rounded() * fineStep)
+        }
+        let anchor = snapped(press), point = snapped(pointer)
+        var lower = min(anchor, point), upper = max(anchor, point)
+        if upper.timeIntervalSince(lower) < length {
+            if point >= anchor { upper = lower.addingTimeInterval(length) } else { lower = upper.addingTimeInterval(-length) }
+        }
+        lower = max(lower, earliest)
+        upper = min(max(upper, lower.addingTimeInterval(length)), end)
+        lower = min(lower, upper.addingTimeInterval(-length))
+        return DateInterval(start: lower, end: upper)
+    }
 
     static func nextQuarter(after now: Date) -> Date {
         // Every current time zone offset is a multiple of 15 minutes.
@@ -35,16 +64,26 @@ enum EdgeCalendarEditRules {
     /// A start that has passed can't change, and a session can't end in the past.
     static func resized(_ original: DateInterval, top: Bool, minutes: Double, minimum: Int, maximum: Int, now: Date,
                         calendar: Calendar = .autoupdatingCurrent) -> DateInterval {
-        let value = CalendarGridRules.resized(original, top: top, minutes: minutes, maximumMinutes: Double(maximum),
-                                              minimumMinutes: Double(minimum), calendar: calendar)
+        let delta = (minutes * 60 / fineStep).rounded() * fineStep
+        let shortest = Double(minimum) * 60, longest = Double(maximum) * 60
+        let value: DateInterval
+        if top {
+            let earliest = max(calendar.startOfDay(for: original.start), original.end.addingTimeInterval(-longest))
+            value = DateInterval(start: min(original.end.addingTimeInterval(-shortest), max(earliest, original.start.addingTimeInterval(delta))),
+                                 end: original.end)
+        } else {
+            let latest = min(dayEnd(original.start, calendar: calendar), original.start.addingTimeInterval(longest))
+            value = DateInterval(start: original.start,
+                                 end: min(latest, max(original.start.addingTimeInterval(shortest), original.end.addingTimeInterval(delta))))
+        }
         if top {
             guard original.start > now else { return original }
-            let earliest = earliestStart(on: original.start, now: now, calendar: calendar) ?? original.start
+            let earliest = original.start > now ? max(nextFineStep(after: now), calendar.startOfDay(for: original.start)) : original.start
             return value.start >= earliest ? value : DateInterval(start: min(earliest, original.start), end: original.end)
         }
         guard value.end <= now else { return value }
         let end = min(dayEnd(original.start, calendar: calendar), original.start.addingTimeInterval(Double(maximum) * 60),
-                      max(nextQuarter(after: now), original.start.addingTimeInterval(Double(minimum) * 60)))
+                      max(nextFineStep(after: now), original.start.addingTimeInterval(Double(minimum) * 60)))
         return DateInterval(start: original.start, end: end)
     }
 
@@ -70,11 +109,11 @@ enum EdgeCalendarEditRules {
         return "Overlaps \(first.title)" + (hits.count > 1 ? " + \(hits.count - 1) more" : "")
     }
 
-    static func lengthOptions(minimum: Int, maximum: Int) -> [Int] {
+    /// The minimum, then every 15 minutes, plus the current length if it's between those.
+    static func lengthOptions(minimum: Int, maximum: Int, including current: Int? = nil) -> [Int] {
         let first = Int((Double(minimum) / 15).rounded(.up)) * 15
-        return ([minimum] + Array(stride(from: first, through: min(maximum, 1_440), by: 15))).reduce(into: []) {
-            if $0.last != $1 { $0.append($1) }
-        }
+        let values = [minimum] + Array(stride(from: first, through: min(maximum, 1_440), by: 15)) + [current].compactMap { $0 }
+        return Set(values.filter { $0 >= minimum && $0 <= max(maximum, minimum) }).sorted()
     }
 }
 
@@ -82,7 +121,13 @@ enum EdgeCalendarEditRules {
 /// The block follows the pointer, shows the snapped time and saves when dropped.
 @MainActor
 final class EdgeCalendarDragController: ObservableObject {
-    enum Mode: Equatable { case move, top, bottom }
+    enum Mode: Equatable { case move, top, bottom, create }
+
+    /// The box drawn while creating. It isn't saved until the editor saves it.
+    static func newEntry(_ interval: DateInterval) -> EdgeCalendarEntry {
+        EdgeCalendarEntry(id: "new", title: "New", start: interval.start, end: interval.end, allDay: false,
+                          colorHex: "#5B8DEF", source: .event, editable: true)
+    }
 
     struct Drag: Equatable {
         var entry: EdgeCalendarEntry
@@ -97,6 +142,8 @@ final class EdgeCalendarDragController: ObservableObject {
         var noRoom = false
         var homeDay: Date
         var homePosition: CGFloat
+        /// Where a new box was started.
+        var press: Date?
     }
 
     @Published private(set) var drag: Drag?
@@ -116,6 +163,9 @@ final class EdgeCalendarDragController: ObservableObject {
     var restore: (Date, CGFloat) -> Void = { _, _ in }
     var commit: (Drag) -> Void = { _ in }
     var noRoom: () -> Void = {}
+    /// A new box was drawn. The editor decides what it becomes.
+    var create: (DateInterval) -> Void = { _ in }
+    var noRoomToCreate: () -> Void = {}
 
     private var monitor: Any?
     private var turnTimer: Timer?
@@ -147,10 +197,18 @@ final class EdgeCalendarDragController: ObservableObject {
         }
         let y = documentY(point, in: scroll)
         let shownDay = calendar.startOfDay(for: day())
+        var entry = entry
+        var press: Date?
+        if mode == .create {
+            let pressed = CalendarGridRules.date(on: shownDay, minute: minutes(y), snapping: false, calendar: calendar)
+            guard let box = EdgeCalendarEditRules.created(from: pressed, to: pressed, on: shownDay, now: now(), calendar: calendar) else { return }
+            press = pressed
+            entry = Self.newEntry(box)
+        }
         drag = Drag(entry: entry, mode: mode, original: DateInterval(start: entry.start, end: entry.end),
                     current: DateInterval(start: entry.start, end: entry.end),
                     grabMinutes: minutes(y) - entry.start.timeIntervalSince(shownDay) / 60,
-                    startY: y, startPoint: point, homeDay: shownDay, homePosition: scroll.contentView.bounds.minY)
+                    startY: y, startPoint: point, homeDay: shownDay, homePosition: scroll.contentView.bounds.minY, press: press)
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp, .keyDown]) { [weak self] event in
             let passes = MainActor.assumeIsolated { self?.handle(event) ?? true }
             return passes ? event : nil
@@ -193,7 +251,14 @@ final class EdgeCalendarDragController: ObservableObject {
         drag = nil
         guard current.moved else { return }
         suppressUntil = Date().addingTimeInterval(0.3)
-        if current.noRoom {
+        if current.mode == .create {
+            // Open the editor after this release reaches SwiftUI. The editor stops presses on the timeline,
+            // and a gesture that never sees its release ignores every later press.
+            let box = current.current, noRoom = current.noRoom
+            RunLoop.main.perform(inModes: [.common]) { [weak self] in
+                MainActor.assumeIsolated { noRoom ? self?.noRoomToCreate() : self?.create(box) }
+            }
+        } else if current.noRoom {
             restore(current.homeDay, current.homePosition)
             noRoom()
         } else if current.current != current.original {
@@ -238,6 +303,12 @@ final class EdgeCalendarDragController: ObservableObject {
                 let offset = current.original.start.timeIntervalSince(calendar.startOfDay(for: current.original.start))
                 current.current = DateInterval(start: shownDay.addingTimeInterval(offset), duration: current.original.duration)
             }
+        case .create:
+            let pointer = CalendarGridRules.date(on: shownDay, minute: minutes(y), snapping: false, calendar: calendar)
+            if let press = current.press,
+               let value = EdgeCalendarEditRules.created(from: press, to: pointer, on: shownDay, now: now(), calendar: calendar) {
+                current.current = value; current.noRoom = false
+            } else { current.noRoom = true }
         case .top, .bottom:
             current.current = EdgeCalendarEditRules.resized(current.original, top: current.mode == .top,
                 minutes: Double((y - current.startY) / hourHeight * 60), minimum: current.entry.minimumMinutes,

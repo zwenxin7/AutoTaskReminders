@@ -13,6 +13,8 @@ final class EdgeDeadlinePresentation: ObservableObject {
     @Published var calendarDay = Calendar.autoupdatingCurrent.startOfDay(for: Date())
     /// A drag or unsaved change in Calendar. The panel stays open, even if the pointer leaves.
     @Published var holdsCalendar = false
+    /// The sidebar Calendar's new-item editor is open, so the panel needs keyboard focus.
+    @Published var isComposing = false
     var calendarPosition: CGFloat = {
         let calendar = Calendar.autoupdatingCurrent
         let day = calendar.startOfDay(for: Date())

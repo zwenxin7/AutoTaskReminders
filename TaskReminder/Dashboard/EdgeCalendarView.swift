@@ -23,6 +23,7 @@ struct EdgeCalendarWorkspace: View {
     @ObservedObject private var health = AppHealthState.shared
     @ObservedObject private var themes = ListThemeStore.shared
     @ObservedObject private var history = WorkHistoryStore.shared
+    @ObservedObject private var focus = FocusStore.shared
     @StateObject private var feed = EdgeCalendarFeed()
     @State private var selectedIDs = LongTermStore.shared.selectedCalendarIDs
     @State private var revision = 0
@@ -63,12 +64,19 @@ struct EdgeCalendarWorkspace: View {
                 anchors: store.anchors, colors: themes.colors, work: work) : [])
         }
     }
+    /// Today's, then this week's tasks that have no upcoming session.
+    private var suggested: [String] {
+        let now = presentation.now
+        let scheduled = Set(plans.plannedCalendarBlocks.filter { [.pending, .started].contains($0.state) && $0.endDate > now }.map(\.taskID))
+        return (focus.choices(on: now) + focus.choices(in: focus.period(.week))).filter { !scheduled.contains($0) }
+    }
+
     var body: some View {
         let work = work
         VStack(spacing: 0) {
             EdgeCalendarDayView(presentation: presentation, pages: pages(work),
                 summary: health.canUseLocalData ? EdgeCalendarRules.summary(on: presentation.calendarDay, work: work) : (0, 0),
-                planning: planning,
+                planning: planning, tasks: health.hasReminderSnapshot ? sync.planningTasks : [], suggested: suggested,
                 showsEmptyState: !feed.loading && feed.error == nil && health.calendar.isUsable && health.hasReminderSnapshot,
                 onStart: onStart, onClose: onClose)
             if let message = health.storage.message ?? feed.error ?? health.calendar.message {
@@ -133,6 +141,8 @@ struct EdgeCalendarDayView: View {
     @ObservedObject var planning: EdgePlanningModel
     let pages: [EdgeCalendarPage]
     let summary: (done: Int, focus: TimeInterval)
+    var tasks: [TaskItem] = []
+    var suggested: [String] = []
     let showsEmptyState: Bool
     let onStart: (EdgeCalendarEntry) -> Void
     let onClose: () -> Void
@@ -149,6 +159,11 @@ struct EdgeCalendarDayView: View {
     @State private var allDayExpanded = false
     @State private var draft: EdgeCalendarDraft?
     @State private var addedStart: Date?
+    /// A box drawn on empty time, waiting for the editor.
+    @State private var newItem: DateInterval?
+    @State private var deleteMonitor: Any?
+    /// The key monitor keeps the view as it was when installed, so it only records the press.
+    @State private var deleteRequests = 0
     private var calendar: Calendar { .autoupdatingCurrent }
     private var current: [EdgeCalendarEntry] { pages.first { calendar.isDate($0.day, inSameDayAs: presentation.calendarDay) }?.entries ?? [] }
     /// Details stay open while their change previews on another day.
@@ -158,15 +173,17 @@ struct EdgeCalendarDayView: View {
     }
     private var selectedGroup: [EdgeCalendarEntry] { current.filter { groupIDs.contains($0.id) } }
     private var today: Date { calendar.startOfDay(for: presentation.now) }
-    private var holds: Bool { dragging.drag != nil || draft != nil }
+    private var holds: Bool { dragging.drag != nil || draft != nil || newItem != nil }
 
     init(presentation: EdgeDeadlinePresentation, pages: [EdgeCalendarPage], summary: (done: Int, focus: TimeInterval) = (0, 0),
-         planning: EdgePlanningModel = .shared, showsEmptyState: Bool = true,
+         planning: EdgePlanningModel = .shared, tasks: [TaskItem] = [], suggested: [String] = [], showsEmptyState: Bool = true,
          onStart: @escaping (EdgeCalendarEntry) -> Void, onClose: @escaping () -> Void) {
         self.presentation = presentation
         self.planning = planning
         self.pages = pages
         self.summary = summary
+        self.tasks = tasks
+        self.suggested = suggested
         self.showsEmptyState = showsEmptyState
         self.onStart = onStart
         self.onClose = onClose
@@ -190,9 +207,14 @@ struct EdgeCalendarDayView: View {
                     onScrollView: { dragging.scrollView = $0 }) {
                         ZStack(alignment: .topLeading) {
                             ForEach(Array(pages.enumerated()), id: \.element.day) { index, page in
-                                EdgeCalendarTimeline(page: page, now: presentation.now, ghostID: ghostID,
+                                EdgeCalendarTimeline(page: page, now: presentation.now, ghostID: ghostID, selectedID: selectedID,
                                     onSelect: select, onGroup: { groupIDs = Set($0.map(\.id)) },
-                                    onArm: { dragging.arm($0, mode: $1) }, consumesClick: { dragging.consumesClick() })
+                                    onArm: { entry, mode in
+                                        // While the editor is open, the timeline only shows the box.
+                                        guard newItem == nil else { return }
+                                        dragging.arm(entry, mode: mode)
+                                    }, consumesClick: { dragging.consumesClick() || newItem != nil },
+                                    onNew: openNew)
                                     .frame(width: geometry.size.width)
                                     .offset(x: CGFloat(index - 1) * geometry.size.width + offset)
                                     .accessibilityHidden(index != 1)
@@ -203,12 +225,13 @@ struct EdgeCalendarDayView: View {
                         .clipped()
                         // Save or cancel first, so a click elsewhere can't lose the change.
                         .allowsHitTesting(draft == nil)
+                        .accessibilityAction(named: "New task or event") { openNew(at: nil) }
                         .focusable()
                         .onMoveCommand(perform: handleMove)
                         .onExitCommand(perform: handleEscape)
                     }
                     .overlay(alignment: .topLeading) {
-                        if current.isEmpty && showsEmptyState {
+                        if current.isEmpty && showsEmptyState && newItem == nil && dragging.drag == nil {
                             Text("No events or tasks").font(.system(size: 11)).foregroundColor(.secondary)
                                 .padding(.leading, 42).padding(.top, 20).allowsHitTesting(false)
                                 .accessibilityIdentifier("edge-calendar-empty")
@@ -221,7 +244,16 @@ struct EdgeCalendarDayView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if let selected {
+            if newItem != nil {
+                EdgeCalendarNewItemView(interval: Binding(get: { newItem ?? DateInterval() }, set: { value in
+                        newItem = value
+                        if !calendar.isDate(value.start, inSameDayAs: presentation.calendarDay) {
+                            presentation.calendarDay = calendar.startOfDay(for: value.start)
+                        }
+                    }), planning: planning, tasks: tasks, suggested: suggested,
+                    entries: current, now: presentation.now, onClose: { newItem = nil })
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if let selected {
                 detail(selected)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if !selectedGroup.isEmpty {
@@ -257,6 +289,9 @@ struct EdgeCalendarDayView: View {
         .onExitCommand(perform: handleEscape)
         .onPreferenceChange(EdgeCalendarArrowFrames.self) { dragging.arrowFrames = $0 }
         .onAppear(perform: configureDragging)
+        .onAppear(perform: watchDeleteKey)
+        .onChange(of: newItem != nil) { presentation.isComposing = $0 }
+        .onChange(of: deleteRequests) { _ in if let selected { deleteItem(selected) } }
         .onChange(of: presentation.calendarDay) { _ in
             // A change being previewed on another day keeps its details open.
             guard dragging.drag == nil, draft == nil else { return }
@@ -267,9 +302,13 @@ struct EdgeCalendarDayView: View {
         .onChange(of: groupIDs) { _ in cancelSwipe() }
         .onChange(of: holds) { presentation.holdsCalendar = $0 }
         .onChange(of: presentation.isPresented) { shown in
-            if !shown { dragging.cancel(); discardDraft(); cancelSwipe(); selectedID = nil; groupIDs = [] }
+            if !shown { dragging.cancel(); discardDraft(); cancelSwipe(); selectedID = nil; groupIDs = []; newItem = nil }
         }
-        .onDisappear { cancelSwipe(); dragging.cancel(); presentation.holdsCalendar = false }
+        .onDisappear {
+            cancelSwipe(); dragging.cancel(); presentation.holdsCalendar = false; presentation.isComposing = false
+            if let deleteMonitor { NSEvent.removeMonitor(deleteMonitor) }
+            deleteMonitor = nil
+        }
     }
 
     // MARK: Navigation
@@ -312,7 +351,7 @@ struct EdgeCalendarDayView: View {
                 .help("Next day · Right arrow").accessibilityLabel("Next day").accessibilityIdentifier("edge-calendar-next")
         }
         .buttonStyle(.plain).padding(.horizontal, 10).frame(height: 35)
-        .disabled(draft != nil)
+        .disabled(draft != nil || newItem != nil)
         .help("Swipe horizontally with two fingers to change day; scroll vertically to browse time")
     }
 
@@ -375,6 +414,7 @@ struct EdgeCalendarDayView: View {
     private var change: (entry: EdgeCalendarEntry, original: DateInterval, interval: DateInterval)? {
         if let drag = dragging.drag, drag.moved { return (drag.entry, drag.original, drag.current) }
         if let draft { return (draft.entry, DateInterval(start: draft.entry.start, end: draft.entry.end), draft.interval) }
+        if let newItem { return (EdgeCalendarDragController.newEntry(newItem), newItem, newItem) }
         return nil
     }
     private var ghostID: String? {
@@ -422,6 +462,62 @@ struct EdgeCalendarDayView: View {
         }
         dragging.commit = { drag in _ = save(drag.entry, from: drag.original, to: drag.current) }
         dragging.noRoom = { planning.report("There's no room left that day, so it wasn't moved.") }
+        dragging.create = { interval in
+            selectedID = nil; groupIDs = []; planning.clearMessage()
+            newItem = interval
+        }
+        dragging.noRoomToCreate = { planning.report("There's no time left today.") }
+    }
+
+    /// Double-click, or the VoiceOver action, opens a 30-minute box. Nil starts at the next quarter hour.
+    private func openNew(at start: Date?) {
+        guard newItem == nil, draft == nil, dragging.drag == nil else { return }
+        let day = calendar.startOfDay(for: presentation.calendarDay)
+        let first = start ?? (calendar.isDate(day, inSameDayAs: presentation.now)
+            ? EdgeCalendarEditRules.nextQuarter(after: presentation.now) : day.addingTimeInterval(9 * 3600))
+        let end = first.addingTimeInterval(30 * 60)
+        guard let box = EdgeCalendarEditRules.created(from: first, to: end, on: day, now: presentation.now, calendar: calendar) else {
+            return planning.report("There's no time left today.")
+        }
+        selectedID = nil; groupIDs = []; planning.clearMessage()
+        newItem = box
+    }
+
+    /// Delete or Backspace removes the selected item, unless a text field is being edited.
+    private func watchDeleteKey() {
+        guard deleteMonitor == nil else { return }
+        deleteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let handled = MainActor.assumeIsolated { () -> Bool in
+                guard [51, 117].contains(event.keyCode), event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
+                      let window = dragging.scrollView?.window, event.window === window,
+                      !Self.isTyping(in: window), newItem == nil, draft == nil, dragging.drag == nil,
+                      selectedID != nil else { return false }
+                deleteRequests += 1
+                return true
+            }
+            return handled ? nil : event
+        }
+    }
+
+    /// A field is being edited only while it is still on screen.
+    static func isTyping(in window: NSWindow) -> Bool {
+        guard let text = window.firstResponder as? NSTextView else { return false }
+        guard text.isFieldEditor else { return true }
+        return (text.delegate as? NSView)?.window === window
+    }
+
+    /// A session leaves the plan and its task stays. Only TaskReminder's own one-time events can be deleted.
+    @discardableResult
+    private func deleteItem(_ entry: EdgeCalendarEntry) -> Bool {
+        if case .planned(_, let blockID) = entry.source, entry.editable, let block = planning.coordinator.session(id: blockID) {
+            planning.remove(block)
+        } else if let id = entry.eventID {
+            planning.deleteEvent(id)
+        } else {
+            return false
+        }
+        selectedID = nil
+        return true
     }
 
     /// Saves a drag or a change in details through the panel's shared Undo.
@@ -437,6 +533,9 @@ struct EdgeCalendarDayView: View {
             guard let anchor = planning.coordinator.anchor(id: anchorID),
                   anchor.startDate == original.start, anchor.endDate == original.end else { planning.report(changed); return false }
             return planning.edit(anchor, to: interval)
+        case .event:
+            guard let id = entry.eventID else { return false }
+            return planning.editEvent(id, from: original, to: interval)
         default:
             return false
         }
@@ -602,14 +701,14 @@ struct EdgeCalendarDayView: View {
                 .buttonStyle(.borderedProminent).disabled(problem != nil || planning.checkingTaskID != nil)
                 .accessibilityIdentifier("edge-calendar-save-edit")
             } else {
-                if case .planned(_, let blockID) = entry.source {
-                    Button("Remove from plan") {
-                        guard let block = planning.coordinator.session(id: blockID) else { return }
-                        planning.remove(block)
-                        selectedID = nil
-                    }
-                    .foregroundColor(.primaryRed).help("Keeps the task and its deadline")
+                if case .planned = entry.source {
+                    Button("Remove from plan") { deleteItem(entry) }
+                    .foregroundColor(.primaryRed).help("Keeps the task and its deadline · Delete")
                     .accessibilityIdentifier("edge-calendar-remove")
+                } else if entry.eventID != nil {
+                    Button("Delete event") { deleteItem(entry) }
+                    .foregroundColor(.primaryRed).help("Delete")
+                    .accessibilityIdentifier("edge-calendar-delete-event")
                 }
                 Spacer()
                 if entry.canStart, entry.status != .missed, calendar.isDate(entry.start, inSameDayAs: presentation.now) {
@@ -682,6 +781,7 @@ struct EdgeCalendarDayView: View {
     }
     private func handleEscape() {
         if dragging.drag != nil { dragging.cancel() }
+        else if newItem != nil { newItem = nil }
         else if selectedID != nil { closeDetails() }
         else if !groupIDs.isEmpty { groupIDs = [] }
         else { onClose() }
@@ -843,10 +943,13 @@ private struct EdgeCalendarTimeline: View {
     let now: Date
     /// The block being moved. Its old place is outlined, so nothing else moves.
     var ghostID: String?
+    var selectedID: String?
     let onSelect: (EdgeCalendarEntry) -> Void
     let onGroup: ([EdgeCalendarEntry]) -> Void
     var onArm: (EdgeCalendarEntry, EdgeCalendarDragController.Mode) -> Void = { _, _ in }
     var consumesClick: () -> Bool = { false }
+    /// Double-click on empty time.
+    var onNew: (Date) -> Void = { _ in }
     private let hourHeight: CGFloat = 56
     private var calendar: Calendar { .autoupdatingCurrent }
 
@@ -860,12 +963,24 @@ private struct EdgeCalendarTimeline: View {
             }
             let groupedIDs = Set(dense.flatMap { $0.map(\.id) })
             ZStack(alignment: .topLeading) {
+                // Empty time: press and drag to draw a new box, or double-click.
+                Color.clear.contentShape(Rectangle())
+                    .frame(width: geometry.size.width, height: CGFloat(hours) * hourHeight + 20)
+                    .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in
+                        onArm(EdgeCalendarDragController.newEntry(DateInterval(start: day, duration: 600)), .create)
+                    })
+                    .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { value in
+                        onNew(CalendarGridRules.date(on: day, minute: Double((value.location.y - 5) / hourHeight * 60), calendar: calendar))
+                    })
+                    .accessibilityHidden(true)
                 ForEach(0...hours, id: \.self) { hour in
                     HStack(spacing: 4) {
                         Text(day.addingTimeInterval(Double(hour) * 3600).formatted(.dateTime.hour(.defaultDigits(amPM: .abbreviated))))
                             .font(.system(size: 8)).monospacedDigit().foregroundColor(.secondary).frame(width: 30, alignment: .trailing)
                         Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 0.5)
                     }.offset(y: CGFloat(hour) * hourHeight).accessibilityHidden(true)
+                    // Labels only. Otherwise a press near each hour misses the empty time beneath.
+                    .allowsHitTesting(false)
                 }
                 ForEach(page.entries.filter { !$0.allDay && !groupedIDs.contains($0.id) }) { entry in
                     let column = columns[entry.id] ?? (0, 1)
@@ -921,6 +1036,11 @@ private struct EdgeCalendarTimeline: View {
             Button { if !consumesClick() { onSelect(entry) } } label: {
                 EdgeCalendarBlock(entry: entry, height: height, now: now, wide: wide)
                     .frame(width: width, height: height, alignment: .topLeading)
+                    .overlay {
+                        if entry.id == selectedID {
+                            RoundedRectangle(cornerRadius: 3).stroke(Color.primaryBlue, lineWidth: 1.5).allowsHitTesting(false)
+                        }
+                    }
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -929,14 +1049,22 @@ private struct EdgeCalendarTimeline: View {
             .accessibilityHint(entry.editable ? "Opens the time to change it. You can also drag it." : "")
             .accessibilityAction(named: "Edit time") { if entry.editable { onSelect(entry) } }
             .accessibilityIdentifier("edge-calendar-item-\(entry.id)")
+            .accessibilityValue(entry.id == selectedID ? "Selected" : "")
             .modifier(EdgeCalendarDragHandles(entry: entry, now: now, onArm: onArm))
         }
     }
 
     private func help(_ entry: EdgeCalendarEntry) -> String {
         let label = "\(entry.kind): \(entry.title)"
-        guard entry.editable else { return label }
-        return label + (entry.status == .missed ? "\nDrag to move · Click for its next free time" : "\nDrag to move · Drag an edge to change its length · Click to edit")
+        guard entry.editable else {
+            switch entry.source {
+            case .event: return label + "\nFrom another calendar or repeating, so it can't be changed here"
+            case .anchor: return label + "\nLong-term session · Change it in Calendar"
+            default: return label
+            }
+        }
+        return label + (entry.status == .missed ? "\nDrag to move · Click for its next free time"
+            : "\nDrag to move · Drag an edge to change its length · Click to edit · Delete to remove")
     }
 
     private func accessibilityLabel(_ entry: EdgeCalendarEntry) -> String {

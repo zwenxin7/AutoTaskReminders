@@ -157,12 +157,12 @@ final class EdgeCalendarEditRulesTests: XCTestCase {
         let current = span(at(14), at(15))
         XCTAssertEqual(EdgeCalendarEditRules.resized(current, top: true, minutes: -60, minimum: 15, maximum: 240, now: now, calendar: calendar), current)
         XCTAssertEqual(EdgeCalendarEditRules.resized(current, top: false, minutes: -60, minimum: 15, maximum: 240, now: now, calendar: calendar),
-                       span(at(14), at(14, 30)))
+                       span(at(14), at(14, 25)), "Resizing uses 5-minute steps, so it can end at the next one after now")
         let later = span(at(15), at(16, 30))
         XCTAssertEqual(EdgeCalendarEditRules.resized(later, top: true, minutes: -180, minimum: 15, maximum: 240, now: now, calendar: calendar),
-                       span(at(14, 30), at(16, 30)))
+                       span(at(14, 25), at(16, 30)))
         XCTAssertEqual(EdgeCalendarEditRules.resized(later, top: false, minutes: 600, minimum: 15, maximum: 240, now: now, calendar: calendar),
-                       span(at(15), at(19)), "Task sessions stop at 4 hours")
+                       span(at(15), at(19)), "A maximum still applies when one is given")
         XCTAssertEqual(EdgeCalendarEditRules.resized(later, top: false, minutes: -600, minimum: 25, maximum: 1_440, now: now, calendar: calendar).duration,
                        25 * 60, "Long-term sessions stay at least 25 minutes")
     }

@@ -26,12 +26,14 @@ struct PhoneTaskReference: Codable, Equatable, Sendable {
 }
 
 struct PhonePlanTime: Codable, Equatable, Sendable {
+    /// iPhone apps built before December 2, 2026 reject the whole synced plan if any session is outside this.
+    static let olderAppMinutes = 15...240
     let start: Date
     let minutes: Int
     var end: Date { start.addingTimeInterval(TimeInterval(minutes) * 60) }
 
     func isValid(calendar: Calendar) -> Bool {
-        guard (15...240).contains(minutes), start.timeIntervalSinceReferenceDate.isFinite,
+        guard minutes >= 10, start.timeIntervalSinceReferenceDate.isFinite,
               calendar.component(.second, from: start) == 0,
               let day = calendar.dateInterval(of: .day, for: start) else { return false }
         return end <= day.end

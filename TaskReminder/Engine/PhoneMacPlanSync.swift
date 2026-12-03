@@ -124,6 +124,11 @@ final class PhoneMacPlanSync: ObservableObject {
                 next.observed[id] = nil
             }
             for block in raw {
+                // Keep the iPhone app's document readable. Remove this when that app accepts any length.
+                guard PhonePlanTime.olderAppMinutes.contains(block.durationMinutes) else {
+                    if next.observed[block.id] != nil { next.replica.edit(block.id, .deleted); next.observed[block.id] = nil }
+                    continue
+                }
                 guard block.endDate > recent, let ref = refs[block.taskID] ?? next.observed[block.id]?.task else { continue }
                 let value = shared(block, ref: ref)
                 if next.observed[block.id] != value {

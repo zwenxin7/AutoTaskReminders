@@ -103,6 +103,10 @@ class TaskScheduler: ObservableObject {
     typealias AvailabilityProvider = @MainActor () -> [AvailabilityBlock]
     
     private var plannedTaskTimer: Timer?
+    /// The event popup on screen, so it can close if its event moves, ends or is deleted.
+    private var presentedEvent: ScheduleEvent?
+    private let eventReminders: @MainActor () -> EventReminderStore = { .shared }
+    private let scheduleEvents: @MainActor () -> [ScheduleEvent] = { LongTermStore.shared.scheduleEvents }
     private var calendarPlanObserver: AnyCancellable?
     private var presentedPlanBlocks: [String: DailyPlanBlock] = [:]
     private var mainTimer: Timer?
@@ -719,6 +723,7 @@ class TaskScheduler: ObservableObject {
         let now = nowProvider()
         defer { armPlannedTaskTimer() }
         refreshDailyStateIfNeeded(at: now)
+        closeStaleEventReminder(at: now)
         if hasUsableReminderSnapshot {
             DailyPlanManager.shared.reconcileCalendarPlan(tasks: ReminderSyncEngine.shared.allTasks, at: now)
             for (id, presented) in presentedPlanBlocks {
@@ -753,15 +758,20 @@ class TaskScheduler: ObservableObject {
         // Work that runs late must not delay the next plan. Skip only tasks already in progress,
         // so their own sessions can't hold back another task's reminder.
         let plannedBlock = DailyPlanManager.shared.nextScheduledBlock(at: now) { !isWorking(on: $0.taskID) }
+        let dueEvent = plannedBlock == nil ? eventReminders().due(at: now, events: scheduleEvents()) : nil
         let action = TaskSchedulerTickPolicy.action(
             hasPendingClassification: hasEligibleClassification(at: now),
             hasBlockingPopup: AlertWindowController.shared.hasBlockingPopup(),
             isWithinActiveTime: CalendarDetector.shared.isWithinActiveTime(date: now),
             isInDND: CalendarDetector.shared.isInDNDPeriod(date: now),
-            hasPlannedReminder: plannedBlock != nil
+            hasPlannedReminder: plannedBlock != nil || dueEvent != nil
         )
         switch action {
         case .presentPlannedReminder:
+            if plannedBlock == nil, let event = dueEvent {
+                showEventReminder(event, at: now)
+                return
+            }
             if let block = plannedBlock,
                let task = ReminderSyncEngine.shared.task(withID: block.taskID),
                showTaskPopup(task: task, plannedBlock: block) {
@@ -931,13 +941,40 @@ class TaskScheduler: ObservableObject {
         let now = nowProvider()
         let dates = DailyPlanManager.shared.calendarBlocks(on: now).filter { $0.state == .pending }.flatMap { block in
             [block.snoozedUntil ?? block.startDate, block.endDate].filter { $0 > now }
-        }
-        guard let next = dates.min() else { return }
+        } + [eventReminders().nextTime(after: now, events: scheduleEvents()), presentedEvent?.endDate].compactMap { $0 }
+        guard let next = dates.filter({ $0 > now }).min() else { return }
         let timer = Timer(timeInterval: max(0.1, next.timeIntervalSince(now)), repeats: false) { [weak self] _ in
             Task { @MainActor in self?.evaluateNow() }
         }
         plannedTaskTimer = timer
         RunLoop.main.add(timer, forMode: .common)
+    }
+
+    /// Shown once at the event's start. Remind in 5 min shows it again later.
+    private func showEventReminder(_ event: ScheduleEvent, at now: Date) {
+        let reminders = eventReminders()
+        let shown = AlertWindowController.shared.showEventReminder(event, onDelay: { [weak self] in
+            guard let self else { return }
+            reminders.delay(event, from: self.nowProvider())
+            self.presentedEvent = nil
+            self.armPlannedTaskTimer()
+        }, onDismiss: { [weak self] in
+            self?.presentedEvent = nil
+        })
+        guard shown else { return }
+        reminders.didShow(event)
+        presentedEvent = event
+    }
+
+    private func closeStaleEventReminder(at now: Date) {
+        let events = scheduleEvents()
+        eventReminders().prune(events: events, now: now)
+        guard let shown = presentedEvent else { return }
+        let current = events.first { $0.id == shown.id }
+        guard current == nil || current?.startDate != shown.startDate || current?.endDate != shown.endDate
+                || now >= shown.endDate || !eventReminders().includes(shown.id) else { return }
+        AlertWindowController.shared.closePopup(for: AlertWindowController.eventPopupID(shown.id))
+        presentedEvent = nil
     }
 
     func showLongTermAnchor(_ anchor: LongTermAnchor, task: TaskItem) {

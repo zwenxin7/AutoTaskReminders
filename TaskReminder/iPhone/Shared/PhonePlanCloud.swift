@@ -52,7 +52,7 @@ final class PhonePlanCloud {
                   entries.allSatisfy({ id, entry in
                       if case let .plan(plan) = entry {
                           return id == plan.id && !id.isEmpty && !plan.task.externalID.isEmpty &&
-                              (15...240).contains(plan.time.minutes) && plan.time.start.timeIntervalSinceReferenceDate.isFinite
+                              (10...1_500).contains(plan.time.minutes) && plan.time.start.timeIntervalSinceReferenceDate.isFinite
                       }
                       return !id.isEmpty
                   }) else { throw Failure.invalidDocument }

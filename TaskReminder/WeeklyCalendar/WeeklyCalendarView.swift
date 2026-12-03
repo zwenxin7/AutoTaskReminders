@@ -525,7 +525,7 @@ struct WeeklyCalendarView: View {
         return VStack(alignment: .leading, spacing: 1) {
             Text(block.title).font(.system(size: 11.5, weight: .regular)).lineLimit(1)
             if block.durationMinutes >= 45 && width >= 120 {
-                blockTimes(block.interval, maximum: 240) { interval in changeTask(block, to: interval) }.disabled(!editable)
+                blockTimes(block.interval, maximum: 1_440) { interval in changeTask(block, to: interval) }.disabled(!editable)
             }
             if block.state == .needsReplan { Text("Needs replan").font(.system(size: 9)).foregroundColor(.primaryOrange) }
         }
@@ -533,7 +533,7 @@ struct WeeklyCalendarView: View {
         .listThemeSurface(.outer, radius: 6).listTheme(block.taskTypeListID)
         .overlay(RoundedRectangle(cornerRadius: 6).stroke(navigation.selection == "task-" + block.id ? Color.primaryBlue : Color.clear, lineWidth: 1))
         .frame(width: max(18, width - 6))
-        .modifier(interaction(block.interval, day: day, dayWidth: dayWidth, id: "task-" + block.id, editable: editable, maximumMinutes: 240,
+        .modifier(interaction(block.interval, day: day, dayWidth: dayWidth, id: "task-" + block.id, editable: editable, maximumMinutes: 1_440,
             onEdit: { editTask(block) }, onCommit: { changeTask(block, to: $0) }))
         .offset(x: 3, y: yOffset(for: block.startDate))
         .contextMenu {

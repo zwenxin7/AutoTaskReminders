@@ -34,7 +34,7 @@ struct DailyPlanBlockEditor: View {
                 Text("Duration")
                 Spacer()
                 CompactHoverWheelPicker(selection: $block.durationMinutes,
-                    options: stride(from: 15, through: 240, by: 15).map {
+                    options: EdgeCalendarEditRules.lengthOptions(minimum: DailyPlanRules.minimumMinutes, maximum: 1_440, including: block.durationMinutes).map {
                         HoverWheelOption(value: $0, title: HoverWheelRules.durationTitle(minutes: $0))
                     }, compactWidth: 108, accessibilityLabel: "Planned duration")
             }

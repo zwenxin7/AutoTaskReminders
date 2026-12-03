@@ -165,6 +165,13 @@ struct EdgePlanningFooter: View {
             return (value.original == nil ? "Planned " : "Moved to ") +
                 "\(EdgeDeadlineRules.sessionTime(value.saved.startDate, now: now)) · \(value.saved.durationMinutes) min"
         case .addedIdea(_, let week): return "Added to \(week)"
+        case .addedTask(_, let value):
+            return "Added task · \(EdgeDeadlineRules.sessionTime(value.saved.startDate, now: now))"
+        case .createdEvent(let event): return "Added event · \(EdgeDeadlineRules.sessionTime(event.startDate, now: now))"
+        case .editedEvent(let original, let saved):
+            return edited(DateInterval(start: saved.startDate, end: saved.endDate),
+                          changedLength: saved.endDate.timeIntervalSince(saved.startDate) != original.endDate.timeIntervalSince(original.startDate))
+        case .deletedEvent(let event, _): return "Deleted \(event.title.isEmpty ? "event" : event.title)"
         case .removed(let block): return "Removed \(EdgeDeadlineRules.sessionTime(block.startDate, now: now))"
         case .edited(let original, let saved):
             return edited(saved.interval, changedLength: saved.durationMinutes != original.durationMinutes)

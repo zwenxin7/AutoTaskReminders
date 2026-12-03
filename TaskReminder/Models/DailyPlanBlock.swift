@@ -158,6 +158,9 @@ struct DailyPlanCalendarContext {
 }
 
 enum DailyPlanRules {
+    /// A session can be as short as this and last until the end of its day.
+    static let minimumMinutes = 10
+
     static func snappedMinutes(_ minutes: Double) -> Int { Int((minutes / 15).rounded()) * 15 }
 
     static func validation(
@@ -165,8 +168,8 @@ enum DailyPlanRules {
         calendar: Calendar = .autoupdatingCurrent
     ) -> String? {
         guard !task.isCompleted else { return "This task is already completed." }
-        guard (15...240).contains(block.durationMinutes), calendar.component(.second, from: block.startDate) == 0 else {
-            return "Use a minute-precision start and a duration of 15–240 minutes."
+        guard block.durationMinutes >= minimumMinutes, calendar.component(.second, from: block.startDate) == 0 else {
+            return "Use a minute-precision start and a length of at least \(minimumMinutes) minutes."
         }
         let start = calendar.startOfDay(for: day)
         let end = calendar.date(byAdding: .day, value: 1, to: start)!

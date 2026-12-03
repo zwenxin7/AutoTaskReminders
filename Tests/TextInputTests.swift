@@ -18,6 +18,7 @@ struct TextInputTests {
         }
 
         let expectedInputs: Set<TextInputIdentifier> = [
+            .calendarNewItem,
             .ideaAdd,
             .habitName,
             .miniProgressNote,

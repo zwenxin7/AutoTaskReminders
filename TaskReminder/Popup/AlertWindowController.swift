@@ -308,6 +308,21 @@ class AlertWindowController: NSObject, NSWindowDelegate {
         return true
     }
 
+    static func eventPopupID(_ id: UUID) -> String { "event-\(id.uuidString)" }
+
+    /// Returns false when too many popups are open.
+    @discardableResult
+    func showEventReminder(_ event: ScheduleEvent, onDelay: @escaping () -> Void, onDismiss: @escaping () -> Void) -> Bool {
+        let id = Self.eventPopupID(event.id)
+        guard activeWindows[id] != nil || activeWindows.count < maxWindows else { return false }
+        let view = EventReminderView(
+            event: event,
+            onDelay: { [weak self] in self?.closePopup(for: id); onDelay() },
+            onDismiss: { [weak self] in self?.closePopup(for: id); onDismiss() })
+        showPanel(id: id, view: view, size: NSSize(width: 360, height: 150), tracksContentSize: true)
+        return true
+    }
+
     func closePopup(for id: String) {
         if let panel = activeWindows[id] {
             let wasBlocking = panel.isVisible
