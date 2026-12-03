@@ -146,6 +146,48 @@ struct MiniProgressTests {
             "A right-side Dock should move panels left, not up"
         )
 
+        // Moving the pill: a tenth of the width left, a quarter of the height above the Dock up.
+        let clear16 = magnified.clearArea(screenFrame: screen, visibleFrame: noDockReserved)
+        let limit16 = MiniProgressLayout.pillMoveLimit(clearArea: clear16, screenFrame: screen)
+        assert(limit16 == CGSize(width: 171, height: 254), "A 16-inch screen should allow 171 points left and 254 up")
+        let screen13 = NSRect(x: 0, y: 0, width: 1_470, height: 956)
+        let clear13 = magnified.clearArea(screenFrame: screen13, visibleFrame: NSRect(x: 0, y: 0, width: 1_470, height: 922))
+        assert(
+            MiniProgressLayout.pillMoveLimit(clearArea: clear13, screenFrame: screen13) == CGSize(width: 147, height: 217),
+            "A 13-inch screen should allow less room"
+        )
+        let shortScreen = NSRect(x: 0, y: 0, width: 1_280, height: 560)
+        let shortClear = magnified.clearArea(screenFrame: shortScreen, visibleFrame: NSRect(x: 0, y: 0, width: 1_280, height: 526))
+        let shortLimit = MiniProgressLayout.pillMoveLimit(clearArea: shortClear, screenFrame: shortScreen)
+        assert(
+            shortLimit.height == shortClear.height - MiniProgressLayout.screenMargin - MiniProgressLayout.tallestCompanionHeight,
+            "On a short screen, session details above the pill should still fit below the menu bar"
+        )
+        assert(
+            MiniProgressLayout.clampedPillMove(CGPoint(x: 900, y: -40), limit: limit16) == CGPoint(x: 171, y: 0),
+            "A drag past the area's edge should stop at it"
+        )
+        let moved = MiniProgressLayout.movedArea(clear16, by: CGPoint(x: 100, y: 50))
+        let movedPill = MiniProgressLayout.bottomRightFrame(in: moved, size: MiniProgressLayout.petIconSize)
+        let homePill = MiniProgressLayout.bottomRightFrame(in: clear16, size: MiniProgressLayout.petIconSize)
+        assert(
+            movedPill.origin == CGPoint(x: homePill.minX - 100, y: homePill.minY + 50) && moved.maxY == clear16.maxY,
+            "Everything placed from the moved area should follow the pill, keeping the top"
+        )
+        assert(
+            !MiniProgressLayout.isPillDrag(from: .zero, to: CGPoint(x: 2, y: 3))
+                && MiniProgressLayout.isPillDrag(from: .zero, to: CGPoint(x: 0, y: 4)),
+            "A press that moves less than 4 points should stay a click"
+        )
+        let moveDefaults = UserDefaults(suiteName: "MiniProgressTests.pillMove")!
+        moveDefaults.removePersistentDomain(forName: "MiniProgressTests.pillMove")
+        MiniProgressLayout.savePillMove(CGPoint(x: 120, y: 80), moveDefaults)
+        assert(MiniProgressController(defaults: moveDefaults).pillMove == CGPoint(x: 120, y: 80),
+               "The pill's move should be saved and restored")
+        MiniProgressLayout.savePillMove(.zero, moveDefaults)
+        assert(moveDefaults.object(forKey: MiniProgressLayout.pillMoveKey) == nil, "Resetting should forget the move")
+        moveDefaults.removePersistentDomain(forName: "MiniProgressTests.pillMove")
+
         var mainTask = TaskItem(
             id: item.id,
             title: item.title,

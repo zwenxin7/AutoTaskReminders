@@ -2,7 +2,7 @@
 
 Interactive prototype, December 2, 2026. Open `prototype.html` directly, or serve this folder (the `superdesign` entry in `.claude/launch.json`). It uses no network.
 
-> **Prototype only. Not approved, not in the app.**
+> **Approved on December 3, 2026, with the width narrowed to a tenth. It is now in the Mac app.** See [In the Mac app](#in-the-mac-app).
 
 ## The request
 
@@ -21,13 +21,12 @@ The pill went behind the Dock. That was fixed separately (`DockClearance.swift`:
 
 Numbers on your Mac (16″, 1710 × 1107, 59 pt Dock icons, magnified to 76): up to 171 pt left and 254 pt up.
 
-## For the app, if approved
+## In the Mac app
 
-- Store `{x, y}` points in UserDefaults. `MiniProgressLayout.clearArea(on:)` shrinks by that amount from the right and bottom, clamped per screen. Everything already placed from it follows: pill, hover summary, session picker, timer, add window and the collapse animation.
-- Drag: the panel's `performDrag(with:)` would let macOS move it freely, so track the drag by hand instead and clamp each step. Start it only after 4 points of movement, so SwiftUI buttons still get clicks.
-- Add **Reset Pill Position** to the `MenuBarExtra` menu.
-
-## Open questions
-
-- Should ⌥ + arrows stay, or should VoiceOver users only get the reset item?
-- Should the area show while dragging (default here), or never?
+- `MiniProgressLayout` has the rules: `pillMoveLimit`, `clampedPillMove` and `movedArea`. `MiniProgressController.companionArea()` is the Dock-clear area moved with the pill. The pill, hover summary, session picker, timer, add window and collapse animation are all placed from it.
+- `InteractivePanel` turns a press in the pill's row into a drag after 4 points. To the control under the pointer it looks like dragging off and releasing outside it, so no button fires. Presses in session details above the row never drag.
+- `PillDragAreaOverlay` outlines the area while dragging, in a window that ignores the mouse. A side turns solid when the pill reaches it. There's no Dock line, because the area's bottom is already the Dock clearance.
+- The move is saved in UserDefaults (`desktopCompanionPillMove`), once for every display, and fitted to each display. A drag stays on the display where it started.
+- **Reset Pill Position** shows in the menu bar menu only once the pill has moved.
+- **No ⌥ + arrows.** The pill must never take keyboard focus from other apps. VoiceOver has Move pill left, right, up and down (20 points each) and Reset pill position instead.
+- `MiniProgressTests` checks the limits on 16″, 13″ and short screens, clamping, the moved area, the click threshold, and saving.

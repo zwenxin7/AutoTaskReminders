@@ -45,6 +45,10 @@ enum FloatingPanelPresence {
         panel.animationBehavior = old.animationBehavior
         panel.alphaValue = old.alphaValue
         panel.delegate = old.delegate
+        if let old = old as? InteractivePanel {
+            panel.pillDragBandHeight = old.pillDragBandHeight
+            panel.pillDragHandler = old.pillDragHandler
+        }
         let wasVisible = old.isVisible
         let content = old.contentView
         old.delegate = nil

@@ -86,6 +86,49 @@ struct MiniProgressLayout {
             height: size.height
         )
     }
+
+    // MARK: Moving the pill
+
+    /// A press that moves less than this is still a click.
+    static let pillDragThreshold: CGFloat = 4
+    static let pillMoveKey = "desktopCompanionPillMove"
+    /// Session details above the strip: the tallest thing that opens above the pill.
+    static var tallestCompanionHeight: CGFloat {
+        companionSize(timerWidth: compactSize.width, above: expandedSize).height
+    }
+
+    static func isPillDrag(from start: NSPoint, to point: NSPoint) -> Bool {
+        hypot(point.x - start.x, point.y - start.y) >= pillDragThreshold
+    }
+
+    /// How far the pill may move from its usual spot: left by a tenth of the screen's width, and up
+    /// by a quarter of the height above the Dock, while the tallest panel still fits below the menu bar.
+    static func pillMoveLimit(clearArea: NSRect, screenFrame: NSRect) -> CGSize {
+        let up = min(((screenFrame.maxY - clearArea.minY) / 4).rounded(.down),
+                     clearArea.height - screenMargin - tallestCompanionHeight)
+        return CGSize(width: (screenFrame.width / 10).rounded(.down), height: max(0, up))
+    }
+
+    /// `move.x` is points left of the usual spot, `move.y` points above it.
+    static func clampedPillMove(_ move: CGPoint, limit: CGSize) -> CGPoint {
+        CGPoint(x: min(max(move.x, 0), limit.width), y: min(max(move.y, 0), limit.height))
+    }
+
+    /// The clear area with its bottom-right corner moved, so everything placed from it follows the pill.
+    static func movedArea(_ clearArea: NSRect, by move: CGPoint) -> NSRect {
+        NSRect(x: clearArea.minX, y: clearArea.minY + move.y,
+               width: clearArea.width - move.x, height: clearArea.height - move.y)
+    }
+
+    static func savedPillMove(_ defaults: UserDefaults = .standard) -> CGPoint {
+        guard let values = defaults.array(forKey: pillMoveKey) as? [Double], values.count == 2 else { return .zero }
+        return CGPoint(x: max(0, values[0]), y: max(0, values[1]))
+    }
+
+    static func savePillMove(_ move: CGPoint, _ defaults: UserDefaults = .standard) {
+        if move == .zero { defaults.removeObject(forKey: pillMoveKey) }
+        else { defaults.set([Double(move.x), Double(move.y)], forKey: pillMoveKey) }
+    }
 }
 
 enum MiniItemType: String, Codable { case task, habit }
@@ -115,6 +158,9 @@ class MiniProgressController: NSObject, ObservableObject {
     private var applicationObserver: NSObjectProtocol?
     @Published private(set) var recoveryRecords: [MiniProgressRecoveryRecord] = []
     @Published private(set) var activeItems: [MiniProgressItem] = []
+    /// How far the user dragged the pill from its usual spot: points left (x) and up (y).
+    /// Saved once for every display and fitted to each one.
+    @Published private(set) var pillMove: CGPoint = .zero
 
     init(defaults: UserDefaults = .standard, dailyPlan: DailyPlanManager = .shared, workHistory: WorkHistoryStore? = nil) {
         self.defaults = defaults
@@ -122,6 +168,7 @@ class MiniProgressController: NSObject, ObservableObject {
         // Tests with their own defaults keep their work history there too.
         self.workHistory = workHistory ?? (defaults === UserDefaults.standard ? .shared : WorkHistoryStore(defaults: defaults))
         super.init()
+        pillMove = MiniProgressLayout.savedPillMove(defaults)
         if let data = defaults.data(forKey: recoveryKey),
            let records = try? JSONDecoder().decode([MiniProgressRecoveryRecord].self, from: data) {
             recoveryRecords = records
@@ -157,6 +204,8 @@ class MiniProgressController: NSObject, ObservableObject {
     private var replacingSessionID: String?
     private var notifiedTimerAlerts: [String: UUID] = [:]
     private var hoverWorkItem: DispatchWorkItem?
+    private var pillDrag: (mouse: NSPoint, move: CGPoint, screen: NSScreen?)?
+    private let pillDragArea = PillDragAreaOverlay()
     private var outsideClickMonitors: [Any] = []
     /// Replaceable so clicks made elsewhere on the Mac can't fold timers during tests.
     static var addGlobalClickMonitor: (NSEvent.EventTypeMask, @escaping (NSEvent) -> Void) -> Any? = {
@@ -332,6 +381,7 @@ class MiniProgressController: NSObject, ObservableObject {
         panel.titlebarAppearsTransparent = true
         panel.titleVisibility = .hidden
         panel.isMovableByWindowBackground = openDashboard == nil
+        makePillDraggable(panel)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         if openDashboard != nil { panel.hasShadow = false }
@@ -786,7 +836,17 @@ class MiniProgressController: NSObject, ObservableObject {
         if visibleTaskID == nil, petPanel?.isVisible == true { petPanel?.setFrame(petFrame(selectorVisible: false), display: true) }
     }
 
-    func companionScreen() -> NSScreen? { activeScreen() }
+    /// Where the companion and everything above it is placed: clear of the Dock, moved with the pill.
+    func companionArea() -> NSRect {
+        let screen = activeScreen()
+        let clear = MiniProgressLayout.clearArea(on: screen)
+        guard openDashboard != nil, let screen else { return clear }
+        return MiniProgressLayout.movedArea(clear, by: fittedPillMove(clear: clear, screen: screen))
+    }
+
+    private func fittedPillMove(clear: NSRect, screen: NSScreen) -> CGPoint {
+        MiniProgressLayout.clampedPillMove(pillMove, limit: MiniProgressLayout.pillMoveLimit(clearArea: clear, screenFrame: screen.frame))
+    }
 
     func ownsCompanionWindow(_ window: NSWindow?) -> Bool {
         guard let window else { return false }
@@ -1112,6 +1172,7 @@ class MiniProgressController: NSObject, ObservableObject {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
+        makePillDraggable(panel)
         panel.contentView = hosting
         petPanel = panel
     }
@@ -1125,6 +1186,8 @@ class MiniProgressController: NSObject, ObservableObject {
     }
 
     private func activeScreen() -> NSScreen? {
+        // A drag stays on the display it started on, even if the pointer crosses to another.
+        if let pillDrag { return pillDrag.screen }
         let mouseLocation = NSEvent.mouseLocation
         return NSScreen.screens.first { NSMouseInRect(mouseLocation, $0.frame, false) }
             ?? NSScreen.main
@@ -1144,7 +1207,7 @@ class MiniProgressController: NSObject, ObservableObject {
     }
 
     private func progressFrame(size: NSSize) -> NSRect {
-        let visibleFrame = MiniProgressLayout.clearArea(on: activeScreen())
+        let visibleFrame = companionArea()
         return MiniProgressLayout.bottomRightFrame(
             in: visibleFrame,
             size: size
@@ -1152,7 +1215,7 @@ class MiniProgressController: NSObject, ObservableObject {
     }
 
     private func petFrame(selectorVisible: Bool) -> NSRect {
-        let visibleFrame = MiniProgressLayout.clearArea(on: activeScreen())
+        let visibleFrame = companionArea()
         let selectorSize = MiniProgressLayout.petSelectorSize(taskCount: miniItems.count)
         let hoverSize = NSSize(width: 280, height: 96 + CGFloat(miniItems.count) * 60)
         let size: NSSize
@@ -1430,5 +1493,95 @@ class MiniProgressController: NSObject, ObservableObject {
         refreshPetState()
         collapseAllToPet(animated: false)
         saveAllState()
+    }
+}
+
+// MARK: Moving the pill
+
+extension MiniProgressController: PillDragHandling {
+    private func makePillDraggable(_ panel: InteractivePanel) {
+        guard openDashboard != nil else { return }
+        panel.pillDragBandHeight = MiniProgressLayout.companionInset + MiniProgressLayout.companionHeight
+        panel.pillDragHandler = self
+    }
+
+    func pillDragBegan(in panel: NSWindow) {
+        hoverWorkItem?.cancel()
+        let screen = panel.screen ?? activeScreen()
+        let clear = MiniProgressLayout.clearArea(on: screen)
+        let fitted = screen.map { fittedPillMove(clear: clear, screen: $0) } ?? .zero
+        pillDrag = (NSEvent.mouseLocation, fitted, screen)
+        if let screen {
+            // The pill's row now, and where it sits with no move: the area grows left and up from there.
+            let timerWidth = panel === petPanel
+                ? (miniItems.isEmpty ? 0 : MiniProgressLayout.companionPetSize + 2 * MiniProgressLayout.companionRingPadding)
+                : MiniProgressLayout.compactSize.width
+            let rowWidth = MiniProgressLayout.companionSize(timerWidth: timerWidth).width - 2 * MiniProgressLayout.companionInset
+            let row = NSRect(x: panel.frame.maxX - MiniProgressLayout.companionInset - rowWidth,
+                             y: panel.frame.minY + MiniProgressLayout.companionInset,
+                             width: rowWidth, height: MiniProgressLayout.companionHeight)
+            let home = row.offsetBy(dx: fitted.x, dy: -fitted.y)
+            let limit = MiniProgressLayout.pillMoveLimit(clearArea: clear, screenFrame: screen.frame)
+            let area = NSRect(x: home.minX - limit.width, y: home.minY,
+                              width: home.width + limit.width, height: home.height + limit.height)
+            pillDragArea.show(area, below: panel)
+        }
+    }
+
+    func pillDragMoved() {
+        guard let drag = pillDrag, let screen = drag.screen else { return }
+        let mouse = NSEvent.mouseLocation
+        let wanted = CGPoint(x: drag.move.x - (mouse.x - drag.mouse.x), y: drag.move.y + (mouse.y - drag.mouse.y))
+        let clear = MiniProgressLayout.clearArea(on: screen)
+        let limit = MiniProgressLayout.pillMoveLimit(clearArea: clear, screenFrame: screen.frame)
+        pillMove = MiniProgressLayout.clampedPillMove(wanted, limit: limit)
+        pillDragArea.showStops(left: wanted.x >= limit.width, right: wanted.x <= 0,
+                               top: wanted.y >= limit.height, bottom: wanted.y <= 0)
+        followPill(animated: false)
+    }
+
+    func pillDragEnded() {
+        pillDrag = nil
+        pillDragArea.hide()
+        MiniProgressLayout.savePillMove(pillMove, defaults)
+    }
+
+    /// Puts the pill back in the bottom-right corner, from the menu bar menu or VoiceOver.
+    func resetPillPosition() {
+        pillMove = .zero
+        MiniProgressLayout.savePillMove(.zero, defaults)
+        followPill(animated: true)
+    }
+
+    /// VoiceOver's move actions: 20 points at a time, within the same area as dragging.
+    func nudgePill(left: CGFloat, up: CGFloat) {
+        guard let screen = activeScreen() else { return }
+        let clear = MiniProgressLayout.clearArea(on: screen)
+        let limit = MiniProgressLayout.pillMoveLimit(clearArea: clear, screenFrame: screen.frame)
+        let current = fittedPillMove(clear: clear, screen: screen)
+        pillMove = MiniProgressLayout.clampedPillMove(CGPoint(x: current.x + left, y: current.y + up), limit: limit)
+        MiniProgressLayout.savePillMove(pillMove, defaults)
+        followPill(animated: true)
+    }
+
+    /// Moves whichever companion window is showing, and the add window above it.
+    private func followPill(animated: Bool) {
+        var target: (NSWindow, NSRect)?
+        if let id = visibleTaskID, let panel = miniWindows[id], panel.isVisible {
+            target = (panel, progressFrame(size: panel.frame.size))
+        } else if let petPanel, petPanel.isVisible {
+            target = (petPanel, petFrame(selectorVisible: petViewModel.isSelectorVisible))
+        }
+        if let (window, frame) = target, window.frame != frame {
+            if animated && !accessibilityReduceMotion {
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0.2
+                    window.animator().setFrame(frame, display: true)
+                }
+            } else {
+                window.setFrame(frame, display: true)
+            }
+        }
+        if Thread.isMainThread { MainActor.assumeIsolated { AddTaskController.shared.resize() } }
     }
 }

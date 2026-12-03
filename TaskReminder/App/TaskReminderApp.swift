@@ -179,6 +179,12 @@ struct TaskReminderApp: App {
                 Label("Calendar", systemImage: "calendar")
             }
             .disabled(!appHealth.canUseLocalData)
+
+            if sessions.pillMove != .zero {
+                Button(action: sessions.resetPillPosition) {
+                    Label("Reset Pill Position", systemImage: "arrow.down.right")
+                }
+            }
             
             if phoneSync.available {
                 Menu("iPhone Plan Sync") {

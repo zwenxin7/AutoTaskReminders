@@ -155,6 +155,13 @@ struct DesktopCompanionPill<TimerContent: View>: View {
             .accessibilityIdentifier("focus-add-task")
         }
         .solidPanelStyle(cornerRadius: MiniProgressLayout.companionHeight / 2, borderWidth: 0.5, castsShadow: false)
+        // Dragging moves the pill; VoiceOver gets the same moves as actions.
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(named: "Move pill left") { MiniProgressController.shared.nudgePill(left: 20, up: 0) }
+        .accessibilityAction(named: "Move pill right") { MiniProgressController.shared.nudgePill(left: -20, up: 0) }
+        .accessibilityAction(named: "Move pill up") { MiniProgressController.shared.nudgePill(left: 0, up: 20) }
+        .accessibilityAction(named: "Move pill down") { MiniProgressController.shared.nudgePill(left: 0, up: -20) }
+        .accessibilityAction(named: "Reset pill position") { MiniProgressController.shared.resetPillPosition() }
     }
 }
 
