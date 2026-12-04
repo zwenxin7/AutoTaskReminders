@@ -21,8 +21,25 @@ The user asked for a focus mode while doing a task: the timer full screen, for w
 - **Planned reminders** still show on top, with Start and Later, following the rule that planned reminders take priority even while another timer runs.
 - **Display stays awake** while focus mode is open and the timer is running. A paused timer lets the display sleep after the usual time.
 - **Simple timer** shows elapsed time counting up, with "Planned until 2:45 PM".
-- **Only Pause and Leave.** Progress, notes, mode and durations stay in session details. Coming back to the Mac to finish is one Esc away.
-- **Dark by default**, readable across a room and calm in a dim space. The demo has Light too.
+- **Only Pause, Theme and Leave.** Progress, notes, mode and durations stay in session details. Coming back to the Mac to finish is one Esc away.
+
+## Theme (added December 3, 2026)
+
+The user asked for a choice between light and dark, and a few looks to pick from a Change theme button.
+
+- **Theme** sits between Pause and Leave, and fades with them. **T** opens it too.
+- It opens a panel at the bottom of focus mode. The time stays visible above it, so each choice shows on the real screen.
+- **Appearance:** Light, Dark or Match Mac (follows the Mac's light or dark setting, live). Dark is the default.
+- **Style**, five tiles that preview the current appearance:
+  - **Minimal:** thin numbers, the progress bar along the bottom (the first prototype's look).
+  - **Ring:** the phase's progress drawn as a ring around the time, instead of the bottom bar.
+  - **Flip:** minutes and seconds on two cards, like a flip clock (no flip animation).
+  - **Paper:** warm off-white or dark brown, serif numbers.
+  - **Aurora:** soft color drifting slowly behind the time (still with Reduce Motion).
+- Each click applies at once, with no Save. Done, Esc or T closes the panel. The first Esc only closes the panel; the next leaves focus mode.
+- One choice is saved for every task (the prototype keeps it in the browser).
+- Every style keeps the same state colors: orange while paused, green on a break, red when time's up. Ring and Flip use them for the ring and the cards' surroundings.
+- The demo bar's Mac appearance buttons stand in for the Mac's setting, for Match Mac.
 
 ## Demo controls
 
@@ -34,6 +51,6 @@ The user asked for a focus mode while doing a task: the timer full screen, for w
 
 1. Keep both entries (⤢ beside Start and ⤢ in the strip), or only the strip?
 2. Should a task start straight into focus mode when a setting is on, or always by choice? The prototype has no setting.
-3. Dark always, or follow the Mac's appearance?
-4. With several displays, cover only the pill's display (prototype), or all of them?
-5. Should the iPhone's focus screen get the same look later?
+3. With several displays, cover only the pill's display (prototype), or all of them?
+4. Should the iPhone's focus screen get the same look later?
+5. Which styles to keep. Fewer is simpler; any you don't use can go.

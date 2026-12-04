@@ -85,9 +85,59 @@ button{font:inherit;color:inherit;cursor:pointer}
 .done{flex:1;display:grid;place-items:center;gap:6px;text-align:center}.done .bell{color:var(--red);font-size:16px;font-weight:600}
 
 /* Focus mode: a window above everything on this display, menu bar and Dock included */
-.fm{position:absolute;inset:0;z-index:60;--fbg:#0c0d10;--ftext:#f4f4f6;--fmuted:#9a9ca6;--fbtn:rgba(255,255,255,.12);--fbtnh:rgba(255,255,255,.2);--accent:#5b9bff;
-  background:var(--fbg);color:var(--ftext);display:grid;grid-template-rows:auto 1fr auto;font-family:-apple-system,BlinkMacSystemFont,sans-serif;animation:fmin .35s ease-out}
-.fm.light{--fbg:#f5f5f7;--ftext:#1d1d1f;--fmuted:#6e6e76;--fbtn:rgba(0,0,0,.07);--fbtnh:rgba(0,0,0,.13);--accent:#2f7cf6}
+.fm{position:absolute;inset:0;z-index:60;background:var(--fbg);color:var(--ftext);display:grid;grid-template-rows:auto 1fr auto;font-family:-apple-system,BlinkMacSystemFont,sans-serif;
+  animation:fmin .35s ease-out;overflow:hidden;isolation:isolate;transition:background-color .4s,color .4s}
+/* Theme = appearance (data-app) × style (data-style). The picker's tiles use the same variables. */
+[data-app]{--fbg:#0c0d10;--ftext:#f4f4f6;--fmuted:#9a9ca6;--fbtn:rgba(255,255,255,.12);--fbtnh:rgba(255,255,255,.2);--accent:#5b9bff;--card:#1b1c21;--sheet:rgba(34,35,40,.94);
+  --dfont:-apple-system,BlinkMacSystemFont,sans-serif;--dweight:200}
+[data-app=light]{--fbg:#f5f5f7;--ftext:#1d1d1f;--fmuted:#6e6e76;--fbtn:rgba(0,0,0,.07);--fbtnh:rgba(0,0,0,.13);--accent:#2f7cf6;--card:#fff;--sheet:rgba(255,255,255,.94)}
+[data-style=ring]{--dweight:250}
+[data-style=flip]{--dweight:500}[data-style=flip][data-app=dark]{--fbg:#060709;--card:#1c1d22}[data-style=flip][data-app=light]{--fbg:#e6e7eb;--card:#fff}
+[data-style=paper]{--dfont:ui-serif,"New York",Georgia,serif;--dweight:400}
+[data-style=paper][data-app=light]{--fbg:#f3ede2;--ftext:#3a3027;--fmuted:#8a7b6a;--fbtn:rgba(58,48,39,.08);--fbtnh:rgba(58,48,39,.15);--accent:#b8643c;--sheet:rgba(251,247,240,.95)}
+[data-style=paper][data-app=dark]{--fbg:#1d1914;--ftext:#ece2d0;--fmuted:#a39581;--fbtn:rgba(236,226,208,.1);--fbtnh:rgba(236,226,208,.18);--accent:#de8a5f;--sheet:rgba(44,38,31,.95)}
+[data-style=aurora]{--dweight:300}[data-style=aurora][data-app=dark]{--fbg:#090a18}[data-style=aurora][data-app=light]{--fbg:#f5f4fb}
+/* Ring: the phase's progress drawn around the time */
+.fm .dial{position:relative;display:grid;justify-items:center;align-content:center;gap:6px}
+.fm .dial svg{display:none}
+.fm[data-style=ring] .dial{width:640px;height:640px}
+.fm[data-style=ring] .dial svg{display:block;position:absolute;inset:0;width:640px;height:640px;transform:rotate(-90deg);z-index:-1}
+.fm .dial circle{fill:none;stroke-width:12;stroke:var(--fbtn)}.fm .dial .arc{stroke:var(--accent);stroke-linecap:round;transition:stroke-dasharray .3s linear,stroke .3s}
+.fm[data-style=ring] .digits{font-size:190px}.fm[data-style=ring] .phase{font-size:22px}.fm[data-style=ring] .when{font-size:24px}
+.fm[data-style=ring] .barline{visibility:hidden}.fm[data-style=ring] .ctl{margin-top:16px}.fm[data-style=ring] .mid{padding-bottom:0}
+/* Flip: the minutes and seconds on two cards */
+.fm .digits .g,.fm .digits .c{display:inline-block}
+.fm[data-style=flip] .digits{display:flex;gap:22px;align-items:center;font-size:270px;letter-spacing:0;margin:10px 0}
+.fm[data-style=flip] .digits .g{background:var(--card);border-radius:30px;padding:34px 40px;position:relative;box-shadow:0 14px 40px rgba(0,0,0,.35)}
+.fm[data-style=flip][data-app=light] .digits .g{box-shadow:0 10px 30px rgba(0,0,0,.08)}
+.fm[data-style=flip] .digits .g::after{content:"";position:absolute;left:0;right:0;top:50%;height:4px;margin-top:-2px;background:var(--fbg)}
+.fm[data-style=flip] .digits .c{opacity:.35}
+/* Aurora: slow, soft color behind the time */
+.fm .glow{display:none}
+.fm[data-style=aurora] .glow{display:block;position:absolute;inset:-20%;z-index:-1;filter:blur(100px);opacity:.55;background:radial-gradient(40% 45% at 30% 40%,var(--accent),transparent 70%),radial-gradient(35% 40% at 72% 62%,#a970ff,transparent 70%),radial-gradient(30% 35% at 58% 22%,#29c7b5,transparent 70%);animation:drift 40s ease-in-out infinite alternate}
+.fm[data-style=aurora][data-app=light] .glow{opacity:.32}
+@keyframes drift{to{transform:translate(6%,-5%) rotate(10deg) scale(1.1)}}
+/* Theme picker */
+.fm .themes{position:absolute;left:50%;bottom:44px;transform:translateX(-50%);width:1040px;padding:24px 28px;border-radius:24px;background:var(--sheet);backdrop-filter:blur(24px);
+  box-shadow:0 20px 60px rgba(0,0,0,.35);display:grid;gap:20px;animation:sheet .22s ease-out;z-index:3;cursor:default}
+@keyframes sheet{from{opacity:0;transform:translate(-50%,16px)}}
+.themes .th-head{display:flex;align-items:center;gap:20px}.themes .th-head b{font-size:24px;font-weight:600}
+.seg2{display:flex;padding:4px;border-radius:12px;background:var(--fbtn)}
+.seg2 button{border:0;background:none;color:var(--ftext);font-size:18px;padding:8px 20px;border-radius:9px}
+.seg2 button[aria-checked=true]{background:var(--fbg);box-shadow:0 1px 4px rgba(0,0,0,.2);font-weight:600}
+.themes .th-done{border:0;border-radius:999px;padding:10px 26px;font-size:18px;background:var(--ftext);color:var(--fbg);font-weight:600}
+.tiles{display:grid;grid-template-columns:repeat(5,1fr);gap:18px}
+.tile{border:0;background:none;padding:0;display:grid;gap:10px;font-size:18px;color:var(--ftext);text-align:center}
+.tile small{display:block;font-size:14px;color:var(--fmuted);margin-top:2px}
+.sw{height:118px;border-radius:14px;background:var(--fbg);color:var(--ftext);display:grid;place-items:center;position:relative;overflow:hidden;isolation:isolate;
+  border:1px solid rgba(127,127,127,.28);transition:outline-color .2s}
+.tile[aria-checked=true] .sw{outline:3px solid var(--accent);outline-offset:4px}
+.tile:hover .sw{border-color:rgba(127,127,127,.6)}
+.sw b{font:var(--dweight) 42px/1 var(--dfont);font-variant-numeric:tabular-nums}
+.sw[data-style=ring] b{font-size:22px;width:84px;height:84px;border-radius:50%;border:5px solid var(--fbtn);border-top-color:var(--accent);border-right-color:var(--accent);display:grid;place-items:center}
+.sw[data-style=flip] b{display:flex;gap:5px;font-size:32px}.sw[data-style=flip] b i{font-style:normal;background:var(--card);border-radius:7px;padding:8px 8px;box-shadow:0 3px 8px rgba(0,0,0,.2)}
+.sw[data-style=aurora]::before{content:"";position:absolute;inset:-30%;z-index:-1;filter:blur(20px);opacity:.6;background:radial-gradient(40% 45% at 30% 40%,var(--accent),transparent 70%),radial-gradient(35% 40% at 72% 62%,#a970ff,transparent 70%),radial-gradient(30% 35% at 58% 22%,#29c7b5,transparent 70%)}
+.fm.picking .ctl,.fm.picking .hint{visibility:hidden}.fm.picking.idle{cursor:auto}
 .fm.leaving{animation:fmout .25s ease-in forwards}
 @keyframes fmin{from{opacity:0;transform:scale(1.015)}}@keyframes fmout{to{opacity:0;transform:scale(1.015)}}
 .fm.idle{cursor:none}
@@ -98,12 +148,13 @@ button{font:inherit;color:inherit;cursor:pointer}
 .fm .clock{margin-left:auto;font-size:30px;color:var(--fmuted);font-variant-numeric:tabular-nums}
 .fm .mid{display:grid;place-content:center;justify-items:center;gap:6px;padding-bottom:40px}
 .fm .phase{font-size:26px;font-weight:600;letter-spacing:.14em;color:var(--fmuted);text-transform:uppercase;display:flex;gap:12px;align-items:center}
-.fm .digits{font-size:340px;line-height:1;font-weight:200;font-variant-numeric:tabular-nums;letter-spacing:-.02em;transition:opacity .3s,color .3s}
+.fm .digits{font-size:340px;line-height:1;font-family:var(--dfont);font-weight:var(--dweight);font-variant-numeric:tabular-nums;letter-spacing:-.02em;transition:opacity .3s,color .3s}
 .fm .when{font-size:28px;color:var(--fmuted);font-variant-numeric:tabular-nums}
 .fm .ctl{display:flex;gap:14px;margin-top:34px;transition:opacity .35s;min-height:62px}
 .fm.idle .ctl:not(.pinned){opacity:0;pointer-events:none}
 .fm .ctl button{border:0;border-radius:999px;padding:14px 30px;font-size:21px;background:var(--fbtn);color:var(--ftext);display:inline-flex;gap:10px;align-items:center}
 .fm .ctl button:hover{background:var(--fbtnh)}.fm .ctl button.primary{background:var(--ftext);color:var(--fbg)}
+.fm .ctl button.new-fm{box-shadow:0 0 0 2px rgba(255,170,0,.6)}
 .fm .ctl kbd{font:inherit;font-size:15px;opacity:.6}
 .fm .foot{display:grid;gap:14px;padding:0 72px 40px}
 .fm .hint{font-size:19px;color:var(--fmuted);transition:opacity .6s;justify-self:center}
@@ -112,16 +163,16 @@ button{font:inherit;color:inherit;cursor:pointer}
 .fm .worked{display:flex;font-size:20px;color:var(--fmuted);font-variant-numeric:tabular-nums}.fm .worked span:last-child{margin-left:auto}
 .fm[data-state=paused] .digits{opacity:.45}.fm[data-state=paused]{--accent:#ffb340}.fm[data-state=paused] .phase{color:#ffb340}
 .fm[data-state=rest]{--accent:#30d158}.fm[data-state=rest] .phase{color:#30d158}
-.fm.light[data-state=paused] .phase{color:#b25f00}.fm.light[data-state=paused]{--accent:#d07000}.fm.light[data-state=rest] .phase,.fm.light[data-state=rest]{--accent:#1d9a43;color:var(--ftext)}
-.fm[data-state=alert]{--accent:#ff6b6b}.fm[data-state=alert] .phase{color:#ff6b6b}.fm.light[data-state=alert] .phase{color:#c23b38}
+.fm[data-app=light][data-state=paused] .phase{color:#b25f00}.fm[data-app=light][data-state=paused]{--accent:#d07000}.fm[data-app=light][data-state=rest] .phase,.fm[data-app=light][data-state=rest]{--accent:#1d9a43;color:var(--ftext)}
+.fm[data-state=alert]{--accent:#ff6b6b}.fm[data-state=alert] .phase{color:#ff6b6b}.fm[data-app=light][data-state=alert] .phase{color:#c23b38}
 .fm[data-state=alert]::after{content:"";position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 0 10px #ff6b6b;animation:edge 1.2s ease-in-out 3}
 @keyframes edge{50%{box-shadow:inset 0 0 0 0 #ff6b6b}}
 .fm .banner{position:absolute;top:34px;left:50%;transform:translateX(-50%);width:760px;padding:18px 22px;border-radius:18px;background:#26272c;color:#f4f4f6;
   box-shadow:0 16px 50px rgba(0,0,0,.5);display:grid;gap:12px;animation:drop .3s ease-out;cursor:default;z-index:2}
-.fm.light .banner{background:#fff;color:#1d1d1f;box-shadow:0 16px 50px rgba(0,0,0,.18)}
+.fm[data-app=light] .banner{background:#fff;color:#1d1d1f;box-shadow:0 16px 50px rgba(0,0,0,.18)}
 @keyframes drop{from{opacity:0;transform:translate(-50%,-14px)}}
 .banner .k{font-size:15px;color:#9a9ca6}.banner b{font-size:24px;font-weight:600}.banner .actions button{font-size:17px;padding:8px 18px;border:0;background:rgba(255,255,255,.14);color:inherit}
-.fm.light .banner .actions button{background:rgba(0,0,0,.07)}.fm .banner .actions button.primary{background:#0a84ff;color:#fff}
+.fm[data-app=light] .banner .actions button{background:rgba(0,0,0,.07)}.fm .banner .actions button.primary{background:#0a84ff;color:#fff}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media (max-width:900px){.layout{grid-template-columns:1fr}}
 </style>
@@ -142,11 +193,9 @@ button{font:inherit;color:inherit;cursor:pointer}
     <div><span>Timer</span>
       <button class="btn" data-mode="pomodoro">Pomodoro (45 min block)</button>
       <button class="btn" data-mode="simple">Simple</button></div>
-    <div><span>Focus mode</span>
-      <button class="btn" data-fm="dark">Dark</button>
-      <button class="btn" data-fm="light">Light</button>
+    <div><span>Demo</span>
       <button class="btn" id="remind">A planned reminder arrives</button></div>
-    <div><span>Page</span>
+    <div><span>Mac appearance</span>
       <button class="btn" data-theme-set="light">Light</button>
       <button class="btn" data-theme-set="dark">Dark</button>
       <button class="btn" id="restart">Restart</button>
@@ -183,15 +232,25 @@ button{font:inherit;color:inherit;cursor:pointer}
             <div class="clock" id="fmclock"></div>
           </div>
           <div class="mid">
-            <div class="phase" id="fmphase"></div>
-            <div class="digits" id="fmdigits" role="timer"></div>
-            <div class="when" id="fmwhen"></div>
+            <div class="dial">
+              <svg viewBox="0 0 640 640" aria-hidden="true"><circle cx="320" cy="320" r="312"/><circle class="arc" id="fmarc" cx="320" cy="320" r="312" pathLength="100"/></svg>
+              <div class="phase" id="fmphase"></div>
+              <div class="digits" id="fmdigits" role="timer"></div>
+              <div class="when" id="fmwhen"></div>
+            </div>
             <div class="ctl" id="fmctl"></div>
           </div>
           <div class="foot">
             <div class="hint" id="fmhint">Move the pointer for controls · Esc to leave · The display stays on</div>
             <div class="barline"><i id="fmbar"></i></div>
             <div class="worked"><span id="fmworked"></span><span id="fmcycle"></span></div>
+          </div>
+          <div class="glow" aria-hidden="true"></div>
+          <div class="themes" id="themes" hidden role="dialog" aria-label="Focus mode theme">
+            <div class="th-head"><b>Theme</b>
+              <div class="seg2" role="radiogroup" aria-label="Appearance"><button role="radio" data-app-set="light">Light</button><button role="radio" data-app-set="dark">Dark</button><button role="radio" data-app-set="auto">Match Mac</button></div>
+              <span class="spacer"></span><button class="th-done" data-f="themes">Done</button></div>
+            <div class="tiles" role="radiogroup" aria-label="Style" id="tiles"></div>
           </div>
           <div class="banner" id="banner" hidden role="alert">
             <span class="k">Planned now · while Draft the Q1 budget is still running</span>
@@ -211,6 +270,7 @@ button{font:inherit;color:inherit;cursor:pointer}
         <li>Click <b>⤢</b> in the timer strip. Focus mode fills the screen.</li>
         <li>Stop moving the mouse: controls and pointer fade after 3 s.</li>
         <li>Press <b>Space</b> to pause, <b>Esc</b> to leave.</li>
+        <li>Click <b>Theme</b> (or press <b>T</b>): choose Light, Dark or Match Mac, and one of five styles. Each click applies at once.</li>
         <li><b>Skip to 10 s before the end</b>: the break choice appears without touching the Mac.</li>
         <li><b>A planned reminder arrives</b>: it shows on top, never hidden by focus mode.</li>
         <li>Or skip step 2 with <b>⤢</b> beside Start in the reminder.</li>
@@ -221,7 +281,8 @@ button{font:inherit;color:inherit;cursor:pointer}
         <li>Keeps the display awake while open and running. A paused timer lets it sleep after the usual time.</li>
         <li>Phase ends show their choices big, without needing the mouse, plus the usual sound.</li>
         <li>Planned reminders still appear on top, with Start and Later.</li>
-        <li>Progress and notes stay in session details. Focus mode has only Pause and Leave.</li>
+        <li>Progress and notes stay in session details. Focus mode has only Pause, Theme and Leave.</li>
+        <li>The theme is saved once for every task. State colors (paused, break, time’s up) stay the same in every style.</li>
       </ul></div>
     </aside>
   </div>
@@ -244,7 +305,7 @@ const ICON = {
 
 let S;
 function reset() {
-  S = {timer: false, panel: 'details', fm: false, visited: false, mode: S?.mode || 'pomodoro', fmTheme: S?.fmTheme || 'dark', speed: S?.speed || 1,
+  S = {timer: false, panel: 'details', fm: false, visited: false, mode: S?.mode || 'pomodoro', speed: S?.speed || 1,
        phase: 'work', remaining: BLOCK, phaseDur: BLOCK, worked: 0, paused: false, cycle: 1, now: START, banner: false};
   $('popup').hidden = false; fm.hidden = true; $('banner').hidden = true;
   render();
@@ -297,6 +358,33 @@ function timerAction(a) {
   if (a === 'complete') { exitFocus(); S.timer = false; toast('Task completed · 100%'); }
   render();
 }
+// ---------- theme: appearance × style, saved once for every task ----------
+const STYLES = [
+  {id: 'minimal', name: 'Minimal', note: 'Thin numbers'},
+  {id: 'ring', name: 'Ring', note: 'Progress around the time'},
+  {id: 'flip', name: 'Flip', note: 'Numbers on cards'},
+  {id: 'paper', name: 'Paper', note: 'Warm, serif'},
+  {id: 'aurora', name: 'Aurora', note: 'Slow soft color'},
+];
+const PALETTE = '<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M10 2a8 8 0 0 1 0 16z" fill="currentColor"/></svg>';
+let T = {app: 'dark', style: 'minimal'};
+try { Object.assign(T, JSON.parse(localStorage.getItem('focusModeTheme') || '{}')); } catch {}
+const macApp = () => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+const effApp = () => T.app === 'auto' ? macApp() : T.app;
+function saveTheme() { try { localStorage.setItem('focusModeTheme', JSON.stringify(T)); } catch {} applyTheme(); }
+function applyTheme() {
+  const app = effApp();
+  fm.dataset.app = app; fm.dataset.style = T.style;
+  document.querySelectorAll('[data-app-set]').forEach(b => b.setAttribute('aria-checked', b.dataset.appSet === T.app));
+  document.querySelectorAll('.tile').forEach(t => { t.setAttribute('aria-checked', t.dataset.styleSet === T.style); t.querySelector('.sw').dataset.app = app; });
+}
+$('tiles').innerHTML = STYLES.map(st => `<button class="tile" role="radio" data-style-set="${st.id}"><span class="sw" data-style="${st.id}">${
+  st.id === 'flip' ? '<b><i>25</i><i>00</i></b>' : '<b>25:00</b>'}</span><span>${st.name}<small>${st.note}</small></span></button>`).join('');
+function togglePicker(open = !S.picking) {
+  S.picking = open; $('themes').hidden = !open; fm.classList.toggle('picking', open);
+  if (open) $('themes').querySelector('[aria-checked=true]')?.focus();
+}
+
 let idleT, hintT;
 function enterFocus() {
   if (!S.timer) startTask(false);
@@ -306,7 +394,7 @@ function enterFocus() {
 }
 function exitFocus() {
   if (!S.fm) return;
-  S.fm = false; S.banner = false; $('banner').hidden = true;
+  S.fm = false; S.banner = false; $('banner').hidden = true; togglePicker(false);
   fm.classList.add('leaving'); setTimeout(() => { if (!S.fm) fm.hidden = true; }, 250);
   if (document.fullscreenElement) document.exitFullscreen();
   render();
@@ -318,7 +406,8 @@ function showControls() {
 fm.addEventListener('pointermove', showControls);
 document.addEventListener('keydown', e => {
   if (!S.fm) return;
-  if (e.key === 'Escape') { e.preventDefault(); exitFocus(); }
+  if (e.key === 'Escape') { e.preventDefault(); if (S.picking) togglePicker(false); else exitFocus(); }
+  else if (e.key === 't' || e.key === 'T') { togglePicker(); showControls(); }
   else if (e.key === ' ') { e.preventDefault(); togglePause(); showControls(); }
   else showControls();
 });
@@ -385,9 +474,10 @@ function renderDetails() {
 
 function renderFocus() {
   if (!S.timer) return;
-  const k = stateKey(); fm.dataset.state = k; fm.classList.toggle('light', S.fmTheme === 'light');
+  const k = stateKey(); fm.dataset.state = k; applyTheme();
   $('fmclock').textContent = clock(S.now);
-  $('fmdigits').textContent = alerting() ? '0:00' : mmss(shownTime());
+  $('fmdigits').innerHTML = (alerting() ? '0:00' : mmss(shownTime())).split(':').map(g => `<span class="g">${g}</span>`).join('<span class="c">:</span>');
+  $('fmarc').setAttribute('stroke-dasharray', (alerting() ? 100 : phaseFrac() * 100) + ' 100');
   const ends = S.now + S.remaining * 1000;
   let phase, when;
   if (S.mode === 'simple') { phase = S.paused ? 'Paused' : 'Elapsed'; when = 'Planned until 2:45 PM'; }
@@ -408,7 +498,7 @@ function renderFocus() {
       ? (S.phase === 'workComplete'
         ? '<button class="primary" data-t="break">Start 5-min break</button><button data-t="keep">Keep working</button>' + leave
         : '<button class="primary" data-t="next">Start next focus</button><button data-t="more">5 more minutes</button>' + leave)
-      : `<button data-f="pause">${S.paused ? 'Resume' : 'Pause'} <kbd>space</kbd></button>` + leave;
+      : `<button data-f="pause">${S.paused ? 'Resume' : 'Pause'} <kbd>space</kbd></button><button data-f="themes" class="new-fm">${PALETTE}Theme</button>` + leave;
   }
 }
 
@@ -419,7 +509,6 @@ function render() {
   document.querySelectorAll('[data-step]').forEach(s => s.classList.toggle('now', s.dataset.step === step));
   document.querySelectorAll('[data-speed]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.speed === S.speed));
   document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === S.mode));
-  document.querySelectorAll('[data-fm]').forEach(b => b.setAttribute('aria-pressed', b.dataset.fm === S.fmTheme));
 }
 
 // ---------- clicks ----------
@@ -434,6 +523,9 @@ screenEl.addEventListener('click', e => {
   if (p === 'pause' || f === 'pause') togglePause();
   if (p === 'fm') enterFocus();
   if (f === 'exit') exitFocus();
+  if (f === 'themes') togglePicker();
+  if (b.dataset.appSet) { T.app = b.dataset.appSet; saveTheme(); }
+  if (b.dataset.styleSet) { T.style = b.dataset.styleSet; saveTheme(); }
   if (t) timerAction(t);
   if (m) setMode(m);
   if (bn) { S.banner = false; $('banner').hidden = true; toast(bn === 'start' ? 'Call with Lin starts · both timers run' : 'Call with Lin moved to ' + clock(S.bannerAt + 1800000)); }
@@ -449,7 +541,6 @@ function setMode(m) { S.mode = m; S.phase = 'work'; S.remaining = S.phaseDur = B
 // ---------- demo controls ----------
 document.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => { S.speed = +b.dataset.speed; render(); });
 document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => setMode(b.dataset.mode));
-document.querySelectorAll('[data-fm]').forEach(b => b.onclick = () => { S.fmTheme = b.dataset.fm; render(); });
 $('skip').onclick = () => {
   if (!S.timer) startTask(false);
   if (S.mode === 'simple') { S.worked = BLOCK - 10; }
@@ -469,6 +560,7 @@ document.addEventListener('fullscreenchange', () => { layout(); if (!document.fu
 document.querySelectorAll('[data-theme-set]').forEach(b => b.onclick = () => {
   document.documentElement.dataset.theme = b.dataset.themeSet;
   document.querySelectorAll('[data-theme-set]').forEach(x => x.setAttribute('aria-pressed', x === b));
+  render();
 });
 document.querySelector('[data-theme-set=light]').setAttribute('aria-pressed', 'true');
 
