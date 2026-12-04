@@ -49,11 +49,14 @@ The user asked for a choice between light and dark, and a few looks to pick from
 - **A planned reminder arrives** shows the reminder over focus mode.
 - **Try it full screen on this Mac** shows the mock screen at full size, to check the digits from across the room. Esc leaves both.
 
+## Decisions
+
+- December 3, 2026: keep all seven styles (Flip, Hourglass, Tide, Sunset, Candle, Minutes, Words).
+
 ## Questions for the user
 
 1. Keep both entries (⤢ beside Start and ⤢ in the strip), or only the strip?
 2. Should a task start straight into focus mode when a setting is on, or always by choice? The prototype has no setting.
 3. With several displays, cover only the pill's display (prototype), or all of them?
 4. Should the iPhone's focus screen get the same look later?
-5. Which styles to keep. Fewer is simpler; any you don't use can go.
-6. Should a phase change have its own moment in each style (the hourglass turning over is the only one so far)?
+5. Should a phase change have its own moment in each style (the hourglass turning over is the only one so far)?
