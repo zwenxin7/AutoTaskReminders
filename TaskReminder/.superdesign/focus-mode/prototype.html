@@ -88,55 +88,118 @@ button{font:inherit;color:inherit;cursor:pointer}
 .fm{position:absolute;inset:0;z-index:60;background:var(--fbg);color:var(--ftext);display:grid;grid-template-rows:auto 1fr auto;font-family:-apple-system,BlinkMacSystemFont,sans-serif;
   animation:fmin .35s ease-out;overflow:hidden;isolation:isolate;transition:background-color .4s,color .4s}
 /* Theme = appearance (data-app) × style (data-style). The picker's tiles use the same variables. */
-[data-app]{--fbg:#0c0d10;--ftext:#f4f4f6;--fmuted:#9a9ca6;--fbtn:rgba(255,255,255,.12);--fbtnh:rgba(255,255,255,.2);--accent:#5b9bff;--card:#1b1c21;--sheet:rgba(34,35,40,.94);
+[data-app]{--fbg:#0c0d10;--ftext:#f4f4f6;--fmuted:#9a9ca6;--fbtn:rgba(255,255,255,.12);--fbtnh:rgba(255,255,255,.2);--accent:#5b9bff;--card:#1c1d22;--sheet:rgba(34,35,40,.94);
   --dfont:-apple-system,BlinkMacSystemFont,sans-serif;--dweight:200}
 [data-app=light]{--fbg:#f5f5f7;--ftext:#1d1d1f;--fmuted:#6e6e76;--fbtn:rgba(0,0,0,.07);--fbtnh:rgba(0,0,0,.13);--accent:#2f7cf6;--card:#fff;--sheet:rgba(255,255,255,.94)}
-[data-style=ring]{--dweight:250}
-[data-style=flip]{--dweight:500}[data-style=flip][data-app=dark]{--fbg:#060709;--card:#1c1d22}[data-style=flip][data-app=light]{--fbg:#e6e7eb;--card:#fff}
-[data-style=paper]{--dfont:ui-serif,"New York",Georgia,serif;--dweight:400}
-[data-style=paper][data-app=light]{--fbg:#f3ede2;--ftext:#3a3027;--fmuted:#8a7b6a;--fbtn:rgba(58,48,39,.08);--fbtnh:rgba(58,48,39,.15);--accent:#b8643c;--sheet:rgba(251,247,240,.95)}
-[data-style=paper][data-app=dark]{--fbg:#1d1914;--ftext:#ece2d0;--fmuted:#a39581;--fbtn:rgba(236,226,208,.1);--fbtnh:rgba(236,226,208,.18);--accent:#de8a5f;--sheet:rgba(44,38,31,.95)}
-[data-style=aurora]{--dweight:300}[data-style=aurora][data-app=dark]{--fbg:#090a18}[data-style=aurora][data-app=light]{--fbg:#f5f4fb}
-/* Ring: the phase's progress drawn around the time */
-.fm .dial{position:relative;display:grid;justify-items:center;align-content:center;gap:6px}
-.fm .dial svg{display:none}
-.fm[data-style=ring] .dial{width:640px;height:640px}
-.fm[data-style=ring] .dial svg{display:block;position:absolute;inset:0;width:640px;height:640px;transform:rotate(-90deg);z-index:-1}
-.fm .dial circle{fill:none;stroke-width:12;stroke:var(--fbtn)}.fm .dial .arc{stroke:var(--accent);stroke-linecap:round;transition:stroke-dasharray .3s linear,stroke .3s}
-.fm[data-style=ring] .digits{font-size:190px}.fm[data-style=ring] .phase{font-size:22px}.fm[data-style=ring] .when{font-size:24px}
-.fm[data-style=ring] .barline{visibility:hidden}.fm[data-style=ring] .ctl{margin-top:16px}.fm[data-style=ring] .mid{padding-bottom:0}
-/* Flip: the minutes and seconds on two cards */
-.fm .digits .g,.fm .digits .c{display:inline-block}
-.fm[data-style=flip] .digits{display:flex;gap:22px;align-items:center;font-size:270px;letter-spacing:0;margin:10px 0}
-.fm[data-style=flip] .digits .g{background:var(--card);border-radius:30px;padding:34px 40px;position:relative;box-shadow:0 14px 40px rgba(0,0,0,.35)}
-.fm[data-style=flip][data-app=light] .digits .g{box-shadow:0 10px 30px rgba(0,0,0,.08)}
-.fm[data-style=flip] .digits .g::after{content:"";position:absolute;left:0;right:0;top:50%;height:4px;margin-top:-2px;background:var(--fbg)}
-.fm[data-style=flip] .digits .c{opacity:.35}
-/* Aurora: slow, soft color behind the time */
-.fm .glow{display:none}
-.fm[data-style=aurora] .glow{display:block;position:absolute;inset:-20%;z-index:-1;filter:blur(100px);opacity:.55;background:radial-gradient(40% 45% at 30% 40%,var(--accent),transparent 70%),radial-gradient(35% 40% at 72% 62%,#a970ff,transparent 70%),radial-gradient(30% 35% at 58% 22%,#29c7b5,transparent 70%);animation:drift 40s ease-in-out infinite alternate}
-.fm[data-style=aurora][data-app=light] .glow{opacity:.32}
-@keyframes drift{to{transform:translate(6%,-5%) rotate(10deg) scale(1.1)}}
+[data-style=flip][data-app=dark]{--fbg:#060709}[data-style=flip][data-app=light]{--fbg:#e4e5e9}
+[data-style=hourglass]{--sand:#e2b468;--wood:#6b4a2e;--glass:rgba(255,255,255,.05);--glassline:rgba(255,255,255,.35);--dweight:250}
+[data-style=hourglass][data-app=dark]{--fbg:#0f0d0b}
+[data-style=hourglass][data-app=light]{--fbg:#f3efe8;--sand:#cf9442;--wood:#8a6240;--glass:rgba(255,255,255,.55);--glassline:rgba(60,45,30,.35)}
+[data-style=tide][data-app=dark]{--fbg:#040b15;--w1:#2f86d8;--w2:#0b2c52}
+[data-style=tide][data-app=light]{--fbg:#f1f7fc;--w1:#8fcdf3;--w2:#3a8ed4}
+.fm[data-state=rest][data-style=tide]{--w1:#33c48e;--w2:#0d4a3a}.fm[data-state=rest][data-style=tide][data-app=light]{--w1:#9be3c2;--w2:#2fa274}
+[data-style=sunset]{--ftext:#fff;--fmuted:rgba(255,255,255,.85);--fbtn:rgba(255,255,255,.2);--fbtnh:rgba(255,255,255,.3)}
+[data-style=sunset][data-app=dark]{--fbg:#1b1530}[data-style=sunset][data-app=light]{--fbg:#4aa3e8}
+[data-style=candle]{--wax:#efe5d4;--wax2:#b9aa92;--dweight:250}
+[data-style=candle][data-app=dark]{--fbg:#0b0908;--fmuted:#a8998a}
+[data-style=candle][data-app=light]{--fbg:#f2ece4;--wax:#fffaf1;--wax2:#d8c9b2}
+[data-style=dots][data-app=dark]{--fbg:#0b0c10}
+[data-style=words][data-app=dark]{--fbg:#0e0e10}[data-style=words][data-app=light]{--fbg:#f7f6f2}
+/* Layout shared by every style: an optional object (hourglass, candle) beside the time, an optional full-screen scene behind */
+.fm .scene{position:absolute;inset:0;z-index:-1;overflow:hidden}
+.fm .stage{display:flex;align-items:center;justify-content:center;gap:100px}
+.fm .obj{display:none}.obj svg{height:100%;width:auto;display:block;overflow:visible}
+.fm .txt{display:grid;justify-items:center;gap:6px}
+.fm .words,.fm .dots{display:none}
+.fm .barline{visibility:hidden}.fm[data-style=flip] .barline,.fm[data-style=words] .barline{visibility:visible}
+/* Flip: a split-flap card per digit. The top leaf falls, then the bottom leaf lands. */
+.fm[data-style=flip] .digits{display:flex;gap:14px;align-items:center;margin:16px 0;font-size:250px}
+.fl{position:relative;width:196px;height:296px;perspective:1400px;font-size:250px;font-weight:600;line-height:296px;text-align:center;font-variant-numeric:tabular-nums;
+  border-radius:24px;box-shadow:0 18px 40px rgba(0,0,0,.45);letter-spacing:0}
+[data-app=light] .fl{box-shadow:0 12px 30px rgba(0,0,0,.12)}
+.fl>span{position:absolute;left:0;right:0;height:50%;overflow:hidden;background:var(--card);color:var(--ftext);backface-visibility:hidden;-webkit-backface-visibility:hidden}
+.fl .t,.fl .ft{top:0;border-radius:24px 24px 0 0}.fl .b,.fl .fb{bottom:0;border-radius:0 0 24px 24px}
+.fl>span>b{position:absolute;left:0;right:0;height:296px;font-weight:600}
+.fl .t b,.fl .ft b{top:0}.fl .b b,.fl .fb b{bottom:0}
+.fl .ft{transform-origin:50% 100%;z-index:2}.fl .fb{transform-origin:50% 0;z-index:2;transform:rotateX(90deg)}
+.fl::after{content:"";position:absolute;left:0;right:0;top:50%;height:4px;margin-top:-2px;background:var(--fbg);z-index:3;opacity:.85}
+.fl.go .ft{animation:flipT .25s ease-in forwards}.fl.go .fb{animation:flipB .25s ease-out .25s forwards}
+.fl.go .ft b{animation:dim .25s ease-in forwards}.fl.go .fb b{animation:dim .25s ease-out .25s reverse both}
+@keyframes flipT{to{transform:rotateX(-90deg)}}@keyframes flipB{to{transform:rotateX(0)}}@keyframes dim{to{filter:brightness(.55)}}
+.fl+.fl{margin-left:-4px}
+.fm .digits .sep{font-size:170px;font-weight:600;opacity:.35;padding:0 6px;line-height:1}
+/* Hourglass: sand runs from the top bulb; it turns over when a new phase starts */
+.fm[data-style=hourglass] .obj,.fm[data-style=candle] .obj{display:block;height:620px}
+.fm[data-style=hourglass] .txt,.fm[data-style=candle] .txt{justify-items:start}
+.fm[data-style=hourglass] .digits,.fm[data-style=candle] .digits{font-size:230px}
+.hg.turn{animation:turn 1.1s cubic-bezier(.6,0,.3,1)}@keyframes turn{from{transform:rotate(-180deg)}}
+.hg .stream{animation:stream .35s linear infinite}@keyframes stream{to{stroke-dashoffset:-10}}
+/* Tide: the water goes out as the time runs down */
+.tide{position:absolute;inset:0}
+.tide .water{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(var(--w1),var(--w2));transition:height 1s linear}
+.tide .wave{position:absolute;left:0;bottom:100%;width:200%;height:70px;margin-bottom:-1px;fill:var(--w1);animation:wave 9s linear infinite}
+.tide .wave.back{opacity:.45;height:96px;animation-duration:15s;animation-direction:reverse}
+@keyframes wave{to{transform:translateX(-50%)}}
+.fm[data-style=tide] .digits{text-shadow:0 4px 30px rgba(0,0,0,.15)}
+/* Sunset: the sun goes down across the session and meets the sea at the end */
+.sky{position:absolute;inset:0}
+.sky .stars{position:absolute;inset:0 0 28% 0;opacity:0;background-image:radial-gradient(2px 2px at 8% 14%,#fff,transparent),radial-gradient(1.5px 1.5px at 22% 30%,#fff,transparent),
+  radial-gradient(2px 2px at 37% 9%,#fff,transparent),radial-gradient(1.5px 1.5px at 51% 24%,#fff,transparent),radial-gradient(2px 2px at 64% 12%,#fff,transparent),
+  radial-gradient(1.5px 1.5px at 78% 28%,#fff,transparent),radial-gradient(2px 2px at 90% 16%,#fff,transparent),radial-gradient(1.5px 1.5px at 15% 46%,#fff,transparent),
+  radial-gradient(1.5px 1.5px at 70% 44%,#fff,transparent),radial-gradient(2px 2px at 44% 40%,#fff,transparent)}
+.sky .sun{position:absolute;width:190px;height:190px;margin:-95px 0 0 -95px;border-radius:50%}
+.sky .sea{position:absolute;left:0;right:0;top:72%;bottom:0}
+.sky .glint{position:absolute;top:0;width:280px;height:100%;margin-left:-140px;background:repeating-linear-gradient(transparent 0 16px,var(--g) 16px 20px);
+  -webkit-mask:linear-gradient(#000,transparent 85%);mask:linear-gradient(#000,transparent 85%)}
+.fm[data-style=sunset] .digits{font-size:280px}.fm[data-style=sunset] .mid{padding-bottom:150px}
+.fm[data-style=sunset] .txt{text-shadow:0 2px 28px rgba(0,0,0,.28)}
+/* Candle: burns down; goes out when the time is up */
+.cd .flame{transform-box:fill-box;transform-origin:50% 100%;animation:flick 2.4s ease-in-out infinite}
+@keyframes flick{0%,100%{transform:scale(1,1) skewX(0)}25%{transform:scale(.95,1.07) skewX(2deg)}50%{transform:scale(1.04,.94) skewX(-2deg)}75%{transform:scale(.98,1.04) skewX(1deg)}}
+.cd .halo{animation:halo 2.4s ease-in-out infinite}@keyframes halo{50%{opacity:.7}}
+.cd .smoke{opacity:0;transform-box:fill-box}
+.fm[data-state=alert] .cd .flame,.fm[data-state=alert] .cd .halo{opacity:0;animation:none}
+.fm[data-state=alert] .cd .smoke{animation:smoke 3s ease-out infinite}
+@keyframes smoke{0%{opacity:.7;transform:translateY(0)}100%{opacity:0;transform:translateY(-50px)}}
+.fm[data-state=paused] .cd .flame{animation:none;transform:scale(.7);opacity:.6}.fm[data-state=paused] .cd .halo{animation:none;opacity:.35}
+/* Minutes: one dot per minute; spent minutes empty, the current one drains */
+.fm[data-style=dots] .dots{display:grid;grid-template-columns:repeat(var(--cols,15),44px);gap:22px;margin:34px 0 12px}
+.dots i{width:44px;height:44px;border-radius:50%;background:var(--accent);transition:background .3s,box-shadow .3s}
+.dots i.spent{background:transparent;box-shadow:inset 0 0 0 3px var(--fbtn)}
+.dots i.now{background:conic-gradient(var(--accent) calc(var(--f,100) * 1%),var(--fbtn) 0)}
+.fm[data-style=dots] .digits{font-size:230px}
+/* Words: the time left as a sentence; exact time small underneath */
+.fm[data-style=words] .digits{display:none}
+.fm[data-style=words] .words{display:block;font-size:150px;font-weight:700;line-height:1.02;letter-spacing:-.025em;max-width:1400px;text-align:center;text-wrap:balance;margin:14px 0 24px}
+.words em{font-style:normal;color:var(--accent)}.fm[data-state=paused] .words{opacity:.45}
+.fm[data-state=paused] .wave,.fm[data-state=paused] .stream{animation-play-state:paused}
 /* Theme picker */
-.fm .themes{position:absolute;left:50%;bottom:44px;transform:translateX(-50%);width:1040px;padding:24px 28px;border-radius:24px;background:var(--sheet);backdrop-filter:blur(24px);
-  box-shadow:0 20px 60px rgba(0,0,0,.35);display:grid;gap:20px;animation:sheet .22s ease-out;z-index:3;cursor:default}
+.fm .themes{position:absolute;left:50%;bottom:44px;transform:translateX(-50%);width:1260px;padding:24px 28px;border-radius:24px;background:var(--sheet);backdrop-filter:blur(24px);
+  box-shadow:0 20px 60px rgba(0,0,0,.35);display:grid;gap:20px;animation:sheet .22s ease-out;z-index:3;cursor:default;color:var(--ftext);text-shadow:none}
+[data-style=sunset] .themes{--ftext:#1d1d1f;--fmuted:#6e6e76;--fbtn:rgba(0,0,0,.07);--sheet:rgba(255,255,255,.94)}
+[data-style=sunset][data-app=dark] .themes{--ftext:#f4f4f6;--fmuted:#9a9ca6;--fbtn:rgba(255,255,255,.12);--sheet:rgba(34,35,40,.94)}
 @keyframes sheet{from{opacity:0;transform:translate(-50%,16px)}}
 .themes .th-head{display:flex;align-items:center;gap:20px}.themes .th-head b{font-size:24px;font-weight:600}
 .seg2{display:flex;padding:4px;border-radius:12px;background:var(--fbtn)}
 .seg2 button{border:0;background:none;color:var(--ftext);font-size:18px;padding:8px 20px;border-radius:9px}
-.seg2 button[aria-checked=true]{background:var(--fbg);box-shadow:0 1px 4px rgba(0,0,0,.2);font-weight:600}
-.themes .th-done{border:0;border-radius:999px;padding:10px 26px;font-size:18px;background:var(--ftext);color:var(--fbg);font-weight:600}
-.tiles{display:grid;grid-template-columns:repeat(5,1fr);gap:18px}
-.tile{border:0;background:none;padding:0;display:grid;gap:10px;font-size:18px;color:var(--ftext);text-align:center}
-.tile small{display:block;font-size:14px;color:var(--fmuted);margin-top:2px}
-.sw{height:118px;border-radius:14px;background:var(--fbg);color:var(--ftext);display:grid;place-items:center;position:relative;overflow:hidden;isolation:isolate;
-  border:1px solid rgba(127,127,127,.28);transition:outline-color .2s}
-.tile[aria-checked=true] .sw{outline:3px solid var(--accent);outline-offset:4px}
+.seg2 button[aria-checked=true]{background:var(--sheet);box-shadow:0 1px 4px rgba(0,0,0,.25);font-weight:600}
+.themes .th-done{border:0;border-radius:999px;padding:10px 26px;font-size:18px;background:var(--ftext);color:var(--sheet);font-weight:600}
+.tiles{display:grid;grid-template-columns:repeat(7,1fr);gap:16px}
+.tile{border:0;background:none;padding:0;display:grid;gap:10px;font-size:17px;color:var(--ftext);text-align:center}
+.tile small{display:block;font-size:13px;color:var(--fmuted);margin-top:2px}
+.sw{height:110px;border-radius:14px;background:var(--fbg);color:var(--ftext);display:grid;place-items:center;position:relative;overflow:hidden;isolation:isolate;
+  border:1px solid rgba(127,127,127,.28)}
+.tile[aria-checked=true] .sw{outline:3px solid #0a84ff;outline-offset:4px}
 .tile:hover .sw{border-color:rgba(127,127,127,.6)}
-.sw b{font:var(--dweight) 42px/1 var(--dfont);font-variant-numeric:tabular-nums}
-.sw[data-style=ring] b{font-size:22px;width:84px;height:84px;border-radius:50%;border:5px solid var(--fbtn);border-top-color:var(--accent);border-right-color:var(--accent);display:grid;place-items:center}
-.sw[data-style=flip] b{display:flex;gap:5px;font-size:32px}.sw[data-style=flip] b i{font-style:normal;background:var(--card);border-radius:7px;padding:8px 8px;box-shadow:0 3px 8px rgba(0,0,0,.2)}
-.sw[data-style=aurora]::before{content:"";position:absolute;inset:-30%;z-index:-1;filter:blur(20px);opacity:.6;background:radial-gradient(40% 45% at 30% 40%,var(--accent),transparent 70%),radial-gradient(35% 40% at 72% 62%,#a970ff,transparent 70%),radial-gradient(30% 35% at 58% 22%,#29c7b5,transparent 70%)}
+.sw .scene-mini{position:absolute;inset:0;z-index:-1}
+.sw svg{height:92px;width:auto}
+.sw .wave{height:12px}.sw .wave.back{height:16px}
+.sw .sun{width:30px;height:30px;margin:-15px 0 0 -15px}.sw .glint{width:44px;margin-left:-22px;background:repeating-linear-gradient(transparent 0 4px,var(--g) 4px 5px)}
+.mini-flip{display:flex;gap:3px;align-items:center}.mini-flip i{font:600 28px/1 -apple-system,sans-serif;font-style:normal;background:var(--card);border-radius:5px;padding:7px 4px;position:relative;box-shadow:0 2px 6px rgba(0,0,0,.25)}
+.mini-flip i::after{content:"";position:absolute;left:0;right:0;top:50%;height:1.5px;background:var(--fbg)}.mini-flip em{font:600 22px/1 -apple-system,sans-serif;font-style:normal;opacity:.4}
+.mini-dots{display:grid;grid-template-columns:repeat(8,9px);gap:6px}.mini-dots i{width:9px;height:9px;border-radius:50%;background:var(--accent)}
+.mini-dots i.spent{background:transparent;box-shadow:inset 0 0 0 1.5px var(--fbtn)}.mini-dots i.now{background:conic-gradient(var(--accent) 60%,var(--fbtn) 0)}
+.mini-words{font:700 18px/1.05 -apple-system,sans-serif;padding:0 14px;text-align:center}.mini-words em{font-style:normal;color:var(--accent)}
 .fm.picking .ctl,.fm.picking .hint{visibility:hidden}.fm.picking.idle{cursor:auto}
 .fm.leaving{animation:fmout .25s ease-in forwards}
 @keyframes fmin{from{opacity:0;transform:scale(1.015)}}@keyframes fmout{to{opacity:0;transform:scale(1.015)}}
@@ -232,11 +295,15 @@ button{font:inherit;color:inherit;cursor:pointer}
             <div class="clock" id="fmclock"></div>
           </div>
           <div class="mid">
-            <div class="dial">
-              <svg viewBox="0 0 640 640" aria-hidden="true"><circle cx="320" cy="320" r="312"/><circle class="arc" id="fmarc" cx="320" cy="320" r="312" pathLength="100"/></svg>
-              <div class="phase" id="fmphase"></div>
-              <div class="digits" id="fmdigits" role="timer"></div>
-              <div class="when" id="fmwhen"></div>
+            <div class="stage">
+              <div class="obj" id="obj"></div>
+              <div class="txt">
+                <div class="phase" id="fmphase"></div>
+                <div class="digits" id="fmdigits" role="timer"></div>
+                <div class="words" id="fmwords"></div>
+                <div class="dots" id="fmdots" aria-hidden="true"></div>
+                <div class="when" id="fmwhen"></div>
+              </div>
             </div>
             <div class="ctl" id="fmctl"></div>
           </div>
@@ -245,7 +312,7 @@ button{font:inherit;color:inherit;cursor:pointer}
             <div class="barline"><i id="fmbar"></i></div>
             <div class="worked"><span id="fmworked"></span><span id="fmcycle"></span></div>
           </div>
-          <div class="glow" aria-hidden="true"></div>
+          <div class="scene" id="scene" aria-hidden="true"></div>
           <div class="themes" id="themes" hidden role="dialog" aria-label="Focus mode theme">
             <div class="th-head"><b>Theme</b>
               <div class="seg2" role="radiogroup" aria-label="Appearance"><button role="radio" data-app-set="light">Light</button><button role="radio" data-app-set="dark">Dark</button><button role="radio" data-app-set="auto">Match Mac</button></div>
@@ -270,7 +337,7 @@ button{font:inherit;color:inherit;cursor:pointer}
         <li>Click <b>⤢</b> in the timer strip. Focus mode fills the screen.</li>
         <li>Stop moving the mouse: controls and pointer fade after 3 s.</li>
         <li>Press <b>Space</b> to pause, <b>Esc</b> to leave.</li>
-        <li>Click <b>Theme</b> (or press <b>T</b>): choose Light, Dark or Match Mac, and one of five styles. Each click applies at once.</li>
+        <li>Click <b>Theme</b> (or press <b>T</b>): choose Light, Dark or Match Mac, and one of seven timer styles. Each click applies at once.</li>
         <li><b>Skip to 10 s before the end</b>: the break choice appears without touching the Mac.</li>
         <li><b>A planned reminder arrives</b>: it shows on top, never hidden by focus mode.</li>
         <li>Or skip step 2 with <b>⤢</b> beside Start in the reminder.</li>
@@ -351,38 +418,184 @@ function startTask(intoFocus) {
 }
 function togglePause() { if (alerting()) return; S.paused = !S.paused; render(); }
 function timerAction(a) {
-  if (a === 'break') { S.phase = 'rest'; S.remaining = S.phaseDur = BREAK; }
-  if (a === 'keep') { S.phase = 'work'; S.remaining = S.phaseDur = 15 * 60; }
-  if (a === 'next') { S.phase = 'work'; S.remaining = S.phaseDur = 25 * 60; S.cycle++; }
-  if (a === 'more') { S.phase = 'rest'; S.remaining = S.phaseDur = 5 * 60; }
+  if (a === 'break') { S.turn = true; S.phase = 'rest'; S.remaining = S.phaseDur = BREAK; }
+  if (a === 'keep') { S.turn = true; S.phase = 'work'; S.remaining = S.phaseDur = 15 * 60; }
+  if (a === 'next') { S.turn = true; S.phase = 'work'; S.remaining = S.phaseDur = 25 * 60; S.cycle++; }
+  if (a === 'more') { S.turn = true; S.phase = 'rest'; S.remaining = S.phaseDur = 5 * 60; }
   if (a === 'complete') { exitFocus(); S.timer = false; toast('Task completed · 100%'); }
   render();
 }
 // ---------- theme: appearance × style, saved once for every task ----------
 const STYLES = [
-  {id: 'minimal', name: 'Minimal', note: 'Thin numbers'},
-  {id: 'ring', name: 'Ring', note: 'Progress around the time'},
-  {id: 'flip', name: 'Flip', note: 'Numbers on cards'},
-  {id: 'paper', name: 'Paper', note: 'Warm, serif'},
-  {id: 'aurora', name: 'Aurora', note: 'Slow soft color'},
+  {id: 'flip', name: 'Flip', note: 'Cards that flip'},
+  {id: 'hourglass', name: 'Hourglass', note: 'Sand runs down'},
+  {id: 'tide', name: 'Tide', note: 'The water goes out'},
+  {id: 'sunset', name: 'Sunset', note: 'Sets as time ends'},
+  {id: 'candle', name: 'Candle', note: 'Burns down'},
+  {id: 'dots', name: 'Minutes', note: 'A dot per minute'},
+  {id: 'words', name: 'Words', note: 'Time left in words'},
 ];
 const PALETTE = '<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M10 2a8 8 0 0 1 0 16z" fill="currentColor"/></svg>';
-let T = {app: 'dark', style: 'minimal'};
-try { Object.assign(T, JSON.parse(localStorage.getItem('focusModeTheme') || '{}')); } catch {}
+let T = {app: 'dark', style: 'flip'};
+try { Object.assign(T, JSON.parse(localStorage.getItem('focusModeTheme2') || '{}')); } catch {}
+if (!STYLES.some(x => x.id === T.style)) T.style = 'flip';
 const macApp = () => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
 const effApp = () => T.app === 'auto' ? macApp() : T.app;
-function saveTheme() { try { localStorage.setItem('focusModeTheme', JSON.stringify(T)); } catch {} applyTheme(); }
+function saveTheme() { try { localStorage.setItem('focusModeTheme2', JSON.stringify(T)); } catch {} applyTheme(); render(); }
 function applyTheme() {
   const app = effApp();
   fm.dataset.app = app; fm.dataset.style = T.style;
   document.querySelectorAll('[data-app-set]').forEach(b => b.setAttribute('aria-checked', b.dataset.appSet === T.app));
-  document.querySelectorAll('.tile').forEach(t => { t.setAttribute('aria-checked', t.dataset.styleSet === T.style); t.querySelector('.sw').dataset.app = app; });
+  document.querySelectorAll('.tile').forEach(t => {
+    t.setAttribute('aria-checked', t.dataset.styleSet === T.style);
+    const sw = t.querySelector('.sw'); if (sw.dataset.app !== app) { sw.dataset.app = app; const sky = sw.querySelector('.sky'); if (sky) sunsetSet(sky, .4, app); }
+  });
 }
-$('tiles').innerHTML = STYLES.map(st => `<button class="tile" role="radio" data-style-set="${st.id}"><span class="sw" data-style="${st.id}">${
-  st.id === 'flip' ? '<b><i>25</i><i>00</i></b>' : '<b>25:00</b>'}</span><span>${st.name}<small>${st.note}</small></span></button>`).join('');
+
+// Hourglass
+const GLASS = 'M38,16 C38,100 100,140 106,170 C100,200 38,240 38,324 L182,324 C182,240 120,200 114,170 C120,140 182,100 182,16 Z';
+let uid = 0;
+function hourglassSVG() {
+  const id = 'hg' + (++uid);
+  return `<svg class="hg" viewBox="0 0 220 340" aria-hidden="true"><defs><clipPath id="${id}"><path d="${GLASS}"/></clipPath></defs>
+    <g clip-path="url(#${id})"><rect class="top" x="0" width="220" style="fill:var(--sand)"/><path class="pile" style="fill:var(--sand)"/>
+    <line class="stream" x1="110" x2="110" y1="166" stroke-width="3" stroke-dasharray="4 6" style="stroke:var(--sand)"/></g>
+    <path d="${GLASS}" stroke-width="3" style="fill:var(--glass);stroke:var(--glassline)"/>
+    <path d="M52,30 C54,90 92,128 100,150" fill="none" stroke="#fff" stroke-opacity=".18" stroke-width="5" stroke-linecap="round"/>
+    <rect x="25" y="14" width="8" height="312" rx="3" style="fill:var(--wood)"/><rect x="187" y="14" width="8" height="312" rx="3" style="fill:var(--wood)"/>
+    <rect x="12" y="2" width="196" height="16" rx="6" style="fill:var(--wood)"/><rect x="12" y="322" width="196" height="16" rx="6" style="fill:var(--wood)"/></svg>`;
+}
+function hourglassSet(el, r, flowing) {
+  const topY = 170 - r * 118, top = el.querySelector('.top');
+  top.setAttribute('y', topY); top.setAttribute('height', Math.max(0, 170 - topY));
+  const h = (1 - r) * 112;
+  el.querySelector('.pile').setAttribute('d', `M30,324 L190,324 L190,${324 - h * .5} Q110,${324 - h * 1.35} 30,${324 - h * .5} Z`);
+  const st = el.querySelector('.stream'); st.setAttribute('y2', 324 - h * .93); st.style.opacity = flowing && r > 0 && r < 1 ? 1 : 0;
+}
+// Candle
+function candleSVG() {
+  const id = 'cd' + (++uid);
+  return `<svg class="cd" viewBox="0 0 220 380" aria-hidden="true"><defs>
+    <radialGradient id="${id}h"><stop offset="0" stop-color="#ffcf6b" stop-opacity=".55"/><stop offset="1" stop-color="#ffcf6b" stop-opacity="0"/></radialGradient>
+    <linearGradient id="${id}w" x1="0" x2="1"><stop offset="0" style="stop-color:var(--wax2)"/><stop offset=".35" style="stop-color:var(--wax)"/><stop offset="1" style="stop-color:var(--wax2)"/></linearGradient>
+    <linearGradient id="${id}f" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#ff6a1a"/><stop offset=".45" stop-color="#ffc040"/><stop offset="1" stop-color="#fff6cc"/></linearGradient></defs>
+    <circle class="halo" cx="110" r="120" fill="url(#${id}h)"/>
+    <ellipse cx="110" cy="358" rx="98" ry="14" style="fill:var(--wax2)" opacity=".6"/>
+    <rect class="body" x="70" width="80" rx="8" fill="url(#${id}w)"/>
+    <path class="drip" style="fill:var(--wax)"/>
+    <line class="wick" x1="110" x2="110" stroke="#3a2a1e" stroke-width="3" stroke-linecap="round"/>
+    <g class="fpos"><path class="flame" d="M0,-80 C16,-52 22,-26 0,0 C-22,-26 -16,-52 0,-80 Z" fill="url(#${id}f)"/></g>
+    <g class="spos"><path class="smoke" d="M0,0 C-10,-20 10,-35 0,-55 C-8,-70 6,-80 0,-95" fill="none" stroke-width="3" stroke-linecap="round" style="stroke:var(--fmuted)"/></g></svg>`;
+}
+function candleSet(el, r) {
+  const h = 26 + r * 250, top = 352 - h, b = el.querySelector('.body');
+  b.setAttribute('y', top); b.setAttribute('height', h);
+  el.querySelector('.drip').setAttribute('d', `M72,${top + 4} v44 a7,7 0 0 0 14,0 v-44 Z M126,${top + 4} v24 a6,6 0 0 0 12,0 v-24 Z`);
+  const w = el.querySelector('.wick'); w.setAttribute('y1', top); w.setAttribute('y2', top - 16);
+  el.querySelector('.fpos').setAttribute('transform', `translate(110 ${top - 12})`);
+  el.querySelector('.spos').setAttribute('transform', `translate(110 ${top - 16})`);
+  el.querySelector('.halo').setAttribute('cy', top - 50);
+}
+// Tide
+const WAVE = 'M0,40 C200,10 400,10 600,40 C800,70 1000,70 1200,40 C1400,10 1600,10 1800,40 C2000,70 2200,70 2400,40 V80 H0 Z';
+const tideHTML = () => `<div class="tide"><div class="water"><svg class="wave back" viewBox="0 0 2400 80" preserveAspectRatio="none"><path d="${WAVE}"/></svg><svg class="wave" viewBox="0 0 2400 80" preserveAspectRatio="none"><path d="${WAVE}"/></svg></div></div>`;
+const tideSet = (el, r) => el.querySelector('.water').style.height = (r * 86) + '%';
+// Sunset
+const sunsetHTML = () => '<div class="sky"><div class="stars"></div><div class="sun"></div><div class="sea"><div class="glint"></div></div></div>';
+const SKY = {light: [[0, '#3f97e0', '#bfe2fa', '#fff3c4'], [.6, '#ee9058', '#fcd59a', '#ffbf55'], [1, '#2a2c5e', '#f2775a', '#ff5a36']],
+             dark: [[0, '#e8875a', '#fbd29a', '#ffd27a'], [.55, '#4d3870', '#ee7658', '#ff7a45'], [1, '#070b24', '#231d48', '#c2402e']]};
+const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const mix = (a, b, t) => '#' + hex(a).map((v, i) => Math.round(v + (hex(b)[i] - v) * t).toString(16).padStart(2, '0')).join('');
+function sunsetSet(el, r, app) {
+  const p = 1 - r, k = SKY[app];
+  let i = 0; while (i < k.length - 2 && p > k[i + 1][0]) i++;
+  const t = Math.min(1, Math.max(0, (p - k[i][0]) / (k[i + 1][0] - k[i][0])));
+  const [top, bot, sun] = [1, 2, 3].map(j => mix(k[i][j], k[i + 1][j], t));
+  el.style.background = `linear-gradient(${top}, ${bot} 72%)`;
+  const s = el.querySelector('.sun'), x = 76 + p * 10;
+  s.style.left = x + '%'; s.style.top = (14 + p * 68) + '%';
+  s.style.background = `radial-gradient(circle at 50% 45%, #fffbe8, ${sun} 72%)`; s.style.boxShadow = `0 0 140px 50px ${sun}66`;
+  el.querySelector('.sea').style.background = `linear-gradient(${mix(bot, '#0a1430', .55)}, ${mix(top, '#03050c', .7)})`;
+  const g = el.querySelector('.glint'); g.style.left = x + '%'; g.style.setProperty('--g', sun + 'aa'); g.style.opacity = p < .99 ? .6 : 0;
+  el.querySelector('.stars').style.opacity = app === 'dark' ? Math.max(0, (p - .45) / .55) : Math.max(0, (p - .8) / .2) * .6;
+}
+// Minutes
+function dotsSet(el, total, elapsed) {
+  const n = Math.max(1, Math.round(total / 60));
+  if (el.children.length !== n) { el.innerHTML = '<i></i>'.repeat(n); el.style.setProperty('--cols', Math.min(15, n)); }
+  const e = Math.min(n, elapsed / 60), cur = Math.floor(e);
+  [...el.children].forEach((d, i) => { d.className = i < cur ? 'spent' : i === cur ? 'now' : ''; if (i === cur) d.style.setProperty('--f', ((1 - (e - cur)) * 100).toFixed(1)); });
+}
+// Words
+const ONES = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
+const TENS = ['', '', 'twenty', 'thirty', 'forty', 'fifty'];
+const num = n => n < 20 ? ONES[n] : TENS[Math.floor(n / 10)] + (n % 10 ? '-' + ONES[n % 10] : '');
+const cap = t => t[0].toUpperCase() + t.slice(1);
+function minutesPhrase(m) {
+  if (m >= 60) { const h = Math.floor(m / 60), mm = m % 60; return (h === 1 ? 'an hour' : num(h) + ' hours') + (mm ? ' and ' + num(mm) + ' minute' + (mm > 1 ? 's' : '') : ''); }
+  return num(m) + ' minute' + (m > 1 ? 's' : '');
+}
+function wordsText() {
+  if (alerting()) return S.phase === 'workComplete' ? 'Time for a <em>break</em>' : 'Break’s <em>over</em>';
+  if (S.mode === 'simple') { const m = Math.floor(S.worked / 60); return m < 1 ? 'Just <em>started</em>' : `<em>${cap(minutesPhrase(m))}</em> in`; }
+  if (S.remaining < 60) return `Under <em>a minute</em> ${S.phase === 'rest' ? 'of break ' : ''}left`;
+  return `<em>${cap(minutesPhrase(Math.ceil(S.remaining / 60)))}</em> ${S.phase === 'rest' ? 'of break left' : 'left'}`;
+}
+// Flip
+function flipBuild(el, str) {
+  el.innerHTML = [...str].map(ch => ch === ':' ? '<span class="sep">:</span>'
+    : `<div class="fl"><span class="t"><b>${ch}</b></span><span class="b"><b>${ch}</b></span><span class="ft"><b>${ch}</b></span><span class="fb"><b>${ch}</b></span></div>`).join('');
+  el.dataset.v = str;
+}
+function flipSet(el, str) {
+  const old = el.dataset.v || '';
+  if (!el.querySelector('.fl') || old.length !== str.length) return flipBuild(el, str);
+  if (old === str) return;
+  el.dataset.v = str;
+  const cards = el.querySelectorAll('.fl'); let c = 0;
+  [...str].forEach((ch, i) => {
+    if (ch === ':') return;
+    const card = cards[c++], o = old[i]; if (o === ch) return;
+    card.querySelector('.t b').textContent = ch; card.querySelector('.b b').textContent = o;
+    card.querySelector('.ft b').textContent = o; card.querySelector('.fb b').textContent = ch;
+    card.classList.remove('go'); void card.offsetWidth; card.classList.add('go');
+  });
+}
+// Builds the style's pieces once, then updates them every tick
+let built = '';
+function renderVisual() {
+  if (built !== T.style) {
+    built = T.style;
+    $('obj').innerHTML = T.style === 'hourglass' ? hourglassSVG() : T.style === 'candle' ? candleSVG() : '';
+    $('scene').innerHTML = T.style === 'tide' ? tideHTML() : T.style === 'sunset' ? sunsetHTML() : '';
+    $('fmdigits').innerHTML = ''; $('fmdigits').dataset.v = ''; $('fmdots').innerHTML = '';
+  }
+  const r = alerting() ? 0 : 1 - phaseFrac(), str = alerting() ? '0:00' : mmss(shownTime());
+  if (T.style === 'flip') flipSet($('fmdigits'), str); else $('fmdigits').textContent = str;
+  if (T.style === 'hourglass') {
+    const svg = $('obj').querySelector('svg'); hourglassSet(svg, r, running());
+    if (S.turn) { svg.classList.remove('turn'); void svg.getBoundingClientRect(); svg.classList.add('turn'); }
+  }
+  S.turn = false;
+  if (T.style === 'candle') candleSet($('obj').querySelector('svg'), r);
+  if (T.style === 'tide') tideSet($('scene'), r);
+  if (T.style === 'sunset') sunsetSet($('scene').querySelector('.sky'), r, effApp());
+  if (T.style === 'dots') dotsSet($('fmdots'), S.mode === 'simple' ? BLOCK : S.phaseDur, alerting() ? S.phaseDur : S.mode === 'simple' ? S.worked : S.phaseDur - S.remaining);
+  if (T.style === 'words') $('fmwords').innerHTML = wordsText();
+}
+
+$('tiles').innerHTML = STYLES.map(st => `<button class="tile" role="radio" data-style-set="${st.id}"><span class="sw" data-style="${st.id}">${{
+  flip: '<span class="mini-flip"><i>2</i><i>5</i><em>:</em><i>0</i><i>0</i></span>',
+  hourglass: hourglassSVG(), candle: candleSVG(),
+  tide: '<span class="scene-mini">' + tideHTML() + '</span>', sunset: '<span class="scene-mini">' + sunsetHTML() + '</span>',
+  dots: '<span class="mini-dots">' + '<i class="spent"></i>'.repeat(9) + '<i class="now"></i>' + '<i></i>'.repeat(14) + '</span>',
+  words: '<span class="mini-words"><em>Twenty-five</em> minutes left</span>'}[st.id]}</span><span>${st.name}<small>${st.note}</small></span></button>`).join('');
+hourglassSet($('tiles').querySelector('.hg'), .55, true);
+candleSet($('tiles').querySelector('.cd'), .6);
+tideSet($('tiles').querySelector('[data-style=tide]'), .55);
 function togglePicker(open = !S.picking) {
   S.picking = open; $('themes').hidden = !open; fm.classList.toggle('picking', open);
-  if (open) $('themes').querySelector('[aria-checked=true]')?.focus();
+  if (open) $('themes').querySelector('.tile[aria-checked=true]')?.focus();
 }
 
 let idleT, hintT;
@@ -476,8 +689,7 @@ function renderFocus() {
   if (!S.timer) return;
   const k = stateKey(); fm.dataset.state = k; applyTheme();
   $('fmclock').textContent = clock(S.now);
-  $('fmdigits').innerHTML = (alerting() ? '0:00' : mmss(shownTime())).split(':').map(g => `<span class="g">${g}</span>`).join('<span class="c">:</span>');
-  $('fmarc').setAttribute('stroke-dasharray', (alerting() ? 100 : phaseFrac() * 100) + ' 100');
+  renderVisual();
   const ends = S.now + S.remaining * 1000;
   let phase, when;
   if (S.mode === 'simple') { phase = S.paused ? 'Paused' : 'Elapsed'; when = 'Planned until 2:45 PM'; }
@@ -485,7 +697,8 @@ function renderFocus() {
   else if (k === 'paused') { phase = 'Paused'; when = 'Press Space to resume'; }
   else if (k === 'rest') { phase = 'Break'; when = 'Back to work at ' + clock(ends); }
   else { phase = 'Focus'; when = 'Ends at ' + clock(ends); }
-  $('fmphase').textContent = phase; $('fmwhen').textContent = when;
+  $('fmphase').textContent = phase;
+  $('fmwhen').textContent = T.style === 'words' && !alerting() ? mmss(shownTime()) + ' · ' + when : when;
   $('fmbar').style.width = (alerting() ? 100 : phaseFrac() * 100) + '%';
   $('fmworked').textContent = short(S.worked) + ' worked this session';
   $('fmcycle').textContent = S.mode === 'pomodoro' ? 'Cycle ' + S.cycle : '';

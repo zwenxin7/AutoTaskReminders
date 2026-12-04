@@ -30,15 +30,17 @@ The user asked for a choice between light and dark, and a few looks to pick from
 - **Theme** sits between Pause and Leave, and fades with them. **T** opens it too.
 - It opens a panel at the bottom of focus mode. The time stays visible above it, so each choice shows on the real screen.
 - **Appearance:** Light, Dark or Match Mac (follows the Mac's light or dark setting, live). Dark is the default.
-- **Style**, five tiles that preview the current appearance:
-  - **Minimal:** thin numbers, the progress bar along the bottom (the first prototype's look).
-  - **Ring:** the phase's progress drawn as a ring around the time, instead of the bottom bar.
-  - **Flip:** minutes and seconds on two cards, like a flip clock (no flip animation).
-  - **Paper:** warm off-white or dark brown, serif numbers.
-  - **Aurora:** soft color drifting slowly behind the time (it stays still when Reduce Motion is on).
+- **Style**, seven tiles that preview the current appearance. Revised the same day: the user kept Flip, asked for it to really flip, and asked for more inventive forms than Minimal, Ring, Paper and Aurora, which were dropped.
+  - **Flip** (default): a split-flap card per digit. When a digit changes, the top leaf falls and the next digit's bottom leaf lands (0.5 s), darkening as it turns.
+  - **Hourglass:** sand runs from the top bulb into a growing pile. It turns over when a break or the next focus starts. The stream stops while paused.
+  - **Tide:** water fills the screen behind the time and goes out as the time runs down, with slow waves. Green water on a break.
+  - **Sunset:** the sky goes from day to sunset (or sunset to night with stars, in Dark) and the sun sinks into the sea at the end. The sun moves down the right side, away from the numbers.
+  - **Candle:** a candle burns down beside the time and goes out with a wisp of smoke when time is up. The flame shrinks while paused.
+  - **Minutes:** one dot per minute of the phase. Spent minutes turn into empty rings and the current one drains like a small pie.
+  - **Words:** the time left as a sentence ("Twenty-five minutes left"), with the exact time small underneath.
 - Each click applies at once, with no Save. Done, Esc or T closes the panel. The first Esc only closes the panel; the next leaves focus mode.
 - One choice is saved for every task (the prototype keeps it in the browser).
-- Every style keeps the same state colors: orange while paused, green on a break, red when time's up. Ring shows them in the ring; the other styles in the bar along the bottom.
+- Every style keeps the same state colors for the phase label: orange while paused, green on a break, red when time's up. Flip and Words keep the progress bar along the bottom; the others show progress in their own shape. Movement stops when Reduce Motion is on.
 - The demo bar's Mac appearance buttons stand in for the Mac's setting, for Match Mac.
 
 ## Demo controls
@@ -54,3 +56,4 @@ The user asked for a choice between light and dark, and a few looks to pick from
 3. With several displays, cover only the pill's display (prototype), or all of them?
 4. Should the iPhone's focus screen get the same look later?
 5. Which styles to keep. Fewer is simpler; any you don't use can go.
+6. Should a phase change have its own moment in each style (the hourglass turning over is the only one so far)?
