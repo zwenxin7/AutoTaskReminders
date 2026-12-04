@@ -1,0 +1,486 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Focus mode: a full-screen timer</title>
+<style>
+/* Everything inside .screen is drawn in macOS points (your 16″: 1710 × 1107) and scaled to fit.
+   Pill, strip and session details use MiniProgressLayout sizes: strip 310 × 44, details 340 × 304. */
+:root{--page:#f0f1f4;--desk:#cdd5df;--win:#f9f9fb;--panel:#fff;--inset:#eef0f4;--rule:#d9dbe1;--text:#242428;--muted:#5c5e68;
+  --blue:#0059b8;--on-blue:#fff;--list:#2f7cf6;--red:#c23b38;--green:#1d7f37;--orange:#b25f00;--dock:rgba(246,246,248,.62);
+  --shadow:0 10px 34px rgba(25,28,40,.2);color-scheme:light}
+:root[data-theme=dark]{--page:#17181b;--desk:#2b3038;--win:#1f2023;--panel:#2a2b2f;--inset:#3b3c42;--rule:#4b4d54;--text:#f3f3f5;--muted:#b4b6bf;
+  --blue:#84bbff;--on-blue:#0b1d31;--list:#5b9bff;--red:#ff7b7f;--green:#30d158;--orange:#ffb340;--dock:rgba(60,60,66,.62);
+  --shadow:0 10px 34px rgba(0,0,0,.5);color-scheme:dark}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;padding:20px 16px 40px;background:var(--page);color:var(--text);font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+h1,h2,p,ul{margin:0}h1{font-size:22px;margin-bottom:3px}h2{font-size:14px;margin-bottom:6px}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+.page{max-width:1180px;margin:auto;display:grid;gap:14px}.lead{color:var(--muted);font-size:14px;max-width:84ch}
+.bar{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center}.bar>div{display:flex;flex-wrap:wrap;gap:5px;align-items:center}.bar>div>span{color:var(--muted);font-size:12px;margin-right:2px}
+.btn{min-height:26px;padding:3px 9px;border:1px solid var(--rule);border-radius:6px;background:var(--panel);font-size:12px}
+.btn:hover{background:var(--inset)}.btn[aria-pressed=true]{background:var(--text);color:var(--panel);border-color:var(--text)}
+.btn.go{background:var(--blue);color:var(--on-blue);border-color:var(--blue)}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:22px;align-items:start}
+.side{display:grid;gap:16px;font-size:12px;color:var(--muted)}.side ul,.side ol{padding-left:16px;display:grid;gap:5px;margin:0}.side b{color:var(--text);font-weight:600}
+.steps{display:flex;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.steps span{padding:3px 9px;border-radius:12px;border:1px solid var(--rule)}.steps span.now{background:var(--blue);color:var(--on-blue);border-color:var(--blue)}
+
+/* The mock screen */
+.frame{position:relative;border-radius:12px;overflow:hidden;box-shadow:var(--shadow);background:#000}
+.frame:fullscreen{border-radius:0}
+.screen{position:absolute;left:0;top:0;transform-origin:0 0;background:var(--desk);overflow:hidden;user-select:none;-webkit-user-select:none}
+.menubar{position:absolute;left:0;right:0;top:0;height:34px;display:flex;align-items:center;gap:22px;padding:0 18px;font-size:14px;background:rgba(255,255,255,.45);backdrop-filter:blur(10px)}
+:root[data-theme=dark] .menubar{background:rgba(30,30,34,.5)}.menubar .right{margin-left:auto}
+.window{position:absolute;left:280px;top:90px;width:1100px;height:900px;border-radius:12px;background:var(--win);border:1px solid var(--rule);padding:46px 30px;color:var(--muted);font-size:16px}
+.window::before{content:"";position:absolute;left:16px;top:16px;width:12px;height:12px;border-radius:50%;background:var(--rule);box-shadow:20px 0 var(--rule),40px 0 var(--rule)}
+.window b{display:block;color:var(--text);font-size:22px;margin-bottom:10px}
+.dock{position:absolute;bottom:4px;left:50%;transform:translateX(-50%);display:flex;gap:4px;padding:6px 8px;border-radius:22px;background:var(--dock);border:.5px solid rgba(255,255,255,.4);backdrop-filter:blur(14px)}
+.dock i{display:block;width:59px;height:59px;border-radius:22%;background:var(--c)}
+.toast{position:absolute;left:50%;top:60px;transform:translateX(-50%);padding:8px 14px;border-radius:9px;background:var(--text);color:var(--panel);font-size:14px;z-index:90;animation:pop .16s ease-out}
+@keyframes pop{from{opacity:0;transform:translateX(-50%) scale(.96)}}
+
+/* Reminder popup (simplified) */
+.popup{position:absolute;left:645px;top:150px;width:420px;padding:16px;border-radius:14px;border:.5px solid var(--rule);background:var(--panel);box-shadow:var(--shadow);display:grid;gap:10px;font-size:13px;z-index:20}
+.popup .kicker{font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.popup h3{margin:0;font-size:17px;display:flex;gap:8px;align-items:center}
+.mark{display:inline-block;width:3px;height:14px;border-radius:2px;background:var(--list);flex:none}
+.meta{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;color:var(--muted)}.meta b{color:var(--text);font-weight:400}
+.track{height:5px;border-radius:3px;background:var(--inset);overflow:hidden}.track i{display:block;height:100%;background:var(--list);border-radius:3px}
+.actions{display:flex;gap:6px;align-items:center}
+.pb{border:1px solid var(--rule);background:var(--panel);border-radius:999px;padding:4px 12px;font-size:12px;display:inline-flex;gap:5px;align-items:center}
+.pb:hover{background:var(--inset)}.pb.primary{background:var(--blue);border-color:var(--blue);color:var(--on-blue)}
+.pb.icon{padding:4px 8px}.pb.new{box-shadow:0 0 0 2px rgba(255,170,0,.55)}
+.pb:disabled{opacity:.45;cursor:default}
+.spacer{flex:1}
+
+/* Desktop companion: [timer] | [Dashboard][+], right-aligned at the usual spot */
+.companion{position:absolute;right:30px;bottom:118px;display:grid;justify-items:end;gap:8px;z-index:10}
+.pill{display:flex;align-items:center;height:56px;border:.5px solid var(--rule);border-radius:28px;background:var(--panel);box-shadow:0 2px 10px rgba(25,28,40,.12)}
+.pill>button{border:0;background:none;padding:0;display:grid;place-items:center;flex:none}
+.half{width:51px;height:56px;color:var(--blue)}.half .hit{width:36px;height:36px;border-radius:50%;display:grid;place-items:center}.half:hover .hit{background:var(--inset)}
+.split{flex:none;width:1px;height:26px;background:var(--rule)}
+.ringbtn{width:56px;height:56px}.ring{position:relative;width:42px;height:42px;display:grid;place-items:center}
+.ring svg{position:absolute;inset:-4px;width:50px;height:50px;transform:rotate(-90deg)}.ring circle{fill:none;stroke-width:2.5;stroke:var(--rule)}.ring .arc{stroke:var(--list);stroke-linecap:round}
+.ring b{font:500 11px/1 -apple-system,sans-serif;font-variant-numeric:tabular-nums}
+.strip{width:310px;height:44px;display:flex;align-items:center;gap:6px;padding:0 6px 0 16px;font-size:12px;position:relative}
+.strip .ttl{flex:1;display:flex;gap:6px;align-items:center;min-width:0;border:0;background:none;padding:0;text-align:left;height:30px}
+.strip .ttl span:not(.mark){white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
+.strip .st{font-size:10px;color:var(--muted)}.strip .st.alert{color:var(--red)}
+.strip .tm{font:500 17px/1 -apple-system,sans-serif;font-variant-numeric:tabular-nums}
+.ib{border:0;background:none;width:28px;height:28px;border-radius:6px;display:grid;place-items:center;color:var(--text);padding:0}.ib:hover{background:var(--inset)}
+.ib.new{box-shadow:0 0 0 2px rgba(255,170,0,.55)}
+.strip .mini{position:absolute;left:16px;right:16px;bottom:3px;height:2px;border-radius:1px;background:var(--inset)}.strip .mini i{display:block;height:100%;background:var(--list)}
+.details{width:340px;height:304px;padding:12px;border:.5px solid var(--rule);border-radius:12px;background:var(--panel);display:flex;flex-direction:column;gap:7px;font-size:11px;animation:open .16s ease-out;transform-origin:100% 100%}
+@keyframes open{from{opacity:0;transform:scale(.96)}}
+.details .hd{display:flex;gap:6px;align-items:flex-start;font-size:13px;font-weight:600}.details .hd .mark{margin-top:3px;height:12px}.details .hd span:not(.mark){flex:1}
+.seg{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--rule);border-radius:6px;overflow:hidden}.seg button{border:0;background:none;padding:2px;font-size:11px}.seg button[aria-pressed=true]{background:var(--inset);font-weight:600}
+.dur{display:flex;gap:6px;align-items:center;color:var(--muted)}.dur b{color:var(--text);font-weight:400;border:1px solid var(--rule);border-radius:5px;padding:1px 8px}
+.bigrow{display:flex;align-items:center;flex:1}.bigrow .lbl{font-size:10px;font-weight:600;color:var(--muted)}.bigrow .lbl small{display:block;font-weight:400;font-size:11px}
+.bigrow .big{margin-left:auto;font:400 32px/1 ui-monospace,SFMono-Regular,Menlo,monospace}
+.sub{display:flex;color:var(--muted);font-size:10px}
+.prog{display:flex;gap:6px;align-items:center}.prog .track{flex:1}
+.note{border:1px solid var(--rule);border-radius:5px;padding:3px 6px;color:var(--muted);font-size:12px}
+.done{flex:1;display:grid;place-items:center;gap:6px;text-align:center}.done .bell{color:var(--red);font-size:16px;font-weight:600}
+
+/* Focus mode: a window above everything on this display, menu bar and Dock included */
+.fm{position:absolute;inset:0;z-index:60;--fbg:#0c0d10;--ftext:#f4f4f6;--fmuted:#9a9ca6;--fbtn:rgba(255,255,255,.12);--fbtnh:rgba(255,255,255,.2);--accent:#5b9bff;
+  background:var(--fbg);color:var(--ftext);display:grid;grid-template-rows:auto 1fr auto;font-family:-apple-system,BlinkMacSystemFont,sans-serif;animation:fmin .35s ease-out}
+.fm.light{--fbg:#f5f5f7;--ftext:#1d1d1f;--fmuted:#6e6e76;--fbtn:rgba(0,0,0,.07);--fbtnh:rgba(0,0,0,.13);--accent:#2f7cf6}
+.fm.leaving{animation:fmout .25s ease-in forwards}
+@keyframes fmin{from{opacity:0;transform:scale(1.015)}}@keyframes fmout{to{opacity:0;transform:scale(1.015)}}
+.fm.idle{cursor:none}
+.fm .top{display:flex;align-items:flex-start;padding:54px 72px 0;gap:20px}
+.fm .task{display:grid;gap:8px}.fm .task h2{margin:0;font-size:38px;font-weight:600;display:flex;gap:14px;align-items:center}
+.fm .task h2 .mark{width:6px;height:34px;border-radius:3px;background:var(--accent)}
+.fm .task p{font-size:22px;color:var(--fmuted);padding-left:20px}
+.fm .clock{margin-left:auto;font-size:30px;color:var(--fmuted);font-variant-numeric:tabular-nums}
+.fm .mid{display:grid;place-content:center;justify-items:center;gap:6px;padding-bottom:40px}
+.fm .phase{font-size:26px;font-weight:600;letter-spacing:.14em;color:var(--fmuted);text-transform:uppercase;display:flex;gap:12px;align-items:center}
+.fm .digits{font-size:340px;line-height:1;font-weight:200;font-variant-numeric:tabular-nums;letter-spacing:-.02em;transition:opacity .3s,color .3s}
+.fm .when{font-size:28px;color:var(--fmuted);font-variant-numeric:tabular-nums}
+.fm .ctl{display:flex;gap:14px;margin-top:34px;transition:opacity .35s;min-height:62px}
+.fm.idle .ctl:not(.pinned){opacity:0;pointer-events:none}
+.fm .ctl button{border:0;border-radius:999px;padding:14px 30px;font-size:21px;background:var(--fbtn);color:var(--ftext);display:inline-flex;gap:10px;align-items:center}
+.fm .ctl button:hover{background:var(--fbtnh)}.fm .ctl button.primary{background:var(--ftext);color:var(--fbg)}
+.fm .ctl kbd{font:inherit;font-size:15px;opacity:.6}
+.fm .foot{display:grid;gap:14px;padding:0 72px 40px}
+.fm .hint{font-size:19px;color:var(--fmuted);transition:opacity .6s;justify-self:center}
+.fm .hint.gone{opacity:0}
+.fm .barline{height:8px;border-radius:4px;background:var(--fbtn);overflow:hidden}.fm .barline i{display:block;height:100%;background:var(--accent);border-radius:4px;transition:width .3s linear}
+.fm .worked{display:flex;font-size:20px;color:var(--fmuted);font-variant-numeric:tabular-nums}.fm .worked span:last-child{margin-left:auto}
+.fm[data-state=paused] .digits{opacity:.45}.fm[data-state=paused]{--accent:#ffb340}.fm[data-state=paused] .phase{color:#ffb340}
+.fm[data-state=rest]{--accent:#30d158}.fm[data-state=rest] .phase{color:#30d158}
+.fm.light[data-state=paused] .phase{color:#b25f00}.fm.light[data-state=paused]{--accent:#d07000}.fm.light[data-state=rest] .phase,.fm.light[data-state=rest]{--accent:#1d9a43;color:var(--ftext)}
+.fm[data-state=alert]{--accent:#ff6b6b}.fm[data-state=alert] .phase{color:#ff6b6b}.fm.light[data-state=alert] .phase{color:#c23b38}
+.fm[data-state=alert]::after{content:"";position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 0 10px #ff6b6b;animation:edge 1.2s ease-in-out 3}
+@keyframes edge{50%{box-shadow:inset 0 0 0 0 #ff6b6b}}
+.fm .banner{position:absolute;top:34px;left:50%;transform:translateX(-50%);width:760px;padding:18px 22px;border-radius:18px;background:#26272c;color:#f4f4f6;
+  box-shadow:0 16px 50px rgba(0,0,0,.5);display:grid;gap:12px;animation:drop .3s ease-out;cursor:default;z-index:2}
+.fm.light .banner{background:#fff;color:#1d1d1f;box-shadow:0 16px 50px rgba(0,0,0,.18)}
+@keyframes drop{from{opacity:0;transform:translate(-50%,-14px)}}
+.banner .k{font-size:15px;color:#9a9ca6}.banner b{font-size:24px;font-weight:600}.banner .actions button{font-size:17px;padding:8px 18px;border:0;background:rgba(255,255,255,.14);color:inherit}
+.fm.light .banner .actions button{background:rgba(0,0,0,.07)}.fm .banner .actions button.primary{background:#0a84ff;color:#fff}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media (max-width:900px){.layout{grid-template-columns:1fr}}
+</style>
+
+<div class="page">
+  <header>
+    <h1>Focus mode: a full-screen timer for work away from the Mac</h1>
+    <p class="lead">Start a task as usual, then click <b>⤢</b> in the timer strip (or the ⤢ beside Start in the reminder). The timer fills the screen so you can read it from across the room. Nothing else changes: it’s the same timer, and Esc brings back the pill exactly as it was. New controls have an orange outline.</p>
+  </header>
+
+  <div class="steps" aria-label="Where you are"><span data-step="popup">1 · Reminder</span><span data-step="timer">2 · Timer starts</span><span data-step="fm">3 · Focus mode</span><span data-step="back">4 · Back at the Mac</span></div>
+
+  <div class="bar" role="group" aria-label="Demo controls">
+    <div><span>Time</span>
+      <button class="btn" data-speed="1">1×</button>
+      <button class="btn" data-speed="60">60×</button>
+      <button class="btn" id="skip">Skip to 10 s before the end</button></div>
+    <div><span>Timer</span>
+      <button class="btn" data-mode="pomodoro">Pomodoro (45 min block)</button>
+      <button class="btn" data-mode="simple">Simple</button></div>
+    <div><span>Focus mode</span>
+      <button class="btn" data-fm="dark">Dark</button>
+      <button class="btn" data-fm="light">Light</button>
+      <button class="btn" id="remind">A planned reminder arrives</button></div>
+    <div><span>Page</span>
+      <button class="btn" data-theme-set="light">Light</button>
+      <button class="btn" data-theme-set="dark">Dark</button>
+      <button class="btn" id="restart">Restart</button>
+      <button class="btn go" id="real">Try it full screen on this Mac</button></div>
+  </div>
+
+  <div class="layout">
+    <div class="frame" id="frame">
+      <div class="screen" id="screen">
+        <div class="menubar"><b></b><b>Preview</b><span>File</span><span>Edit</span><span>View</span><span class="right" id="mbclock"></span></div>
+        <div class="window"><b>Q1 budget – printed draft.pdf</b>The real work happens on paper this time. The Mac only needs to show how long is left.</div>
+
+        <div class="popup" id="popup" role="dialog" aria-label="Task reminder">
+          <div class="kicker">Planned now · 2:00 – 2:45 PM</div>
+          <h3><span class="mark"></span>Draft the Q1 budget</h3>
+          <div class="meta"><span>Next step</span><b>Mark up the revenue tab</b><span>Due</span><b>Tomorrow 5:00 PM</b><span>Progress</span><b>40%</b></div>
+          <div class="track"><i style="width:40%"></i></div>
+          <div class="actions">
+            <button class="pb primary" id="start">Start</button>
+            <button class="pb icon new" id="startfm" title="Start in focus mode (full screen)" aria-label="Start in focus mode">⤢</button>
+            <span class="spacer"></span>
+            <button class="pb" id="later">Later · 3:15 PM</button>
+          </div>
+        </div>
+
+        <div class="companion" id="companion">
+          <div class="details" id="details" hidden></div>
+          <div class="pill" id="pill"></div>
+        </div>
+
+        <div class="fm" id="fm" hidden aria-label="Focus mode">
+          <div class="top">
+            <div class="task"><h2><span class="mark"></span><span>Draft the Q1 budget</span></h2><p>Next step · Mark up the revenue tab</p></div>
+            <div class="clock" id="fmclock"></div>
+          </div>
+          <div class="mid">
+            <div class="phase" id="fmphase"></div>
+            <div class="digits" id="fmdigits" role="timer"></div>
+            <div class="when" id="fmwhen"></div>
+            <div class="ctl" id="fmctl"></div>
+          </div>
+          <div class="foot">
+            <div class="hint" id="fmhint">Move the pointer for controls · Esc to leave · The display stays on</div>
+            <div class="barline"><i id="fmbar"></i></div>
+            <div class="worked"><span id="fmworked"></span><span id="fmcycle"></span></div>
+          </div>
+          <div class="banner" id="banner" hidden role="alert">
+            <span class="k">Planned now · while Draft the Q1 budget is still running</span>
+            <b id="bannertitle"></b>
+            <div class="actions"><button class="pb primary" data-b="start">Start</button><button class="pb" data-b="later" id="bannerlater"></button></div>
+          </div>
+        </div>
+
+        <div class="dock"><i style="--c:#3b82f6"></i><i style="--c:#22c55e"></i><i style="--c:#2563eb"></i><i style="--c:#16a34a"></i><i style="--c:#9ca3af"></i><i style="--c:#e5e7eb"></i></div>
+        <div class="toast" id="toast" hidden></div>
+      </div>
+    </div>
+
+    <aside class="side">
+      <div><h2>Try</h2><ol>
+        <li>Click <b>Start</b>. Session details open above the pill, as today.</li>
+        <li>Click <b>⤢</b> in the timer strip. Focus mode fills the screen.</li>
+        <li>Stop moving the mouse: controls and pointer fade after 3 s.</li>
+        <li>Press <b>Space</b> to pause, <b>Esc</b> to leave.</li>
+        <li><b>Skip to 10 s before the end</b>: the break choice appears without touching the Mac.</li>
+        <li><b>A planned reminder arrives</b>: it shows on top, never hidden by focus mode.</li>
+        <li>Or skip step 2 with <b>⤢</b> beside Start in the reminder.</li>
+      </ol></div>
+      <div><h2>Rules</h2><ul>
+        <li>Same clock as the pill. Leaving keeps the timer, progress and note draft, and the panel returns as it was.</li>
+        <li>Covers only the display it opens on, menu bar and Dock included. No new Space.</li>
+        <li>Keeps the display awake while open and running. A paused timer lets it sleep after the usual time.</li>
+        <li>Phase ends show their choices big, without needing the mouse, plus the usual sound.</li>
+        <li>Planned reminders still appear on top, with Start and Later.</li>
+        <li>Progress and notes stay in session details. Focus mode has only Pause and Leave.</li>
+      </ul></div>
+    </aside>
+  </div>
+</div>
+
+<script>
+const SC = {w: 1710, h: 1107};
+const $ = id => document.getElementById(id);
+const frame = $('frame'), screenEl = $('screen'), fm = $('fm');
+const START = new Date(2026, 11, 3, 14, 0, 0).getTime();
+const BLOCK = 45 * 60, BREAK = 5 * 60;
+const ICON = {
+  fs: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M10 2h4v4M6 14H2v-4M14 2 9.5 6.5M2 14l4.5-4.5"/></svg>',
+  pause: '<svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor"><rect x="2" y="1.5" width="3" height="9" rx=".8"/><rect x="7" y="1.5" width="3" height="9" rx=".8"/></svg>',
+  play: '<svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor"><path d="M3 1.5v9l7.5-4.5z"/></svg>',
+  fold: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9 3v4h4M7 13V9H3M9 7l5-5M7 9l-5 5"/></svg>',
+  dash: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',
+  plus: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+};
+
+let S;
+function reset() {
+  S = {timer: false, panel: 'details', fm: false, visited: false, mode: S?.mode || 'pomodoro', fmTheme: S?.fmTheme || 'dark', speed: S?.speed || 1,
+       phase: 'work', remaining: BLOCK, phaseDur: BLOCK, worked: 0, paused: false, cycle: 1, now: START, banner: false};
+  $('popup').hidden = false; fm.hidden = true; $('banner').hidden = true;
+  render();
+}
+
+// ---------- time ----------
+const pad = n => String(n).padStart(2, '0');
+const mmss = s => { s = Math.max(0, Math.ceil(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ':' + pad(m) : m) + ':' + pad(s % 60); };
+const clock = t => new Date(t).toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit'});
+const short = s => { s = Math.floor(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? `${h}h ${m}m` : m ? `${m}m ${s % 60}s` : `${s}s`; };
+const running = () => S.timer && !S.paused && (S.mode === 'simple' || S.phase === 'work' || S.phase === 'rest');
+const alerting = () => S.timer && S.mode === 'pomodoro' && (S.phase === 'workComplete' || S.phase === 'restComplete');
+
+let last = performance.now();
+setInterval(() => {
+  const nowP = performance.now(), dt = (nowP - last) / 1000 * S.speed; last = nowP;
+  S.now += dt * 1000;
+  if (running()) {
+    if (S.mode === 'simple') S.worked += dt;
+    else {
+      S.remaining -= dt; if (S.phase === 'work') S.worked += dt;
+      if (S.remaining <= 0) {
+        S.remaining = 0;
+        S.phase = S.phase === 'work' ? 'workComplete' : 'restComplete';
+        chime(); showControls();
+      }
+    }
+  }
+  render();
+}, 250);
+
+function chime() {
+  try { const a = new (window.AudioContext || window.webkitAudioContext)(), o = a.createOscillator(), g = a.createGain();
+    o.frequency.value = 880; o.connect(g); g.connect(a.destination); g.gain.setValueAtTime(.08, a.currentTime); g.gain.exponentialRampToValueAtTime(.0001, a.currentTime + 1.2);
+    o.start(); o.stop(a.currentTime + 1.2); } catch {}
+}
+
+// ---------- actions ----------
+function startTask(intoFocus) {
+  S.timer = true; S.panel = 'details'; $('popup').hidden = true;
+  S.phase = 'work'; S.remaining = S.phaseDur = BLOCK;
+  render(); if (intoFocus) enterFocus();
+}
+function togglePause() { if (alerting()) return; S.paused = !S.paused; render(); }
+function timerAction(a) {
+  if (a === 'break') { S.phase = 'rest'; S.remaining = S.phaseDur = BREAK; }
+  if (a === 'keep') { S.phase = 'work'; S.remaining = S.phaseDur = 15 * 60; }
+  if (a === 'next') { S.phase = 'work'; S.remaining = S.phaseDur = 25 * 60; S.cycle++; }
+  if (a === 'more') { S.phase = 'rest'; S.remaining = S.phaseDur = 5 * 60; }
+  if (a === 'complete') { exitFocus(); S.timer = false; toast('Task completed · 100%'); }
+  render();
+}
+let idleT, hintT;
+function enterFocus() {
+  if (!S.timer) startTask(false);
+  S.fm = true; S.visited = true; fm.hidden = false; fm.classList.remove('leaving');
+  $('fmhint').classList.remove('gone'); clearTimeout(hintT); hintT = setTimeout(() => $('fmhint').classList.add('gone'), 5000);
+  showControls(); render();
+}
+function exitFocus() {
+  if (!S.fm) return;
+  S.fm = false; S.banner = false; $('banner').hidden = true;
+  fm.classList.add('leaving'); setTimeout(() => { if (!S.fm) fm.hidden = true; }, 250);
+  if (document.fullscreenElement) document.exitFullscreen();
+  render();
+}
+function showControls() {
+  fm.classList.remove('idle'); clearTimeout(idleT);
+  idleT = setTimeout(() => fm.classList.add('idle'), 3000);
+}
+fm.addEventListener('pointermove', showControls);
+document.addEventListener('keydown', e => {
+  if (!S.fm) return;
+  if (e.key === 'Escape') { e.preventDefault(); exitFocus(); }
+  else if (e.key === ' ') { e.preventDefault(); togglePause(); showControls(); }
+  else showControls();
+});
+
+// ---------- render ----------
+function stateKey() {
+  if (alerting()) return 'alert';
+  if (S.paused) return 'paused';
+  if (S.mode === 'pomodoro' && S.phase === 'rest') return 'rest';
+  return 'work';
+}
+function shownTime() { return S.mode === 'simple' ? S.worked : S.remaining; }
+function phaseFrac() { return S.mode === 'simple' ? Math.min(1, S.worked / BLOCK) : 1 - S.remaining / S.phaseDur; }
+
+function set(el, html) { if (el._html !== html) { el._html = html; el.innerHTML = html; } }
+function fillNumbers() {
+  const t = mmss(shownTime()), f = phaseFrac() * 100;
+  screenEl.querySelectorAll('.companion [data-time]').forEach(e => e.textContent = t);
+  screenEl.querySelectorAll('.companion [data-frac]').forEach(e => e.style.width = f + '%');
+  screenEl.querySelectorAll('.companion [data-worked]').forEach(e => e.textContent = mmss(S.worked));
+  screenEl.querySelectorAll('.companion [data-arc]').forEach(e => e.setAttribute('stroke-dasharray', Math.round(f) + ' 100'));
+}
+function renderPill() {
+  const p = $('pill'), right = `<span class="split"></span><button class="half" title="Open Dashboard" data-p="dash"><span class="hit">${ICON.dash}</span></button><button class="half" title="Add a task" data-p="add"><span class="hit">${ICON.plus}</span></button>`;
+  if (!S.timer) { set(p, right.replace('<span class="split"></span>', '')); return; }
+  const k = stateKey(), st = k === 'alert' ? (S.phase === 'workComplete' ? 'Focus complete' : 'Break complete') : k === 'paused' ? 'Paused' : k === 'rest' ? 'Break' : '';
+  if (S.panel === 'ring') {
+    set(p, `<button class="ringbtn" data-p="ring" title="Open timer strip"><span class="ring"><svg viewBox="0 0 50 50"><circle cx="25" cy="25" r="22"/><circle class="arc" data-arc cx="25" cy="25" r="22" pathLength="100"/></svg><b data-time></b></span></button>` + right);
+    return;
+  }
+  set(p, `<div class="strip">
+      <button class="ttl" data-p="toggle" title="${S.panel === 'details' ? 'Collapse to timer strip' : 'Open session details'}"><span class="mark"></span><span>Draft the Q1 budget</span>${st ? `<em class="st ${k === 'alert' ? 'alert' : ''}">${st}</em>` : ''}<b class="tm" data-time></b></button>
+      ${k === 'alert' ? '' : `<button class="ib" data-p="pause" title="${S.paused ? 'Resume' : 'Pause'} timer">${S.paused ? ICON.play : ICON.pause}</button>`}
+      <button class="ib new" data-p="fm" title="Focus mode: full-screen timer" aria-label="Focus mode">${ICON.fs}</button>
+      ${S.panel === 'strip' ? `<button class="ib" data-p="ring" title="Collapse to timer ring">${ICON.fold}</button>` : ''}
+      ${S.mode === 'pomodoro' ? `<span class="mini"><i data-frac style="background:${k === 'rest' ? 'var(--green)' : k === 'paused' ? 'var(--orange)' : k === 'alert' ? 'var(--red)' : 'var(--list)'}"></i></span>` : ''}
+    </div>` + right);
+}
+
+function renderDetails() {
+  const d = $('details'); d.hidden = !(S.timer && S.panel === 'details');
+  if (d.hidden) return;
+  const head = `<div class="hd"><span class="mark"></span><span>Draft the Q1 budget</span><button class="ib" title="Session actions">⋯</button><button class="ib" data-p="strip" title="Collapse to timer strip">${ICON.fold}</button></div>`;
+  if (alerting()) {
+    const work = S.phase === 'workComplete';
+    set(d, head + `<div class="done"><div class="bell">🔔 ${work ? 'Focus complete' : 'Break complete'}</div><div style="font:36px ui-monospace,Menlo,monospace">00:00</div>
+      <div style="color:var(--muted)">${work ? 'Take a break when you are ready.' : S.cycle + ' cycle(s) completed'}</div></div>
+      <div class="actions" style="justify-content:center">${work
+        ? '<button class="pb primary" data-t="break">Start 5-min Break</button><button class="pb" data-t="keep">Keep working</button><button class="pb" data-t="complete">Complete task</button>'
+        : '<button class="pb primary" data-t="next">Start next focus</button><button class="pb" data-t="more">Continue break</button>'}</div>`);
+    return;
+  }
+  const k = stateKey();
+  set(d, head + `
+    <div class="seg"><button aria-pressed="${S.mode === 'simple'}" data-m="simple">Simple</button><button aria-pressed="${S.mode === 'pomodoro'}" data-m="pomodoro">Pomodoro</button></div>
+    ${S.mode === 'pomodoro' ? '<div class="dur">Work <b>45m</b><span class="spacer"></span>Break <b>5m</b></div>' : ''}
+    <div class="bigrow"><div class="lbl" style="${k === 'paused' ? 'color:var(--orange)' : k === 'rest' ? 'color:var(--green)' : ''}">${k === 'paused' ? 'PAUSED' : S.mode === 'simple' ? 'ELAPSED' : k === 'rest' ? 'BREAK' : 'FOCUS'}${S.mode === 'pomodoro' ? `<small>Cycle ${S.cycle}</small>` : ''}</div><div class="big" data-time></div></div>
+    ${S.mode === 'pomodoro' ? `<div class="track"><i data-frac style="background:${k === 'rest' ? 'var(--green)' : k === 'paused' ? 'var(--orange)' : 'var(--list)'}"></i></div>` : ''}
+    <div class="sub"><span>Stay on this task</span><span class="spacer"></span><span><span data-worked></span> worked</span></div>
+    <div class="prog">Progress <span class="track"><i style="width:40%"></i></span> 40%</div>
+    <div class="note">Add a note…</div>
+    <div class="actions"><button class="pb" data-p="pause">${S.paused ? 'Resume' : 'Pause'}</button><button class="pb primary">Save progress</button><button class="pb">${k === 'rest' ? 'Skip break' : 'End session'}</button></div>`);
+}
+
+function renderFocus() {
+  if (!S.timer) return;
+  const k = stateKey(); fm.dataset.state = k; fm.classList.toggle('light', S.fmTheme === 'light');
+  $('fmclock').textContent = clock(S.now);
+  $('fmdigits').textContent = alerting() ? '0:00' : mmss(shownTime());
+  const ends = S.now + S.remaining * 1000;
+  let phase, when;
+  if (S.mode === 'simple') { phase = S.paused ? 'Paused' : 'Elapsed'; when = 'Planned until 2:45 PM'; }
+  else if (k === 'alert') { phase = '🔔 ' + (S.phase === 'workComplete' ? 'Focus complete' : 'Break over'); when = S.phase === 'workComplete' ? 'Take a break when you’re ready' : 'Ready for the next round?'; }
+  else if (k === 'paused') { phase = 'Paused'; when = 'Press Space to resume'; }
+  else if (k === 'rest') { phase = 'Break'; when = 'Back to work at ' + clock(ends); }
+  else { phase = 'Focus'; when = 'Ends at ' + clock(ends); }
+  $('fmphase').textContent = phase; $('fmwhen').textContent = when;
+  $('fmbar').style.width = (alerting() ? 100 : phaseFrac() * 100) + '%';
+  $('fmworked').textContent = short(S.worked) + ' worked this session';
+  $('fmcycle').textContent = S.mode === 'pomodoro' ? 'Cycle ' + S.cycle : '';
+  const ctl = $('fmctl'), sig = k + S.phase + S.paused;
+  if (ctl.dataset.sig !== sig) {
+    ctl.dataset.sig = sig;
+    ctl.classList.toggle('pinned', k === 'alert');
+    const leave = '<button data-f="exit">Leave <kbd>esc</kbd></button>';
+    ctl.innerHTML = k === 'alert'
+      ? (S.phase === 'workComplete'
+        ? '<button class="primary" data-t="break">Start 5-min break</button><button data-t="keep">Keep working</button>' + leave
+        : '<button class="primary" data-t="next">Start next focus</button><button data-t="more">5 more minutes</button>' + leave)
+      : `<button data-f="pause">${S.paused ? 'Resume' : 'Pause'} <kbd>space</kbd></button>` + leave;
+  }
+}
+
+function render() {
+  renderPill(); renderDetails(); fillNumbers(); renderFocus();
+  $('mbclock').textContent = 'Thu Dec 3  ' + clock(S.now);
+  const step = !S.timer ? 'popup' : S.fm ? 'fm' : S.visited ? 'back' : 'timer';
+  document.querySelectorAll('[data-step]').forEach(s => s.classList.toggle('now', s.dataset.step === step));
+  document.querySelectorAll('[data-speed]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.speed === S.speed));
+  document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === S.mode));
+  document.querySelectorAll('[data-fm]').forEach(b => b.setAttribute('aria-pressed', b.dataset.fm === S.fmTheme));
+}
+
+// ---------- clicks ----------
+screenEl.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const p = b.dataset.p, t = b.dataset.t, f = b.dataset.f, m = b.dataset.m, bn = b.dataset.b;
+  if (p === 'dash') toast('Dashboard opens');
+  if (p === 'add') toast('Add-task window (not part of this demo)');
+  if (p === 'ring') { S.panel = S.panel === 'ring' ? 'strip' : 'ring'; }
+  if (p === 'toggle') S.panel = S.panel === 'details' ? 'strip' : 'details';
+  if (p === 'strip') S.panel = 'strip';
+  if (p === 'pause' || f === 'pause') togglePause();
+  if (p === 'fm') enterFocus();
+  if (f === 'exit') exitFocus();
+  if (t) timerAction(t);
+  if (m) setMode(m);
+  if (bn) { S.banner = false; $('banner').hidden = true; toast(bn === 'start' ? 'Call with Lin starts · both timers run' : 'Call with Lin moved to ' + clock(S.bannerAt + 1800000)); }
+  render();
+});
+$('start').onclick = () => startTask(false);
+$('startfm').onclick = () => startTask(true);
+$('later').onclick = () => { $('popup').hidden = true; toast('Moved to 3:15 PM · Restart to try again'); };
+
+function toast(t) { const el = $('toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => el.hidden = true, 1800); }
+function setMode(m) { S.mode = m; S.phase = 'work'; S.remaining = S.phaseDur = BLOCK; render(); }
+
+// ---------- demo controls ----------
+document.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => { S.speed = +b.dataset.speed; render(); });
+document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => setMode(b.dataset.mode));
+document.querySelectorAll('[data-fm]').forEach(b => b.onclick = () => { S.fmTheme = b.dataset.fm; render(); });
+$('skip').onclick = () => {
+  if (!S.timer) startTask(false);
+  if (S.mode === 'simple') { S.worked = BLOCK - 10; }
+  else { if (alerting()) timerAction(S.phase === 'workComplete' ? 'break' : 'next'); S.worked += Math.max(0, S.remaining - 10) * (S.phase === 'work' ? 1 : 0); S.remaining = 10; }
+  S.paused = false; render();
+};
+$('remind').onclick = () => {
+  if (!S.fm) enterFocus();
+  const at = Math.ceil(S.now / 300000) * 300000;
+  S.bannerAt = at; $('bannertitle').textContent = `Call with Lin · ${clock(at)} – ${clock(at + 1800000)}`;
+  $('bannerlater').textContent = 'Later · ' + clock(at + 1800000);
+  S.banner = true; $('banner').hidden = false; chime(); render();
+};
+$('restart').onclick = () => { exitFocus(); reset(); };
+$('real').onclick = async () => { if (!S.fm) enterFocus(); try { await frame.requestFullscreen(); } catch { toast('Full screen isn’t allowed here'); } };
+document.addEventListener('fullscreenchange', () => { layout(); if (!document.fullscreenElement && S.fm) exitFocus(); });
+document.querySelectorAll('[data-theme-set]').forEach(b => b.onclick = () => {
+  document.documentElement.dataset.theme = b.dataset.themeSet;
+  document.querySelectorAll('[data-theme-set]').forEach(x => x.setAttribute('aria-pressed', x === b));
+});
+document.querySelector('[data-theme-set=light]').setAttribute('aria-pressed', 'true');
+
+function layout() {
+  screenEl.style.width = SC.w + 'px'; screenEl.style.height = SC.h + 'px';
+  let scale, x = 0, y = 0;
+  if (document.fullscreenElement === frame) {
+    scale = Math.min(innerWidth / SC.w, innerHeight / SC.h);
+    x = (innerWidth - SC.w * scale) / 2; y = (innerHeight - SC.h * scale) / 2; frame.style.height = '';
+  } else { scale = frame.clientWidth / SC.w; frame.style.height = SC.h * scale + 'px'; }
+  screenEl.style.transform = `translate(${x}px,${y}px) scale(${scale})`;
+}
+new ResizeObserver(layout).observe(frame);
+layout(); reset();
+</script>
