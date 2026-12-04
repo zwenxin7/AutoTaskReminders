@@ -154,6 +154,11 @@ struct StepTaskAlertView: View {
                     accept(onStart(current(in: self.parent ?? parent)))
                 }.buttonStyle(ReminderAlertButtonStyle(primary: true))
                     .disabled(plannedBlock.map { now >= $0.endDate } ?? false)
+                StartInFocusModeButton {
+                    guard saveParentEdits() else { return false }
+                    return onStart(current(in: self.parent ?? parent))
+                } accepted: { accept($0) }
+                    .disabled(plannedBlock.map { now >= $0.endDate } ?? false)
             } else {
                 Button("Complete big task") { accept(onComplete(current(in: parent))) }
                     .buttonStyle(ReminderAlertButtonStyle(primary: true))

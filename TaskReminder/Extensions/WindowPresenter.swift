@@ -33,7 +33,9 @@ enum WindowPresenter {
         if window.isMiniaturized {
             window.deminiaturize(nil)
         }
-        window.level = level
+        // Popups such as planned reminders must never hide behind focus mode's full-screen timer.
+        window.level = FocusModeController.shared.isOpen && level.rawValue >= NSWindow.Level.modalPanel.rawValue
+            ? max(level, FocusModeController.popupLevel) : level
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
         if makeMain && window.canBecomeMain {

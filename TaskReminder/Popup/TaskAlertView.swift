@@ -62,6 +62,8 @@ struct TaskAlertView: View {
                             Button("Start") { accept(onStart(task)) }
                                 .buttonStyle(ReminderAlertButtonStyle(primary: true))
                                 .disabled(plannedBlock.map { now >= $0.endDate } ?? false)
+                            StartInFocusModeButton { onStart(task) } accepted: { accept($0) }
+                                .disabled(plannedBlock.map { now >= $0.endDate } ?? false)
                         }.disabled(laterModel.isConfirming)
                     }
                 }

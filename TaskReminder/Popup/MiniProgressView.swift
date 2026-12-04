@@ -17,6 +17,7 @@ struct MiniProgressView: View {
     let nextTasks: () -> [TaskItem]
     let onNextTask: (String) -> Bool
     var onOpenDashboard: (() -> Void)?
+    var onFocusMode: (() -> Void)?
 
     private enum Action { case note, update, pauseResume, finish }
     @State private var failedAction: Action?
@@ -131,6 +132,10 @@ struct MiniProgressView: View {
             if clock?.phase.isRunning != false {
                 iconButton(item.isPaused ? "play.fill" : "pause.fill", label: item.isPaused ? "Resume timer" : "Pause timer",
                            identifier: "focus-compact-pause") { perform(.pauseResume) }
+            }
+            if let onFocusMode {
+                iconButton("arrow.up.left.and.arrow.down.right", label: "Focus mode: show the timer full screen",
+                           identifier: "focus-mode-enter", action: onFocusMode)
             }
             if model.isCompact {
                 iconButton("arrow.down.right.and.arrow.up.left", label: "Collapse to timer ring",

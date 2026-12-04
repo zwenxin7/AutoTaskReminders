@@ -347,6 +347,25 @@ struct ReminderSnoozeControl: View {
     }
 }
 
+/// Starts the task like Start, then shows its timer full screen.
+struct StartInFocusModeButton: View {
+    let start: () -> Bool
+    let accepted: (Bool) -> Void
+
+    var body: some View {
+        Button {
+            let started = start()
+            accepted(started)
+            if started { MiniProgressController.shared.enterFocusMode() }
+        } label: {
+            Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 12, weight: .semibold))
+        }
+        .buttonStyle(ReminderAlertButtonStyle(primary: true))
+        .help("Start in focus mode: the timer fills the screen")
+        .accessibilityLabel("Start in focus mode")
+    }
+}
+
 struct ReminderAlertButtonStyle: ButtonStyle {
     var primary = false
     @Environment(\.listTheme) private var theme

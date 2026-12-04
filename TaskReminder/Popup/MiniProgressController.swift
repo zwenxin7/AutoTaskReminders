@@ -211,6 +211,8 @@ class MiniProgressController: NSObject, ObservableObject {
     static var addGlobalClickMonitor: (NSEvent.EventTypeMask, @escaping (NSEvent) -> Void) -> Any? = {
         NSEvent.addGlobalMonitorForEvents(matching: $0, handler: $1)
     }
+    /// Replaceable so tests use their own focus mode.
+    var focusMode = FocusModeController.shared
     var taskSnapshot: () -> [TaskItem] = { [] }
     var startNextTask: (TaskItem) -> Bool = { _ in false }
     var onTimerAlert: () -> Void = {
@@ -365,7 +367,8 @@ class MiniProgressController: NSObject, ObservableObject {
             },
             onOpenDashboard: openDashboard == nil ? nil : { [weak self] in
                 self?.openDashboardFromCompanion(on: self?.miniWindows[id])
-            }
+            },
+            onFocusMode: { [weak self] in self?.enterFocusMode(id: id) }
         )
         let hosting = FirstClickHostingView(rootView: view)
         hosting.sizingOptions = []
@@ -410,6 +413,7 @@ class MiniProgressController: NSObject, ObservableObject {
     }
     
     func closeWindow(id: String) {
+        focusMode.sessionEnded(id: id)
         if let item = miniItems[id] { recordWork(item, working: false, isOpen: false) }
         let wasVisible = visibleTaskID == id
         timers[id]?.invalidate(); timers.removeValue(forKey: id)
@@ -433,6 +437,18 @@ class MiniProgressController: NSObject, ObservableObject {
     }
     
     func hasMiniWindow(for id: String) -> Bool { miniWindows[id] != nil }
+
+    /// Shows a session's timer full screen on the pill's display. With no `id`, the session that was
+    /// just started or opened. The pill and its panels stay as they are, ready for when focus mode ends.
+    func enterFocusMode(id requested: String? = nil) {
+        guard let id = requested ?? visibleTaskID ?? windowOrder.last, let model = viewModels[id] else { return }
+        let screen = miniWindows[id]?.screen ?? petPanel?.screen
+        focusMode.open(id: id, model: model, actions: FocusModeActions(
+            pauseResume: { [weak self] in self?.togglePause(id: id) ?? false },
+            timerAction: { [weak self] action in self?.performTimerAction(id: id, action: action) ?? false },
+            openDetails: { [weak self] in self?.restoreTask(id: id) }
+        ), on: screen ?? activeScreen())
+    }
     
     func hasActiveTaskWindow() -> Bool {
         miniItems.values.contains { $0.type == .task && !$0.isPaused }
@@ -890,6 +906,8 @@ class MiniProgressController: NSObject, ObservableObject {
         guard clickCount <= 1, NSApp.modalWindow == nil else { return }
         // Input-method candidates belong to another process; choosing one is still typing here.
         if (openPanel.firstResponder as? NSTextView)?.hasMarkedText() == true { return }
+        // Focus mode shows this same timer; clicking it leaves the pill as it was.
+        if focusMode.owns(window) { return }
         // Typing a task above the pill must not fold the timer below it.
         if MainActor.assumeIsolated({ AddTaskController.shared.owns(window) }) { return }
         // Popovers opened from the panel are its child windows.
