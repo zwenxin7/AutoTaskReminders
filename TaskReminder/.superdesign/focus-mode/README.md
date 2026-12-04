@@ -1,6 +1,8 @@
 # Focus mode
 
-Interactive prototype, December 3, 2026. Open `prototype.html` directly, or serve this folder (the `superdesign` entry in `.claude/launch.json`). It uses no network. Not built in the app yet.
+Interactive prototype, December 3, 2026. Open `prototype.html` directly, or serve this folder (the `superdesign` entry in `.claude/launch.json`). It uses no network.
+
+> **Approved on December 3, 2026 with the defaults below, and built in the Mac app.** See [In the Mac app](#in-the-mac-app).
 
 ## The request
 
@@ -60,3 +62,14 @@ The user asked for a choice between light and dark, and a few looks to pick from
 3. With several displays, cover only the pill's display (prototype), or all of them?
 4. Should the iPhone's focus screen get the same look later?
 5. Should a phase change have its own moment in each style (the hourglass turning over is the only one so far)?
+
+## In the Mac app
+
+Built December 3, 2026, with the defaults offered for the open questions: both ⤢ entries, no setting to start in focus mode, only the pill's display, iPhone unchanged, and only the hourglass marks a phase change.
+
+- `Models/FocusMode.swift`: theme (appearance × style, saved in UserDefaults as `focusModeTheme`), `FocusModeReading` (what to show for a session, from the same item and clock as the pill), minute dots and the Words sentence.
+- `Popup/FocusModeController.swift`: one borderless window over the pill's display, above the menu bar and Dock. Holds a display-sleep assertion only while the timer runs. Esc, Space and T come from a local key monitor. `WindowPresenter` raises popups at reminder level above it.
+- `Popup/FocusModeView.swift` and `FocusModeStyles.swift`: the screen, the controls and the theme picker; each style draws in its own coordinate space and scales with the display.
+- Entries: `MiniProgressView` strip (⤢), and `StartInFocusModeButton` beside Start in `TaskAlertView` and Start step in `StepTaskAlertView`. `MiniProgressController.enterFocusMode` opens it; `closeWindow` closes it with the session; clicks in it never fold the pill.
+- `Tests/FocusModeTests.swift` covers the theme, readings, words, keys, keep-awake, idle fading, the strip entry and session end, and renders every style in both appearances (set `FOCUS_MODE_SNAPSHOT_DIR` to keep the images).
+- Differences from the prototype: the in-page reminder banner is the real reminder popup, raised above focus mode; the Simple timer says "Time worked" when the session has no planned length.
