@@ -35,10 +35,10 @@ The user asked for a choice between light and dark, and a few looks to pick from
   - **Ring:** the phase's progress drawn as a ring around the time, instead of the bottom bar.
   - **Flip:** minutes and seconds on two cards, like a flip clock (no flip animation).
   - **Paper:** warm off-white or dark brown, serif numbers.
-  - **Aurora:** soft color drifting slowly behind the time (still with Reduce Motion).
+  - **Aurora:** soft color drifting slowly behind the time (it stays still when Reduce Motion is on).
 - Each click applies at once, with no Save. Done, Esc or T closes the panel. The first Esc only closes the panel; the next leaves focus mode.
 - One choice is saved for every task (the prototype keeps it in the browser).
-- Every style keeps the same state colors: orange while paused, green on a break, red when time's up. Ring and Flip use them for the ring and the cards' surroundings.
+- Every style keeps the same state colors: orange while paused, green on a break, red when time's up. Ring shows them in the ring; the other styles in the bar along the bottom.
 - The demo bar's Mac appearance buttons stand in for the Mac's setting, for Match Mac.
 
 ## Demo controls
