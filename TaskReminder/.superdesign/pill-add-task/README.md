@@ -1,6 +1,6 @@
 # Add a task from the pill
 
-Interactive prototype, created December 1, 2026. Open `prototype.html` directly. It uses sample data and no network. **Built in the Mac app on December 1, 2026** (`AddTaskController`, `NewTask.swift`), with the window closing after each task. Since December 4, 2026, tasks added here are never reviewed, rated or not.
+Interactive prototype, created December 1, 2026. Open `prototype.html` directly. It uses sample data and no network. **Built in the Mac app on December 1, 2026** (`AddTaskController`, `NewTask.swift`), with the window closing after each task. Since December 4, 2026, tasks added here are never reviewed, rated or not. On December 5, 2026, Start (⌘Return) was added beside Add: it adds the task and starts its timer in one click.
 
 ## Goal
 

@@ -107,8 +107,9 @@ final class MiniProgressPresentationTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         let controller = MiniProgressController(defaults: defaults)
         let add = AddTaskController.shared
-        let original = (add.companion, add.loadLists, add.addTask, add.removeTask, add.queueReview, add.dropReview)
-        var reviews: [String] = [], removed: [String] = [], dashboards = 0
+        let original = (add.companion, add.loadLists, add.addTask, add.removeTask, add.queueReview, add.dropReview, add.startTimer)
+        var reviews: [String] = [], removed: [String] = [], started: [String] = [], dashboards = 0
+        var timerStarts = true
         add.companion = controller
         add.loadLists = { ([ReminderListSnapshot(calendarIdentifier: "inbox", title: "Inbox")], "inbox") }
         add.addTask = { draft in
@@ -118,9 +119,10 @@ final class MiniProgressPresentationTests: XCTestCase {
         add.removeTask = { removed.append($0.id) }
         add.queueReview = { reviews.append($0.id) }
         add.dropReview = { reviews.removeAll(where: { $0 == "new" }) ; _ = $0 }
+        add.startTimer = { started.append($0.id); return timerStarts }
         defer {
             add.close(); add.clear()
-            (add.companion, add.loadLists, add.addTask, add.removeTask, add.queueReview, add.dropReview) = original
+            (add.companion, add.loadLists, add.addTask, add.removeTask, add.queueReview, add.dropReview, add.startTimer) = original
             controller.stopDesktopCompanion(); controller.closeAll()
             defaults.removePersistentDomain(forName: suite)
         }
@@ -186,6 +188,31 @@ final class MiniProgressPresentationTests: XCTestCase {
         XCTAssertEqual(removed, ["new"])
         XCTAssertEqual(reviews, [])
         XCTAssertEqual(add.draft.title, "Call home")
+        XCTAssertTrue(add.isOpen)
+
+        // Start adds the task and starts its timer in one click, with no message or review.
+        add.start()
+        await add.saveTask?.value
+        XCTAssertEqual(started, ["new"])
+        XCTAssertEqual(reviews, [])
+        XCTAssertNil(add.lastAdded, "The running timer is the confirmation")
+        XCTAssertFalse(add.isOpen)
+        XCTAssertFalse(window.isVisible)
+        XCTAssertTrue(add.draft.isEmpty)
+
+        // If the timer can't start, the task is still added and the message offers Undo.
+        timerStarts = false
+        add.open()
+        add.draft.title = "Read chapter"
+        add.start()
+        await add.saveTask?.value
+        XCTAssertEqual(started, ["new", "new"])
+        XCTAssertEqual(add.lastAdded?.title, "Read chapter")
+        XCTAssertEqual(add.errorMessage, "Added, but its timer couldn't start.")
+        XCTAssertTrue(window.isVisible, "The message with Undo shows")
+        add.undo()
+        await add.saveTask?.value
+        XCTAssertEqual(add.draft.title, "Read chapter")
         XCTAssertTrue(add.isOpen)
 
         // Dashboard closes it and keeps the draft.

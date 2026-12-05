@@ -14,6 +14,8 @@ final class AddTaskController: ObservableObject {
     @Published private(set) var phase: Phase = .closed
     @Published private(set) var lists: [ReminderListSnapshot] = []
     @Published private(set) var isSaving = false
+    /// True while the save in progress will also start the task's timer.
+    @Published private(set) var isStarting = false
     @Published var errorMessage: String?
     @Published private(set) var lastAdded: TaskItem?
     @Published private(set) var focusRequest = 0
@@ -40,6 +42,7 @@ final class AddTaskController: ObservableObject {
         TaskScheduler.shared.enqueueNewTask($0, reviewAfter: TaskScheduler.classificationSkipInterval)
     }
     var dropReview: (String) -> Void = { TaskScheduler.shared.removeFromReview(taskID: $0) }
+    var startTimer: (TaskItem) -> Bool = { TaskScheduler.shared.startTask($0) }
     private(set) var saveTask: Task<Void, Never>?
 
     // MARK: Opening and closing
@@ -99,13 +102,17 @@ final class AddTaskController: ObservableObject {
 
     // MARK: Saving
 
-    func save() {
+    /// Adds the task and starts its timer, for work the user wants to begin without planning it.
+    func start() { save(andStart: true) }
+
+    func save(andStart: Bool = false) {
         guard !isSaving, !draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         isSaving = true
+        isStarting = andStart
         errorMessage = nil
         let submitted = draft
         saveTask = Task { @MainActor in
-            defer { isSaving = false }
+            defer { isSaving = false; isStarting = false }
             do {
                 let result = try await addTask(submitted)
                 // Tasks added here are never reviewed, rated or not. Only a task whose details
@@ -116,6 +123,14 @@ final class AddTaskController: ObservableObject {
                 // Keep anything typed while saving.
                 draft = draft == submitted ? NewTaskDraft(listID: submitted.listID) : draft
                 if !result.detailsSaved { errorMessage = "Added, but its rating and estimates couldn't be saved." }
+                if andStart {
+                    // The running timer is the confirmation, so there's no message. A started task can't be undone anyway.
+                    if startTimer(result.task) {
+                        if result.detailsSaved { lastAdded = nil; undoneDraft = nil; close(); return }
+                    } else {
+                        errorMessage = "Added, but its timer couldn't start."
+                    }
+                }
                 showMessage()
             } catch {
                 errorMessage = (error as? NewTaskError)?.errorDescription
@@ -321,7 +336,7 @@ struct AddTaskWindowView: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 16))
                 .focused($titleFocused)
-                .onSubmit(controller.save)
+                .onSubmit { controller.save() }
                 .accessibilityLabel("Task name")
                 .accessibilityIdentifier(TextInputIdentifier.newTaskTitle.rawValue)
                 .padding(.vertical, 4)
@@ -371,8 +386,15 @@ struct AddTaskWindowView: View {
                         .buttonStyle(.plain).foregroundColor(.textSecondary)
                         .disabled(controller.isSaving)
                 }
-                Button(controller.isSaving ? "Adding…" : (controller.errorMessage == nil ? "Add" : "Try Again"),
-                       action: controller.save)
+                Button(action: controller.start) {
+                    Label(controller.isStarting ? "Starting…" : "Start", systemImage: "play.fill")
+                }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .help("Add the task and start its timer (⌘Return)")
+                    .disabled(controller.isSaving || controller.draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button(controller.isSaving && !controller.isStarting ? "Adding…" : (controller.errorMessage == nil ? "Add" : "Try Again"),
+                       action: { controller.save() })
                     .buttonStyle(PrimaryButtonStyle(color: .primaryBlue))
                     .disabled(controller.isSaving || controller.draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
