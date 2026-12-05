@@ -100,13 +100,24 @@ final class NewTaskTests: XCTestCase {
         }
     }
 
-    func testAnUnratedTaskWaitsAnHourForItsReview() async throws {
+    func testAnUnratedTaskIsNeverReviewed() async throws {
         try await withFixture { f in
             let result = try await f.engine.addTask(NewTaskDraft(title: "Call home", listID: "inbox"))
+            XCTAssertTrue(result.detailsSaved)
             XCTAssertNil(result.task.dueDate)
             await f.sync()
-            XCTAssertEqual(f.reviewed, [], "The sync doesn't open the review right away")
+            f.restart()
+            await f.sync()
+            XCTAssertEqual(f.reviewed, [], "Neither a sync nor a restart asks to review it")
+            let task = try XCTUnwrap(f.engine.allTasks.first { $0.id == result.task.id })
+            XCTAssertNil(task.priorityAssessment)
+        }
+    }
 
+    /// Tasks drawn in the sidebar calendar still wait an hour for their review.
+    func testADelayedReviewWaitsAnHour() async throws {
+        try await withFixture { f in
+            let result = try await f.engine.addTask(NewTaskDraft(title: "Call home", listID: "inbox"))
             var clock = Date()
             let scheduler = TaskScheduler(stateStore: UserDefaultsSchedulerStateStore(), stateMode: .memoryOnly,
                                           nowProvider: { clock })

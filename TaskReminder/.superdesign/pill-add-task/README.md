@@ -1,6 +1,6 @@
 # Add a task from the pill
 
-Interactive prototype, created December 1, 2026. Open `prototype.html` directly. It uses sample data and no network. **Built in the Mac app on December 1, 2026** (`AddTaskController`, `NewTask.swift`), with the review waiting an hour and the window closing after each task.
+Interactive prototype, created December 1, 2026. Open `prototype.html` directly. It uses sample data and no network. **Built in the Mac app on December 1, 2026** (`AddTaskController`, `NewTask.swift`), with the window closing after each task. Since December 4, 2026, tasks added here are never reviewed, rated or not.
 
 ## Goal
 
@@ -25,13 +25,13 @@ It opens above the pill, ready to type. It replaces today's separate review for 
 | Close | Press Escape, or click + or anywhere outside. The draft stays, with a dot on +. Clear removes it. |
 
 - **Rated:** the task is saved without a second window. Due uses the review's urgency rules until the user changes the date. As in the review, a rated task always has a date.
-- **Not rated:** the normal review opens in an hour, as if the user had clicked Skip for 1 Hour. It starts with the values entered here. The task has no due date unless the user picks one.
+- **Not rated:** saved without a review (changed December 4, 2026; it used to open the review an hour later). The task stays unrated and has no due date unless the user picks one.
 - **After adding:** a message shows the list and due date for 8 seconds, or longer while the pointer or keyboard focus is on it. Undo removes the task and brings its details back, unless there's a newer draft. In that case, it only removes the task.
 - **If saving fails,** everything stays, and Add becomes Try again.
 - **Values:** these use the app's existing hover wheel. Hovering alone doesn't change anything. While typing an exact value, an invalid one turns the field red. Escape or clicking elsewhere keeps the old value. If the window is narrow, the fields move below the map.
 - **Timer:** it keeps running. Only one panel is open above the pill at a time, so opening the timer closes this window and keeps the draft.
 
-Timed reminders, long-term goals and Move to Small To-Dos stay in the review, so a task needs to be left unrated to get them there. Steps and notes stay in task details.
+Timed reminders, long-term goals and Move to Small To-Dos stay in the review, so tasks added here don't get them. Steps and notes stay in task details.
 
 ## Before building it in the Mac app
 
@@ -41,7 +41,7 @@ Timed reminders, long-term goals and Move to Small To-Dos stay in the review, so
 - Keep the draft in the controller, not the view. Decide whether it should survive quitting the app. Keep it when the display or Space changes.
 - Create the task with `createReminder`. It needs a way to keep the same identity on a retry, as `addStep` does, so an unclear result can't create a duplicate. For ordinary tasks, its retry identity must not create a step relationship.
 - Run creation inside `syncGate`, then save the rating and details and mark the reminder as known before another sync can see it. Otherwise, the review could open for a rated task. If the reminder is created but its details aren't saved, keep them and retry only that part.
-- For an unrated task, save its details, then add it to the review queue with the existing one-hour skip. `skipNewTaskClassification` needs the task to be in the queue first, but `enqueueNewTask` can open the review immediately. Add the task and its delay together.
+- An unrated task still has its details saved, so no sync treats it as new. Only a task whose details failed to save is queued for review.
 - Undo uses `deleteReminder` and must also remove the task's saved details and its place in the review queue. If the task has changed, started or been planned since it was added, don't delete it. Say why instead.
 - Leave out Ideas and read-only lists. Handle missing Reminders access, a deleted list and no default list without losing the draft.
 - Don't let an automatic popup cover this window or take focus while the user is typing. Planned reminders must still appear on time.
@@ -50,7 +50,7 @@ Timed reminders, long-term goals and Move to Small To-Dos stay in the review, so
 
 ## Decide after trying it
 
-1. Should an unrated task wait an hour for review? Today, reviews open as soon as the app allows.
+1. ~~Should an unrated task wait an hour for review?~~ Decided December 4, 2026: never review tasks added here.
 2. After adding a task, should the window stay open for another? It closes now, so adding another takes one more click.
 
 ## What this prototype leaves out

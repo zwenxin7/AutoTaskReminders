@@ -108,8 +108,9 @@ final class AddTaskController: ObservableObject {
             defer { isSaving = false }
             do {
                 let result = try await addTask(submitted)
-                // A rated task needs no review. An unrated one is reviewed in an hour, like Skip for 1 Hour.
-                if submitted.assessment == nil || !result.detailsSaved { queueReview(result.task) }
+                // Tasks added here are never reviewed, rated or not. Only a task whose details
+                // couldn't be saved goes to review, since a later sync would treat it as new anyway.
+                if !result.detailsSaved { queueReview(result.task) }
                 lastAdded = result.task
                 undoneDraft = submitted
                 // Keep anything typed while saving.
@@ -396,7 +397,7 @@ struct AddTaskWindowView: View {
     private var statusText: String {
         if let error = controller.errorMessage { return error }
         if let assessment = controller.draft.assessment { return assessment.summary }
-        return "Priority is optional. You can rate it in an hour."
+        return "Priority is optional."
     }
 
     private var dueOptions: [HoverWheelOption<Int>] {
@@ -461,7 +462,7 @@ struct AddTaskWindowView: View {
         let list = task.reminderListName ?? "Reminders"
         let due = task.dueDate.map { "Due " + NewTaskRules.dueDateTitle($0, now: controller.now(), calendar: controller.calendar) }
             ?? "No due date"
-        return "\(list) · \(due) · " + (task.priorityAssessment == nil ? "Rate in 1 hour" : "Rated")
+        return "\(list) · \(due) · " + (task.priorityAssessment == nil ? "Not rated" : "Rated")
     }
 
     private func focusTitle() {

@@ -172,11 +172,11 @@ final class MiniProgressPresentationTests: XCTestCase {
         XCTAssertEqual(model.draftNote, "Keep the note")
         XCTAssertEqual(add.draft.title, "Call home")
 
-        // Adding an unrated task queues its review, shows Undo, and Undo brings the draft back.
+        // Adding an unrated task doesn't queue a review, shows Undo, and Undo brings the draft back.
         add.open()
         add.save()
         await add.saveTask?.value
-        XCTAssertEqual(reviews, ["new"])
+        XCTAssertEqual(reviews, [], "Tasks added from + are never reviewed")
         XCTAssertEqual(add.lastAdded?.title, "Call home")
         XCTAssertFalse(add.isOpen)
         XCTAssertTrue(window.isVisible, "The message with Undo shows in the same place")
