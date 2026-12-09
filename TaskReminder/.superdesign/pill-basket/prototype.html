@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Small To-Dos basket in the pill</title>
+<style>
+/* Pill sizes match MiniProgressLayout: 56 px high, 70 px ring button, 51 px per icon. Everything outside .dock belongs to the demo. */
+:root{--page:#f0f1f4;--desk:#cfd6e0;--win:#f9f9fb;--panel:#fff;--surface:#fff;--inset:#eef0f4;--rule:#d9dbe1;--text:#242428;--muted:#5c5e68;
+  --blue:#0059b8;--on-blue:#fff;--green:#1f7a3a;--ring:#c23b38;--shadow:0 10px 34px rgba(25,28,40,.2);color-scheme:light}
+:root[data-theme=dark]{--page:#17181b;--desk:#2b3038;--win:#1f2023;--panel:#2a2b2f;--surface:#313236;--inset:#3b3c42;--rule:#4b4d54;--text:#f3f3f5;--muted:#b4b6bf;
+  --blue:#84bbff;--on-blue:#0b1d31;--green:#7fd69a;--ring:#ff7b7f;--shadow:0 10px 34px rgba(0,0,0,.5);color-scheme:dark}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;padding:20px 16px 40px;background:var(--page);color:var(--text);font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+h1,h2,p,ul{margin:0}h1{font-size:22px;margin-bottom:3px}h2{font-size:14px;margin-bottom:6px}
+button,input,select{font:inherit;color:inherit}button{cursor:pointer}
+:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+.page{max-width:980px;margin:auto;display:grid;gap:16px}.lead{color:var(--muted);font-size:14px;max-width:72ch}
+.bar{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center}.bar>div{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.bar span{color:var(--muted);font-size:12px}
+.btn{min-height:28px;padding:4px 10px;border:1px solid var(--rule);border-radius:6px;background:var(--surface);font-size:12px}
+.btn:hover{background:var(--inset)}.btn[aria-pressed=true]{background:var(--text);color:var(--panel);border-color:var(--text)}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:24px;align-items:start}
+.desk{position:relative;height:540px;border-radius:12px;background:var(--desk);overflow:hidden}
+.doc{position:absolute;left:24px;top:24px;right:120px;height:420px;border-radius:10px;background:var(--win);border:1px solid var(--rule);padding:38px 24px;color:var(--muted)}
+.doc::before{content:"";position:absolute;left:12px;top:12px;width:10px;height:10px;border-radius:50%;background:var(--rule);box-shadow:16px 0 var(--rule),32px 0 var(--rule)}
+.doc b{display:block;color:var(--text);font-size:16px;margin-bottom:8px}
+.side{display:grid;gap:18px}.side ul{padding-left:17px;display:grid;gap:5px;font-size:12px;color:var(--muted)}.side b{color:var(--text);font-weight:600}
+
+/* The pill */
+.dock{position:absolute;right:20px;bottom:20px;max-width:calc(100% - 24px);display:flex;flex-direction:column;align-items:flex-end}
+.pill{position:relative;z-index:2;display:flex;align-items:center;height:56px;border:.5px solid var(--rule);border-radius:28px;background:var(--panel);box-shadow:0 2px 10px rgba(25,28,40,.1)}
+.pill button{border:0;background:none;padding:0;display:grid;place-items:center}
+.ringbtn{flex:none;width:70px;height:56px}.ring{position:relative;width:42px;height:42px;display:grid;place-items:center;color:var(--ring)}
+.ring svg.r{position:absolute;inset:0;transform:rotate(-90deg)}.ring circle{fill:none;stroke-width:2.5;stroke:var(--rule)}.ring .arc{stroke:var(--ring);stroke-linecap:round}
+.ring .dotb{position:absolute;right:9px;top:9px;width:6px;height:6px;border-radius:50%;background:var(--ring)}
+.split{flex:none;width:1px;height:26px;background:var(--rule)}
+.half{flex:none;width:51px;height:56px;color:var(--blue)}.half .hit{position:relative;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;transition:background .12s}
+button.half:hover .hit{background:var(--inset)}button.half[aria-expanded=true] .hit{background:var(--blue);color:var(--on-blue)}
+.half:focus-visible{outline:0}.half:focus-visible .hit{outline:2px solid var(--blue);outline-offset:1px}
+.half.first .hit{margin-left:4px}.half.last .hit{margin-right:6px}
+/* Count of open small to-dos, sitting on the basket. */
+.count{position:absolute;right:-2px;top:-1px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--blue);color:var(--on-blue);border:1.5px solid var(--panel);font:700 10px/13px -apple-system,sans-serif;text-align:center}
+.half[aria-expanded=true] .count{background:var(--panel);color:var(--blue);border-color:var(--blue)}
+.nudge .hit{animation:nudge .9s ease-in-out 2}
+@keyframes nudge{0%,100%{transform:none}15%{transform:translateY(-4px) rotate(-8deg)}30%{transform:rotate(7deg)}45%{transform:translateY(-2px) rotate(-4deg)}60%{transform:none}}
+
+/* The basket: unfolds up out of the basket button and folds back into it. */
+.basket{position:relative;z-index:1;width:340px;max-width:100%;margin-bottom:8px;border:.5px solid var(--rule);border-radius:14px;background:var(--panel);box-shadow:var(--shadow);
+  display:flex;flex-direction:column;max-height:380px;overflow:hidden;transform-origin:var(--from,85%) 100%;clip-path:inset(0 round 14px)}
+.basket.unfold{animation:unfold .26s cubic-bezier(.2,.9,.25,1.1)}
+.basket.fold{animation:fold .18s ease-in forwards}
+@keyframes unfold{from{clip-path:inset(calc(100% - 30px) calc(100% - var(--fromx,70px) - 18px) 0 calc(var(--fromx,70px) - 18px) round 18px);transform:translateY(10px)}}
+@keyframes fold{to{clip-path:inset(calc(100% - 30px) calc(100% - var(--fromx,70px) - 18px) 0 calc(var(--fromx,70px) - 18px) round 18px);transform:translateY(10px);opacity:.4}}
+.basket.unfold .row{animation:rise .3s ease-out backwards;animation-delay:calc(60ms + var(--i) * 28ms)}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.bhead{display:flex;align-items:baseline;gap:8px;padding:12px 14px 6px}.bhead b{font-size:14px}.bhead small{color:var(--muted);font-size:11px}
+.addrow{display:flex;gap:6px;padding:4px 10px 8px 14px;border-bottom:.5px solid var(--rule)}
+.addrow input{flex:1;min-width:0;height:30px;border:0;border-bottom:1px solid var(--rule);background:none;padding:0 2px;font-size:14px;outline:0}
+.addrow input:focus{border-color:var(--blue)}.addrow input::placeholder{color:var(--muted);opacity:1}
+.list{overflow:auto;padding:4px 6px 6px;flex:1}
+.row{display:flex;align-items:center;gap:8px;min-height:32px;padding:0 6px 0 8px;border-radius:7px}.row:hover{background:var(--inset)}
+.check{flex:none;width:18px;height:18px;border:1.5px solid var(--muted);border-radius:50%;background:none;padding:0;display:grid;place-items:center;color:var(--on-blue)}
+.check:hover{border-color:var(--blue)}.done .check{background:var(--green);border-color:var(--green)}
+.row .t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}
+.done .t{color:var(--muted);text-decoration:line-through}
+.row input.t{height:24px;border:1px solid var(--blue);border-radius:5px;background:var(--surface);padding:0 4px;outline:0}
+.del{flex:none;width:24px;height:24px;border:0;border-radius:5px;background:none;color:var(--muted);opacity:0;display:grid;place-items:center}
+.row:hover .del,.del:focus-visible{opacity:1}.del:hover{background:var(--rule);color:var(--text)}
+.row.leaving{animation:leave .32s ease-in forwards}
+@keyframes leave{40%{opacity:1}to{opacity:0;height:0;min-height:0;transform:translateX(16px)}}
+.fold-toggle{display:flex;align-items:center;gap:6px;width:100%;border:0;background:none;padding:8px 8px 4px;color:var(--muted);font-size:11px;font-weight:600;letter-spacing:.02em}
+.fold-toggle svg{transition:transform .15s}.fold-toggle[aria-expanded=true] svg{transform:rotate(90deg)}
+.empty{padding:22px 12px;text-align:center;color:var(--muted);font-size:12px}.empty b{display:block;color:var(--text);font-size:13px;margin-bottom:2px}
+.bfoot{display:flex;align-items:center;gap:6px;padding:8px 14px;border-top:.5px solid var(--rule);font-size:11px;color:var(--muted)}
+.bfoot label{display:flex;align-items:center;gap:5px}.bfoot select{height:22px;border:0;border-radius:5px;background:var(--inset);font-size:11px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@media (max-width:780px){.layout{grid-template-columns:minmax(0,1fr)}.dock{right:12px;bottom:12px}.doc{right:24px}}
+</style>
+
+<div class="page">
+  <header><h1>Small To-Dos basket in the pill</h1><p class="lead">The pill gets a basket for small to-dos. The number shows how many are left. Click the basket and the list unfolds up out of it; click it again, press Escape or click outside and it folds back in. Sample data only.</p></header>
+  <div class="bar">
+    <div role="group" aria-label="Timer"><span>Timer</span><button class="btn" data-scene="ring" aria-pressed="true">Running</button><button class="btn" data-scene="none" aria-pressed="false">None</button></div>
+    <div><button class="btn" id="remind">Show the 30-minute reminder</button><button class="btn" id="emptyall">Empty basket</button><button class="btn" id="theme">Light / dark</button></div>
+  </div>
+  <div class="layout">
+    <main class="desk" aria-label="Sample desktop">
+      <div class="doc" id="doc"><b>Lecture notes</b>Click here to fold the basket away.</div>
+      <div class="dock">
+        <section class="basket" id="basket" aria-label="Small To-Dos" hidden>
+          <div class="bhead"><b>Small To-Dos</b><small id="left"></small></div>
+          <form class="addrow" id="addform"><input id="newtodo" placeholder="Add a small to-do" aria-label="New small to-do" autocomplete="off"></form>
+          <div class="list" id="list"></div>
+          <div class="bfoot"><label><input type="checkbox" id="remindOn" checked> Remind me every</label>
+            <select id="every" aria-label="Reminder interval"><option>15 min</option><option selected>30 min</option><option>1 hour</option><option>2 hours</option></select></div>
+        </section>
+        <div class="pill" id="pill">
+          <div id="timer" style="display:contents"></div>
+          <button class="half first" id="bk" aria-expanded="false" aria-controls="basket"><span class="hit"></span></button>
+          <button class="half" id="dash" aria-label="Open Dashboard" title="Open Dashboard"><span class="hit"></span></button>
+          <button class="half last" id="plus" aria-label="Add a task" title="Add a task"><span class="hit"></span></button>
+        </div>
+      </div>
+    </main>
+    <aside class="side">
+      <section><h2>Try it</h2><ul>
+        <li><b>Open:</b> click the basket. The list unfolds up out of it, ready to type.</li>
+        <li><b>Add:</b> type and press Return. The field stays ready for the next one.</li>
+        <li><b>Done:</b> click the circle. It slides into Done today, folded under the list.</li>
+        <li><b>Rename:</b> double-click a to-do. Return saves, Escape cancels.</li>
+        <li><b>Close:</b> Escape, the basket again, or click anywhere outside.</li>
+        <li><b>Reminder:</b> instead of popping up a window every 30 minutes, the basket gives a small shake. Nothing opens until you click it.</li>
+      </ul></section>
+      <section><h2>What changes</h2><ul>
+        <li>The pill grows by one 51 px icon, to the left of Dashboard. Dashboard and + stay where they are.</li>
+        <li>Only one panel opens above the pill at a time: opening the basket closes the + window, keeping its draft.</li>
+        <li>No count shows when the basket is empty.</li>
+      </ul></section>
+    </aside>
+  </div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const ICON = {
+  basket: '<svg width="20" height="18" viewBox="0 0 20 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M1.5 7h17l-2 8.5a1.5 1.5 0 0 1-1.5 1H5a1.5 1.5 0 0 1-1.5-1z"/><path d="M5.5 7 9 1.5M14.5 7 11 1.5M7.5 10v3.5M12.5 10v3.5"/></svg>',
+  dash: '<svg width="18" height="16" viewBox="0 0 18 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1" y="1.5" width="16" height="13" rx="2.2"/><path d="M9 1.5v13"/></svg>',
+  plus: '<svg width="17" height="17" viewBox="0 0 17 17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M8.5 2v13M2 8.5h13"/></svg>',
+  bell: '<svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a6 6 0 0 0-6 6v3.6L4.3 15a1 1 0 0 0 .9 1.5h13.6a1 1 0 0 0 .9-1.5L18 11.6V8a6 6 0 0 0-6-6zm-2.5 16a2.5 2.5 0 0 0 5 0z"/></svg>',
+  tick: '<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 5.2 2 2 4-4.4"/></svg>',
+  trash: '<svg width="12" height="13" viewBox="0 0 12 13" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" aria-hidden="true"><path d="M1 3h10M4.5 3V1.5h3V3M2.5 3l.6 8.5h5.8L9.5 3"/></svg>',
+  chev: '<svg width="8" height="8" viewBox="0 0 8 8" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m2.5 1 3 3-3 3"/></svg>'
+};
+let id = 0;
+const make = (title, done = false) => ({ id: ++id, title, done });
+let todos = [make('Reply to Mia about Friday'), make('Refill water bottle'), make('Print the lab handout'), make('Book a haircut'), make('Return library book', true)];
+let open = false, showDone = false, editing = null, scene = 'ring';
+const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const left = () => todos.filter(t => !t.done).length;
+
+$('#dash .hit').innerHTML = ICON.dash; $('#plus .hit').innerHTML = ICON.plus;
+
+function renderPill() {
+  $('#timer').innerHTML = scene === 'ring'
+    ? `<button class="ringbtn" aria-label="Active Tasks"><span class="ring"><svg class="r" width="42" height="42" viewBox="0 0 42 42"><circle cx="21" cy="21" r="19"/><circle class="arc" cx="21" cy="21" r="19" stroke-dasharray="${2 * Math.PI * 19 * .62} 999"/></svg>${ICON.bell}<span class="dotb"></span></span></button><span class="split"></span>`
+    : '';
+  const n = left(), label = n ? `Small To-Dos, ${n} left` : 'Small To-Dos, empty';
+  $('#bk .hit').innerHTML = ICON.basket + (n ? `<span class="count" aria-hidden="true">${n > 99 ? '99+' : n}</span>` : '');
+  $('#bk').setAttribute('aria-label', label); $('#bk').title = open ? 'Fold the basket' : label;
+  $('#bk').setAttribute('aria-expanded', open);
+}
+
+function row(t, i) {
+  const title = editing === t.id
+    ? `<input class="t" data-edit="${t.id}" value="${esc(t.title)}" aria-label="Rename">`
+    : `<span class="t" data-name="${t.id}" title="Double-click to rename">${esc(t.title)}</span>`;
+  return `<div class="row${t.done ? ' done' : ''}" style="--i:${i}" data-id="${t.id}">
+    <button class="check" data-toggle="${t.id}" aria-label="${t.done ? 'Mark not done' : 'Mark done'}: ${esc(t.title)}">${t.done ? ICON.tick : ''}</button>${title}
+    <button class="del" data-del="${t.id}" aria-label="Delete ${esc(t.title)}" title="Delete">${ICON.trash}</button></div>`;
+}
+
+function renderList() {
+  const todo = todos.filter(t => !t.done), done = todos.filter(t => t.done), n = todo.length;
+  $('#left').textContent = n ? `${n} left` : todos.length ? 'All done' : '';
+  let h = '';
+  if (!todos.length) h = '<div class="empty"><b>The basket is empty</b>Drop a small thing in when it comes to mind.</div>';
+  else {
+    h += todo.map(row).join('');
+    if (!n) h += '<div class="empty"><b>All small things are done</b>Nice. Anything else?</div>';
+    if (done.length) {
+      h += `<button class="fold-toggle" id="donetoggle" aria-expanded="${showDone}">${ICON.chev}DONE TODAY · ${done.length}</button>`;
+      if (showDone) h += done.map((t, i) => row(t, n + i)).join('');
+    }
+  }
+  $('#list').innerHTML = h;
+  const ed = $('[data-edit]'); if (ed) { ed.focus(); ed.select(); }
+}
+
+function render() { renderPill(); if (open) renderList(); }
+
+function setOpen(v) {
+  if (v === open) return;
+  open = v; const b = $('#basket');
+  b.hidden = false;
+  // Unfold from the basket icon's own position, so the motion starts there.
+  const kr = $('#bk').getBoundingClientRect();
+  b.style.setProperty('--fromx', (kr.left + kr.width / 2 - b.getBoundingClientRect().left) + 'px');
+  if (v) {
+    b.classList.remove('fold'); b.classList.add('unfold');
+    renderList(); setTimeout(() => $('#newtodo').focus(), 30);
+    clearTimeout(b.t); b.t = setTimeout(() => b.classList.remove('unfold'), 450);
+  } else {
+    editing = null; b.classList.remove('unfold'); b.classList.add('fold');
+    // A timer rather than animationend, which the rows' own animations would also fire.
+    clearTimeout(b.t); b.t = setTimeout(() => { b.hidden = true; b.classList.remove('fold'); }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 190);
+  }
+  renderPill();
+}
+
+$('#bk').onclick = () => setOpen(!open);
+$('#plus').onclick = () => setOpen(false); // the + window would open here, and only one panel shows at a time
+$('#addform').onsubmit = e => {
+  e.preventDefault(); const v = $('#newtodo').value.trim(); if (!v) return;
+  todos.splice(left(), 0, make(v)); $('#newtodo').value = ''; render();
+};
+$('#list').onclick = e => {
+  const tg = e.target.closest('[data-toggle]'), del = e.target.closest('[data-del]'), ft = e.target.closest('#donetoggle');
+  if (ft) { showDone = !showDone; renderList(); $('#donetoggle').focus(); return; }
+  if (del) { const r = del.closest('.row'); r.classList.add('leaving'); setTimeout(() => { todos = todos.filter(t => t.id !== +del.dataset.del); render(); $('#newtodo').focus(); }, 220); return; }
+  if (tg) {
+    const t = todos.find(x => x.id === +tg.dataset.toggle), r = tg.closest('.row');
+    if (!t.done) {
+      r.classList.add('done'); tg.innerHTML = ICON.tick; r.classList.add('leaving');
+      setTimeout(() => { t.done = true; todos = [...todos.filter(x => !x.done), ...todos.filter(x => x.done)]; render(); $('#newtodo').focus(); }, 300);
+    } else { t.done = false; todos = [...todos.filter(x => !x.done), ...todos.filter(x => x.done)]; render(); }
+  }
+};
+$('#list').ondblclick = e => { const n = e.target.closest('[data-name]'); if (n) { editing = +n.dataset.name; renderList(); } };
+$('#list').addEventListener('keydown', e => {
+  const ed = e.target.closest('[data-edit]'); if (!ed) return;
+  if (e.key === 'Enter') { const v = ed.value.trim(); if (v) todos.find(t => t.id === +ed.dataset.edit).title = v; editing = null; render(); $('#newtodo').focus(); }
+  if (e.key === 'Escape') { e.stopPropagation(); editing = null; renderList(); $('#newtodo').focus(); }
+});
+$('#list').addEventListener('focusout', e => { if (e.target.matches('[data-edit]') && editing) { const v = e.target.value.trim(); if (v) todos.find(t => t.id === editing).title = v; editing = null; setTimeout(render); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && open) { setOpen(false); $('#bk').focus(); } });
+document.addEventListener('mousedown', e => { if (open && !e.target.closest('.dock') && !e.target.closest('.bar')) setOpen(false); });
+
+document.querySelectorAll('[data-scene]').forEach(b => b.onclick = () => {
+  scene = b.dataset.scene; document.querySelectorAll('[data-scene]').forEach(x => x.setAttribute('aria-pressed', x === b)); renderPill();
+});
+$('#remind').onclick = () => { if (open) return; const k = $('#bk'); k.classList.remove('nudge'); void k.offsetWidth; k.classList.add('nudge'); setTimeout(() => k.classList.remove('nudge'), 1900); };
+$('#emptyall').onclick = () => { todos = []; render(); };
+$('#theme').onclick = () => { const r = document.documentElement; r.dataset.theme = r.dataset.theme === 'dark' ? '' : 'dark'; };
+render();
+</script>
