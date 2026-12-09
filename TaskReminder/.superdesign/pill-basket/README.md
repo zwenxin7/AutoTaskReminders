@@ -24,13 +24,13 @@ The user asked for small to-dos to live in a basket on the pill, unfolding from 
 | Close | Press Escape, click the basket again, or click anywhere outside. It folds back into the icon. |
 
 - The reminder setting (Remind me every 30 min) sits at the bottom, as in today's Small To-Dos window.
+- **Reminder (decided December 9, 2026: shake only):** when the Small To-Dos reminder is due, the basket gives a small shake. No window opens until the user clicks it.
 - Only one panel opens above the pill at a time. Opening the basket closes the + window and keeps its draft.
 
 ## Questions before building
 
 1. Should the basket replace the separate Small To-Dos window everywhere, or only from the pill?
-2. When the reminder is due, should the basket only give a small shake instead of opening a window? The prototype shows the shake.
-3. Is growing the pill by one icon fine, or should the basket share space with Dashboard and +?
+2. Is growing the pill by one icon fine, or should the basket share space with Dashboard and +?
 
 ## Before building it in the Mac app
 
