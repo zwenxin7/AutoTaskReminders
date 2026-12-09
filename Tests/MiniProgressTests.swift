@@ -174,6 +174,11 @@ struct MiniProgressTests {
             movedPill.origin == CGPoint(x: homePill.minX - 100, y: homePill.minY + 50) && moved.maxY == clear16.maxY,
             "Everything placed from the moved area should follow the pill, keeping the top"
         )
+        let lowPill = MiniProgressLayout.bottomRightFrame(in: MiniProgressLayout.pillArea(clear16, move: .zero), size: MiniProgressLayout.petIconSize)
+        assert(
+            lowPill.minY == clear16.minY && lowPill.minX == homePill.minX,
+            "The pill's window should rest on the Dock's highest point, its inset the only gap"
+        )
         assert(
             !MiniProgressLayout.isPillDrag(from: .zero, to: CGPoint(x: 2, y: 3))
                 && MiniProgressLayout.isPillDrag(from: .zero, to: CGPoint(x: 0, y: 4)),

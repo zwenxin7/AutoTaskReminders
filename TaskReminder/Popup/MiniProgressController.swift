@@ -120,6 +120,15 @@ struct MiniProgressLayout {
                width: clearArea.width - move.x, height: clearArea.height - move.y)
     }
 
+    /// Where the pill and the panels above it are placed. The pill sits lower than other panels:
+    /// its window drops the bottom screen margin, so only its own inset separates it from the Dock.
+    static func pillArea(_ clearArea: NSRect, move: CGPoint) -> NSRect {
+        var area = movedArea(clearArea, by: move)
+        area.origin.y -= screenMargin
+        area.size.height += screenMargin
+        return area
+    }
+
     static func savedPillMove(_ defaults: UserDefaults = .standard) -> CGPoint {
         guard let values = defaults.array(forKey: pillMoveKey) as? [Double], values.count == 2 else { return .zero }
         return CGPoint(x: max(0, values[0]), y: max(0, values[1]))
@@ -857,7 +866,7 @@ class MiniProgressController: NSObject, ObservableObject {
         let screen = activeScreen()
         let clear = MiniProgressLayout.clearArea(on: screen)
         guard openDashboard != nil, let screen else { return clear }
-        return MiniProgressLayout.movedArea(clear, by: fittedPillMove(clear: clear, screen: screen))
+        return MiniProgressLayout.pillArea(clear, move: fittedPillMove(clear: clear, screen: screen))
     }
 
     private func fittedPillMove(clear: NSRect, screen: NSScreen) -> CGPoint {
