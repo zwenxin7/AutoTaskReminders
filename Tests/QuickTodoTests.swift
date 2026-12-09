@@ -81,21 +81,7 @@ struct QuickTodoTests {
         assert(!shouldPresent(active: false), "Reminder should respect active hours")
         assert(!shouldPresent(dnd: true), "Reminder should respect DND")
         assert(!shouldPresent(blocking: true), "Another popup should defer the reminder")
-        assert(!shouldPresent(visible: true), "Visible quick to-do window should not duplicate")
-        assert(
-            QuickTodoReminderPolicy.shouldDeferForBlockingPopup(
-                manual: false,
-                hasBlockingPopup: true
-            ),
-            "Automatic Small To-Dos should wait while another popup is visible"
-        )
-        assert(
-            !QuickTodoReminderPolicy.shouldDeferForBlockingPopup(
-                manual: true,
-                hasBlockingPopup: true
-            ),
-            "A manual Small To-Dos request should open immediately"
-        )
+        assert(!shouldPresent(visible: true), "An open basket should not shake")
 
         let pending = QuickTodoItem(title: "Pending")
         let completed = QuickTodoItem(title: "Completed", completedAt: now)

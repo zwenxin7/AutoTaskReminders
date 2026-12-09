@@ -206,14 +206,18 @@ final class ClassificationPresentationRegressionTests: XCTestCase {
         }
 
         controller.showCelebration()
-        XCTAssertTrue(controller.showQuickTodoList(manual: true, onClose: {}))
+        let task = TaskItem(id: "second-blocking-popup", title: "Still open")
+        XCTAssertTrue(controller.showTaskAlert(
+            for: task, onStart: { _ in true }, onUpdate: { _ in true },
+            onSnooze: { _, _ in true }, onComplete: { _ in true }
+        ))
         XCTAssertTrue(controller.isCelebrationVisible)
-        XCTAssertTrue(controller.isQuickTodoVisible)
+        XCTAssertTrue(controller.hasBlockingPopup(excluding: "celebration"))
 
         controller.closePopup(for: "celebration")
         await fulfillment(of: [noPrematureNotification], timeout: 0.4)
         NotificationCenter.default.removeObserver(prematureObserver)
-        XCTAssertTrue(controller.isQuickTodoVisible)
+        XCTAssertTrue(controller.hasBlockingPopup())
 
         let didClearLastPopup = expectation(
             description: "Closing the last blocking popup announces that classification can resume"
@@ -228,10 +232,7 @@ final class ClassificationPresentationRegressionTests: XCTestCase {
         }
         defer { NotificationCenter.default.removeObserver(finalObserver) }
 
-        guard let quickTodoPanel = controller.quickTodoPanel else {
-            return XCTFail("Expected a visible Small To-Dos panel")
-        }
-        quickTodoPanel.close()
+        controller.closePopup(for: task.id)
         await fulfillment(of: [didClearLastPopup], timeout: 1.0)
         XCTAssertFalse(controller.hasBlockingPopup())
     }

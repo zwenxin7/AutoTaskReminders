@@ -1,6 +1,6 @@
 # Small To-Dos basket in the pill
 
-Interactive prototype, created December 9, 2026. Open `prototype.html` directly. It uses sample data and no network. Not built in the Mac app yet.
+Interactive prototype, created December 9, 2026. Open `prototype.html` directly. It uses sample data and no network. **Built in the Mac app on December 9, 2026** (`Popup/SmallTodoBasket.swift`), replacing the separate Small To-Dos window everywhere.
 
 ## Goal
 
@@ -27,10 +27,16 @@ The user asked for small to-dos to live in a basket on the pill, unfolding from 
 - **Reminder (decided December 9, 2026: shake only):** when the Small To-Dos reminder is due, the basket gives a small shake. No window opens until the user clicks it.
 - Only one panel opens above the pill at a time. Opening the basket closes the + window and keeps its draft.
 
-## Questions before building
+## Decided
 
-1. Should the basket replace the separate Small To-Dos window everywhere, or only from the pill?
-2. Is growing the pill by one icon fine, or should the basket share space with Dashboard and +?
+1. The basket replaces the separate Small To-Dos window everywhere, including Menu bar → Small To-Dos.
+2. The pill grows by one icon.
+
+## Differences from the prototype
+
+- The reminder setting sits under the add field, as in the old window, so its hover wheel has room to open.
+- To-do names are always editable in place (click and type), as before; there is no double-click step.
+- The trash icon is dimmed until hovered rather than hidden, so VoiceOver and keyboard users can reach it.
 
 ## Before building it in the Mac app
 

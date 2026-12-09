@@ -17,21 +17,12 @@ class AlertWindowController: NSObject, NSWindowDelegate {
     private var activeWindows: [String: NSPanel] = [:]
     private var dismissalHandlers: [String: () -> Void] = [:]
     private let maxWindows = 3
-    private let quickTodoWindowID = "quick_todos"
     private let dailyPlanWindowID = "daily_plan"
     private var dailyPlanPresentationDate: Date?
     private let longTermDailyCheckWindowID = "long_term_daily_check"
     private let longTermWeeklyReviewWindowID = "long_term_weekly_review"
     private let longTermTargetReviewWindowID = "long_term_target_review"
     private var popupStateGeneration: UInt = 0
-
-    var isQuickTodoVisible: Bool {
-        activeWindows[quickTodoWindowID]?.isVisible == true
-    }
-
-    var quickTodoPanel: NSPanel? {
-        activeWindows[quickTodoWindowID]
-    }
 
     @MainActor var isDailyPlanVisible: Bool {
         WeeklyCalendarWindowController.shared.isVisible
@@ -276,36 +267,6 @@ class AlertWindowController: NSObject, NSWindowDelegate {
             self?.closePopup(for: id)
         })
         showPanel(id: id, view: view, size: NSSize(width: 620, height: 420))
-    }
-
-    @discardableResult
-    func showQuickTodoList(manual: Bool = false, onClose: @escaping () -> Void) -> Bool {
-        if let panel = activeWindows[quickTodoWindowID] {
-            if panel.isVisible {
-                WindowPresenter.bringToFront(panel, level: .modalPanel)
-                return false
-            }
-            activeWindows.removeValue(forKey: quickTodoWindowID)
-            notifyDismissal(for: quickTodoWindowID)
-        }
-        let shouldDefer = QuickTodoReminderPolicy.shouldDeferForBlockingPopup(
-            manual: manual,
-            hasBlockingPopup: hasBlockingPopup(excluding: quickTodoWindowID)
-        )
-        guard !shouldDefer else { return false }
-
-        let id = quickTodoWindowID
-        let view = QuickTodoListView(onClose: { [weak self] in
-            self?.closePopup(for: id)
-        })
-        dismissalHandlers[id] = onClose
-        showPanel(
-            id: id,
-            view: view,
-            size: NSSize(width: 440, height: 390),
-            placement: .topLeft
-        )
-        return true
     }
 
     static func eventPopupID(_ id: UUID) -> String { "event-\(id.uuidString)" }

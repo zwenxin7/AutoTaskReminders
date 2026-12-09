@@ -476,7 +476,7 @@ struct TaskFormView: View {
                     if isMovingToQuickTodos {
                         ProgressView().controlSize(.small)
                     } else {
-                        Image(systemName: "checklist")
+                        Image(systemName: "basket")
                     }
                     Text(isMovingToQuickTodos ? "Moving…" : "Move to Small To-Dos Only")
                 }

@@ -51,6 +51,8 @@ final class AddTaskController: ObservableObject {
 
     func open() {
         messageTimer?.invalidate()
+        // Only one panel opens above the pill.
+        SmallTodoBasketController.shared.close()
         companion.prepareForAddWindow()
         phase = .editing
         refreshLists()

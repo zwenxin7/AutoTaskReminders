@@ -21,13 +21,6 @@ struct QuickTodoReminderPolicy {
         date.addingTimeInterval(interval)
     }
 
-    static func shouldDeferForBlockingPopup(
-        manual: Bool,
-        hasBlockingPopup: Bool
-    ) -> Bool {
-        !manual && hasBlockingPopup
-    }
-
     func shouldPresent(
         now: Date,
         nextReminderAt: Date?,
@@ -156,20 +149,12 @@ final class QuickTodoScheduler: ObservableObject {
         tick(now: now)
     }
 
-    func showList(manual: Bool = true) {
-        let didShow = AlertWindowController.shared.showQuickTodoList(manual: manual) { [weak self] in
-            self?.resetCountdown()
-        }
-        if didShow {
-            // The app already loaded today's list at launch. Refresh after the panel's
-            // first frame so Core Data and Calendar work cannot delay a manual click.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                QuickTodoStore.shared.prepareForToday()
-            }
-        } else if manual && AlertWindowController.shared.isQuickTodoVisible {
-            return
-        }
+    /// Opens the basket on the pill, from the menu bar menu or anywhere else.
+    func showList() {
+        SmallTodoBasketController.shared.open()
     }
+
+    private var isListVisible: Bool { SmallTodoBasketController.shared.isOpen }
 
     private func tick(now: Date = Date()) {
         let enabled = SettingsManager.shared.settings.quickTodoRemindersEnabled
@@ -188,7 +173,7 @@ final class QuickTodoScheduler: ObservableObject {
             setNextReminderAt(nil)
             return
         }
-        if nextReminderAt == nil && !AlertWindowController.shared.isQuickTodoVisible {
+        if nextReminderAt == nil && !isListVisible {
             setNextReminderAt(policy.nextReminder(after: now))
             return
         }
@@ -203,11 +188,13 @@ final class QuickTodoScheduler: ObservableObject {
             remindersEnabled: enabled,
             isWithinActiveTime: CalendarDetector.shared.isWithinActiveTime(date: now),
             isInDND: CalendarDetector.shared.isInDNDPeriod(date: now),
-            hasBlockingPopup: AlertWindowController.shared.hasBlockingPopup(excluding: "quick_todos"),
-            isListVisible: AlertWindowController.shared.isQuickTodoVisible
+            hasBlockingPopup: AlertWindowController.shared.hasBlockingPopup(),
+            isListVisible: isListVisible
         )
         if shouldPresent {
-            showList(manual: false)
+            // Only a shake: nothing opens by itself. The next one comes a full interval later.
+            SmallTodoBasketController.shared.nudge()
+            resetCountdown(now: now)
         }
     }
 
@@ -216,7 +203,7 @@ final class QuickTodoScheduler: ObservableObject {
         let hasIncompleteItems = items.contains { !$0.isCompleted }
         if !hasIncompleteItems {
             setNextReminderAt(nil)
-        } else if nextReminderAt == nil && !AlertWindowController.shared.isQuickTodoVisible {
+        } else if nextReminderAt == nil && !isListVisible {
             resetCountdown()
         }
     }

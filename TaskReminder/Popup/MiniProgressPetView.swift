@@ -109,7 +109,7 @@ private struct CompanionIcon: View {
             .foregroundColor(isSelected ? .white : .primaryBlue)
             .frame(width: 34, height: 34)
             .background(Circle().fill(isSelected ? Color.primaryBlue : Color.primary.opacity(isHovered ? 0.07 : 0)))
-            .frame(width: MiniProgressLayout.dashboardButtonWidth / 2, height: MiniProgressLayout.companionHeight)
+            .frame(width: MiniProgressLayout.companionIconWidth, height: MiniProgressLayout.companionHeight)
             .contentShape(Rectangle())
             .onHover { isHovered = $0 }
     }
@@ -117,6 +117,8 @@ private struct CompanionIcon: View {
 
 struct DesktopCompanionPill<TimerContent: View>: View {
     @ObservedObject private var addTask = AddTaskController.shared
+    @ObservedObject private var basket = SmallTodoBasketController.shared
+    @ObservedObject private var smallTodos = QuickTodoStore.shared
     var showsTimer = true
     let onOpenDashboard: () -> Void
     @ViewBuilder let timerContent: () -> TimerContent
@@ -129,7 +131,23 @@ struct DesktopCompanionPill<TimerContent: View>: View {
                     .frame(width: MiniProgressLayout.companionDivider, height: 26)
                     .accessibilityHidden(true)
             }
-            // The icon and + share the space the Dashboard button had, so the pill keeps its size.
+            // Basket, Dashboard and +: three equal icons, fixed on the right as the timer grows left.
+            Button(action: basket.toggle) {
+                CompanionIcon(systemName: "basket", isSelected: basket.isOpen)
+                    .overlay(alignment: .topTrailing) {
+                        if smallTodos.incompleteItems.count > 0 {
+                            BasketCount(count: smallTodos.incompleteItems.count, isSelected: basket.isOpen)
+                                .offset(x: -7, y: 9)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .modifier(BasketShake(nudges: basket.nudges))
+            }
+            .buttonStyle(.plain)
+            .help(basketLabel)
+            .accessibilityLabel(basketLabel)
+            .accessibilityValue(basket.isOpen ? "Open" : "")
+            .accessibilityIdentifier("focus-small-todos")
             Button(action: onOpenDashboard) {
                 CompanionIcon(systemName: "rectangle.split.2x1", isSelected: false)
             }
@@ -162,6 +180,61 @@ struct DesktopCompanionPill<TimerContent: View>: View {
         .accessibilityAction(named: "Move pill up") { MiniProgressController.shared.nudgePill(left: 0, up: 20) }
         .accessibilityAction(named: "Move pill down") { MiniProgressController.shared.nudgePill(left: 0, up: -20) }
         .accessibilityAction(named: "Reset pill position") { MiniProgressController.shared.resetPillPosition() }
+    }
+}
+
+extension DesktopCompanionPill {
+    var basketLabel: String {
+        let count = smallTodos.incompleteItems.count
+        return count > 0 ? "Small To-Dos, \(count) left" : "Small To-Dos, empty"
+    }
+}
+
+/// How many small to-dos are left, on the basket.
+private struct BasketCount: View {
+    let count: Int
+    let isSelected: Bool
+
+    var body: some View {
+        Text(count > 99 ? "99+" : "\(count)")
+            .font(.system(size: 10, weight: .bold).monospacedDigit())
+            .foregroundColor(isSelected ? .primaryBlue : .white)
+            .padding(.horizontal, 4)
+            .frame(minWidth: 16, minHeight: 16)
+            .background(Capsule().fill(isSelected ? Color.cardBackground : Color.primaryBlue))
+            .overlay(Capsule().stroke(isSelected ? Color.primaryBlue : Color.cardBackground, lineWidth: 1.5))
+    }
+}
+
+/// The Small To-Dos reminder: the basket wobbles a few times. With Reduce Motion it glows briefly instead.
+private struct BasketShake: ViewModifier {
+    let nudges: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var rotation: Double = 0
+    @State private var lift: CGFloat = 0
+    @State private var glow = false
+
+    func body(content: Content) -> some View {
+        content
+            .rotationEffect(.degrees(rotation), anchor: .bottom)
+            .offset(y: lift)
+            .background(Circle().fill(Color.primaryBlue.opacity(glow ? 0.18 : 0)).frame(width: 36, height: 36))
+            .onChange(of: nudges) { _ in shake() }
+    }
+
+    private func shake() {
+        if reduceMotion {
+            withAnimation(.easeInOut(duration: 0.3)) { glow = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { withAnimation(.easeInOut(duration: 0.3)) { glow = false } }
+            return
+        }
+        // Two wobbles, like the prototype: up and tilt, then settle.
+        let steps: [(Double, CGFloat)] = [(-9, -4), (8, 0), (-5, -2), (0, 0), (-9, -4), (8, 0), (-5, -2), (0, 0)]
+        for (index, step) in steps.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(index) * 0.13) {
+                withAnimation(.easeInOut(duration: 0.12)) { rotation = step.0; lift = step.1 }
+            }
+        }
     }
 }
 

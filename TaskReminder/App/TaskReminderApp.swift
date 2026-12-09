@@ -167,7 +167,7 @@ struct TaskReminderApp: App {
                     QuickTodoScheduler.shared.showList()
                 }
             }) {
-                Label("Small To-Dos", systemImage: "checklist")
+                Label("Small To-Dos", systemImage: "basket")
             }
             .disabled(!appHealth.canUseLocalData)
 

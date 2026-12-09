@@ -49,7 +49,9 @@ struct MiniProgressLayout {
     static let petSelectorWidth: CGFloat = 300
     static let petSelectorRowHeight: CGFloat = 54
     static let screenMargin: CGFloat = 20
-    static let dashboardButtonWidth: CGFloat = 102
+    /// Each icon on the pill's right: Small To-Dos basket, Dashboard, then +.
+    static let companionIconWidth: CGFloat = 51
+    static let dashboardButtonWidth: CGFloat = companionIconWidth * 3
     static let companionHeight: CGFloat = 56
     static let companionPetSize: CGFloat = 42
     static let companionInset: CGFloat = 10
@@ -263,7 +265,7 @@ class MiniProgressController: NSObject, ObservableObject {
 
     private func openDashboardFromCompanion(on window: NSWindow?) {
         guard let openDashboard else { return }
-        MainActor.assumeIsolated { AddTaskController.shared.close() }
+        MainActor.assumeIsolated { PillPanels.closeAll() }
         let screen = window?.screen ?? activeScreen()
         hoverWorkItem?.cancel()
         petViewModel.isHoverVisible = false
@@ -878,8 +880,8 @@ class MiniProgressController: NSObject, ObservableObject {
         return window === petPanel || miniWindows.values.contains { $0 === window }
     }
 
-    private func closeAddWindow() {
-        if Thread.isMainThread { MainActor.assumeIsolated { AddTaskController.shared.close() } }
+    private func closePillPanels() {
+        if Thread.isMainThread { MainActor.assumeIsolated { PillPanels.closeAll() } }
     }
 
     /// Watches clicks only while something is open. Both monitors observe without consuming, so
@@ -917,8 +919,8 @@ class MiniProgressController: NSObject, ObservableObject {
         if (openPanel.firstResponder as? NSTextView)?.hasMarkedText() == true { return }
         // Focus mode shows this same timer; clicking it leaves the pill as it was.
         if focusMode.owns(window) { return }
-        // Typing a task above the pill must not fold the timer below it.
-        if MainActor.assumeIsolated({ AddTaskController.shared.owns(window) }) { return }
+        // Typing above the pill must not fold the timer below it.
+        if MainActor.assumeIsolated({ PillPanels.owns(window) }) { return }
         // Popovers opened from the panel are its child windows.
         var clicked = window
         while let current = clicked {
@@ -938,7 +940,7 @@ class MiniProgressController: NSObject, ObservableObject {
         }
         hoverWorkItem?.cancel()
         petViewModel.isHoverVisible = false
-        closeAddWindow()
+        closePillPanels()
         if let alert = activeItems.first(where: { $0.focusTimer?.alertID != nil }) {
             restoreTask(id: alert.id)
             return
@@ -983,7 +985,7 @@ class MiniProgressController: NSObject, ObservableObject {
             return
         }
         guard var panel = miniWindows[id], let model = viewModels[id] else { return }
-        if !compact { closeAddWindow() }
+        if !compact { closePillPanels() }
         watchOutsideClicks()
         let size = progressSize(compact: compact)
         if visibleTaskID == id, panel.isVisible, panel.alphaValue == 1 {
@@ -1151,7 +1153,7 @@ class MiniProgressController: NSObject, ObservableObject {
     private func setPetHover(_ hovering: Bool) {
         hoverWorkItem?.cancel()
         guard !miniItems.isEmpty, !petViewModel.isSelectorVisible,
-              !MainActor.assumeIsolated({ AddTaskController.shared.isOpen }) else { return }
+              !MainActor.assumeIsolated({ PillPanels.isAnyOpen }) else { return }
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.petPanel?.isVisible == true, self.visibleTaskID == nil,
                   !self.miniItems.isEmpty, !self.petViewModel.isSelectorVisible else { return }
@@ -1609,6 +1611,6 @@ extension MiniProgressController: PillDragHandling {
                 window.setFrame(frame, display: true)
             }
         }
-        if Thread.isMainThread { MainActor.assumeIsolated { AddTaskController.shared.resize() } }
+        if Thread.isMainThread { MainActor.assumeIsolated { PillPanels.resizeAll() } }
     }
 }

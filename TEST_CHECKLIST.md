@@ -136,24 +136,24 @@
 - [ ] Days-before-deadline accepts and stores numeric input
 
 ## Small To-Dos
-- [ ] Menu bar → "Small To-Dos" opens one compact panel in the current screen's top-left corner
-- [ ] Panel has an opaque background, visible border, and does not cover a large part of the screen
-- [ ] Return and the plus button both add a non-empty item
+- [ ] The pill's basket (left of Dashboard) and Menu bar → "Small To-Dos" both unfold the list just above the pill, ready to type; the basket shows how many are left
+- [ ] Escape, the basket again, Dashboard, + or a click elsewhere folds it back; only one panel is open above the pill
+- [ ] Return adds a non-empty item and the field stays ready for the next one
 - [ ] Empty or whitespace-only titles are rejected
 - [ ] Editing a title saves after Return or focus leaves the field
-- [ ] Checkbox moves an item to "Done Today"; unchecking moves it back
+- [ ] Checkbox moves an item to the folded "Done today"; unchecking moves it back
 - [ ] Trash button permanently deletes the selected item
 - [ ] Closing and reopening the app preserves active items
 - [ ] Completed items stay visible for the current day and archive after the date changes
-- [ ] With pending items, the first automatic panel appears after the configured interval, not at launch
-- [ ] Closing through the in-panel button, title bar, or programmatically restarts the configured countdown exactly once
+- [ ] With pending items, the basket first shakes after the configured interval, not at launch, and nothing opens by itself
+- [ ] Folding the basket by any path restarts the configured countdown exactly once
 - [ ] Interval choices 30, 60, 90, 120, 180, and 240 minutes schedule correctly
 - [ ] Restarting or sleeping preserves the absolute deadline; an overdue reminder appears after wake/login when allowed
-- [ ] Active Hours and DND suppress automatic Small To-Dos panels
+- [ ] Active Hours and DND suppress the basket's shake
 - [ ] An overnight DND slot such as 22:00–07:00 suppresses reminders on both sides of midnight
 - [ ] A running task mini progress window does not suppress Small To-Dos
-- [ ] Another centered popup defers Small To-Dos until that popup closes
-- [ ] Turning off "Small To-Do reminders" stops automatic panels but keeps manual access
+- [ ] Another centered popup defers the shake until that popup closes
+- [ ] Turning off "Small To-Do reminders" stops the shake but keeps the basket
 - [ ] First Small To-Do sync requests Apple Calendar access
 - [ ] Adding an item creates one all-day event in "TaskReminder Small To-Dos"
 - [ ] Renaming an item updates the existing event without creating a duplicate

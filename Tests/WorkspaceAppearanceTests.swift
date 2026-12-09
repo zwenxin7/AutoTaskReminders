@@ -375,22 +375,28 @@ final class WorkspaceAppearanceTests: XCTestCase {
             completionRecorder: { _, _, _ in }, operationRecorded: {}, reminderOperationRecorded: {})
         _ = store.add(title: "Send the reading notes")
         _ = store.add(title: "Bring the notebook to class")
+        let basket = SmallTodoBasketController()
+        basket.store = store
+        basket.didClose = {}
+        basket.reduceMotion = { true }
+        basket.open()
+        basket.panel?.orderOut(nil)
+        defer { basket.close() }
+        await settle()
         for scheme in [ColorScheme.light, .dark] {
-            let window = await host(QuickTodoListView(store: store, onClose: {}), size: CGSize(width: 440, height: 390), scheme: scheme)
+            let window = await host(SmallTodoBasketView(controller: basket, store: store), size: CGSize(width: 380, height: 360), scheme: scheme)
             defer { window.close() }
             _ = try find(TextInputIdentifier.quickTodoAdd.rawValue, in: window)
             func fields(_ view: NSView) -> [NSTextField] {
                 (view as? NSTextField).map { [$0] } ?? [] + view.subviews.flatMap(fields)
             }
-            let native = try XCTUnwrap(fields(try XCTUnwrap(window.contentView)).first { $0.placeholderString == "Add a quick task..." })
+            let native = try XCTUnwrap(fields(try XCTUnwrap(window.contentView)).first { $0.placeholderString == "Add a small to-do" })
             XCTAssertTrue(window.makeFirstResponder(native))
             let editor = try XCTUnwrap(native.currentEditor())
             editor.selectAll(nil)
             editor.insertText("Check office hours")
-            window.makeFirstResponder(nil)
-            await settle()
-            let add = try XCTUnwrap(elements(window).first { $0.accessibilityLabel?() == "Add Small To-Do" })
-            XCTAssertTrue(add.accessibilityPerformPress?() ?? false)
+            // Return adds, and the field stays ready for the next one.
+            editor.insertNewline(nil)
             await settle()
             XCTAssertTrue(store.items.contains { $0.title == "Check office hours" })
             try await capture(window, name: "small-todos-" + (scheme == .dark ? "dark" : "light"))
@@ -398,6 +404,10 @@ final class WorkspaceAppearanceTests: XCTestCase {
             XCTAssertTrue(complete.accessibilityPerformPress?() ?? false)
             await settle()
             XCTAssertTrue(store.completedTodayItems.contains { $0.title == "Check office hours" })
+            // Finished to-dos wait in Done today, folded under the list.
+            let done = try XCTUnwrap(elements(window).first { ($0.accessibilityLabel?() ?? "").hasPrefix("Done today") })
+            XCTAssertTrue(done.accessibilityPerformPress?() ?? false)
+            await settle()
             let delete = try XCTUnwrap(elements(window).first { $0.accessibilityLabel?() == "Delete Check office hours" })
             XCTAssertTrue(delete.accessibilityPerformPress?() ?? false)
             await settle()

@@ -347,36 +347,44 @@ final class TaskReminderLogicTests: XCTestCase {
     }
 
     @MainActor
-    func testQuickTodosDoNotActivateApplicationOnShowOrRaise() async throws {
+    private func makeBasket() async throws -> SmallTodoBasketController {
+        let stack = CoreDataStack(configuration: .inMemory())
+        try await stack.prepare()
+        let basket = SmallTodoBasketController()
+        basket.store = QuickTodoStore(coreDataStack: stack, calendarMode: .legacy,
+            calendarUpsert: { _, _ in "fixture" }, calendarDelete: { _, _ in },
+            completionRecorder: { _, _, _ in }, operationRecorded: {}, reminderOperationRecorded: {})
+        basket.didClose = {}
+        basket.reduceMotion = { true }
+        return basket
+    }
+
+    @MainActor
+    func testSmallTodoBasketDoesNotActivateApplicationOnOpenOrReopen() async throws {
         ForegroundApplication.handBack()
         // NSApp.isActive can become true when a nonactivating panel takes keyboard focus.
         // The system's frontmost process is the actual application activation boundary.
         let frontmostPID = try XCTUnwrap(NSWorkspace.shared.frontmostApplication?.processIdentifier)
         XCTAssertNotEqual(frontmostPID, ProcessInfo.processInfo.processIdentifier)
 
-        for manual in [false, true] {
-            let controller = AlertWindowController()
-            defer { controller.quickTodoPanel?.close() }
-            XCTAssertTrue(controller.showQuickTodoList(manual: manual, onClose: {}))
-            let panel = try XCTUnwrap(controller.quickTodoPanel)
-            XCTAssertTrue(panel.styleMask.contains(.nonactivatingPanel))
-            XCTAssertTrue(panel.canBecomeKey)
-            XCTAssertFalse(panel.canBecomeMain)
-            XCTAssertTrue(panel.isVisible)
-            try await Task.sleep(nanoseconds: 50_000_000)
-            XCTAssertEqual(
-                NSWorkspace.shared.frontmostApplication?.processIdentifier, frontmostPID,
-                "Showing Small To-Dos and its deferred focus retry must preserve the foreground app"
-            )
+        let basket = try await makeBasket()
+        defer { basket.close() }
+        basket.open()
+        let panel = try XCTUnwrap(basket.panel)
+        XCTAssertTrue(panel.styleMask.contains(.nonactivatingPanel))
+        XCTAssertTrue(panel.canBecomeKey)
+        XCTAssertFalse(panel.canBecomeMain)
+        XCTAssertTrue(panel.isVisible)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, frontmostPID,
+                       "Opening the basket must keep the user's app in front")
 
-            XCTAssertFalse(controller.showQuickTodoList(manual: manual, onClose: {}))
-            XCTAssertTrue(panel.isVisible)
-            try await Task.sleep(nanoseconds: 50_000_000)
-            XCTAssertEqual(
-                NSWorkspace.shared.frontmostApplication?.processIdentifier, frontmostPID,
-                "Raising an existing Small To-Dos panel must preserve the foreground app"
-            )
-        }
+        basket.open()
+        XCTAssertTrue(basket.isOpen)
+        XCTAssertTrue(panel.isVisible)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, frontmostPID,
+                       "Opening it again must keep the user's app in front")
     }
 
     @MainActor
@@ -412,63 +420,65 @@ final class TaskReminderLogicTests: XCTestCase {
     }
 
     @MainActor
-    func testManualQuickTodosAndDailyPlanPresentImmediately() {
+    func testManualDailyPlanPresentsImmediately() {
         let controller = AlertWindowController.shared
         controller.closeAllPopups()
         controller.showCelebration()
-
-        let quickTodoStart = Date()
-        let didShowQuickTodos = controller.showQuickTodoList(manual: true, onClose: {})
-        XCTAssertTrue(didShowQuickTodos)
-        XCTAssertTrue(controller.isQuickTodoVisible)
-        XCTAssertLessThan(Date().timeIntervalSince(quickTodoStart), 1.0)
 
         let dailyPlanStart = Date()
         controller.showDailyPlan(today: [], later: [], onConfirm: { _ in })
         XCTAssertTrue(controller.isDailyPlanVisible)
         XCTAssertLessThan(Date().timeIntervalSince(dailyPlanStart), 1.0)
 
-        controller.closePopup(for: "quick_todos")
         controller.closePopup(for: "daily_plan")
         controller.closePopup(for: "celebration")
     }
 
     @MainActor
-    func testNativeCloseDoesNotPreventQuickTodoFromReopening() throws {
-        let controller = AlertWindowController.shared
-        controller.closeAllPopups()
-
-        XCTAssertTrue(controller.showQuickTodoList(manual: true, onClose: {}))
-        XCTAssertTrue(controller.isQuickTodoVisible)
-        let firstPanel = try XCTUnwrap(controller.quickTodoPanel)
-        firstPanel.close()
-
-        XCTAssertFalse(controller.isQuickTodoVisible)
-        XCTAssertTrue(controller.showQuickTodoList(manual: true, onClose: {}))
-        XCTAssertTrue(controller.isQuickTodoVisible)
-        controller.closePopup(for: "quick_todos")
+    func testSmallTodoBasketFoldsAndReopens() async throws {
+        let basket = try await makeBasket()
+        basket.toggle()
+        XCTAssertTrue(basket.isOpen)
+        let panel = try XCTUnwrap(basket.panel)
+        basket.toggle()
+        XCTAssertFalse(basket.isOpen)
+        XCTAssertFalse(panel.isVisible, "Folding hides the window")
+        basket.toggle()
+        XCTAssertTrue(basket.isOpen)
+        XCTAssertTrue(try XCTUnwrap(basket.panel).isVisible)
+        basket.close()
     }
 
     @MainActor
-    func testEveryQuickTodoDismissalPathNotifiesExactlyOnce() throws {
-        let controller = AlertWindowController.shared
-        controller.closeAllPopups()
+    func testEverySmallTodoBasketClosePathResetsTheReminderOnce() async throws {
+        let basket = try await makeBasket()
+        var closes = 0
+        basket.didClose = { closes += 1 }
 
-        var programmaticCount = 0
-        XCTAssertTrue(controller.showQuickTodoList(manual: true) { programmaticCount += 1 })
-        controller.closePopup(for: "quick_todos")
-        controller.closePopup(for: "quick_todos")
-        XCTAssertEqual(programmaticCount, 1)
+        basket.open()
+        basket.close()
+        basket.close()
+        XCTAssertEqual(closes, 1)
 
-        var nativeCount = 0
-        XCTAssertTrue(controller.showQuickTodoList(manual: true) { nativeCount += 1 })
-        try XCTUnwrap(controller.quickTodoPanel).close()
-        XCTAssertEqual(nativeCount, 1)
+        basket.open()
+        basket.handleClick(in: basket.panel)
+        XCTAssertTrue(basket.isOpen, "A click inside the basket keeps it open")
+        basket.handleClick(in: nil)
+        XCTAssertFalse(basket.isOpen, "A click in another app folds it")
+        XCTAssertEqual(closes, 2)
+    }
 
-        var closeAllCount = 0
-        XCTAssertTrue(controller.showQuickTodoList(manual: true) { closeAllCount += 1 })
-        controller.closeAllPopups()
-        XCTAssertEqual(closeAllCount, 1)
+    @MainActor
+    func testSmallTodoBasketReminderOnlyShakes() async throws {
+        let basket = try await makeBasket()
+        basket.nudge()
+        XCTAssertEqual(basket.nudges, 1)
+        XCTAssertFalse(basket.isOpen, "The reminder never opens the list")
+        XCTAssertNil(basket.panel)
+        basket.open()
+        basket.nudge()
+        XCTAssertEqual(basket.nudges, 1, "An open basket doesn't shake")
+        basket.close()
     }
 
     @MainActor
