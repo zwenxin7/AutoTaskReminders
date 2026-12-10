@@ -5,6 +5,9 @@ struct PlanActions {
     var respread: (PlanRailRow) -> Void = { _ in }
     var setEffort: (PlanRailRow, Int) -> Void = { _, _ in }
     var newCommitment: () -> Void = {}
+    var edit: (Commitment) -> Void = { _ in }
+    /// Takes a commitment off the list; true also deletes its upcoming planned sessions.
+    var remove: (Commitment, Bool) -> Void = { _, _ in }
     /// A session (by ID) dropped on a day.
     var move: (String, Date) -> Void = { _, _ in }
     var add: (Date, Commitment) -> Void = { _, _ in }
@@ -59,12 +62,18 @@ struct PlanContentView<Hours: View>: View {
                     .padding(.bottom, 4)
                 }
             } else {
-                rail
-            }
-            if model.mode == .hours {
-                hours()
-                    .clipShape(RoundedRectangle(cornerRadius: PlanStyle.radius, style: .continuous))
-                    .frame(maxHeight: .infinity)
+                // Hours has exactly one vertical scroll: the hour grid's own. The list above it gets
+                // a capped height and scrolls by itself, so a long list can't squeeze the grid away.
+                GeometryReader { geometry in
+                    VStack(spacing: 14) {
+                        ScrollView(.vertical) { rail }
+                            .frame(height: PlanLayout.hoursRailHeight(available: geometry.size.height))
+                        hours()
+                            .clipShape(RoundedRectangle(cornerRadius: PlanStyle.radius, style: .continuous))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .layoutPriority(1)
+                    }
+                }
             }
         }
         .padding(.horizontal, 22).padding(.top, 30).padding(.bottom, 18)
@@ -176,6 +185,13 @@ struct PlanContentView<Hours: View>: View {
                     .buttonStyle(PlanPillStyle(text: Color(hex: PlanPalette.short.text), fill: Color(hex: PlanPalette.short.fill)))
                     .disabled(!canDelete(session))
                     .help(canDelete(session) ? "Remove this session" : "Long-term focus blocks are removed in Hours")
+                if let owner = snapshot.commitment(for: session) {
+                    Menu("Must be done by") {
+                        Button("Edit…") { actions.edit(owner) }
+                        Button("Remove from list") { actions.remove(owner, false) }
+                    }
+                    .menuStyle(.borderlessButton).fixedSize()
+                }
                 Button("Close") { model.selectedSessionID = nil }
                     .buttonStyle(PlanPillStyle(text: PlanStyle.ink, fill: PlanStyle.page))
                     .keyboardShortcut(.cancelAction)
@@ -268,10 +284,25 @@ private struct PlanRailRowView: View {
                 .buttonStyle(.plain)
                 .help("Effort: \(PlanText.duration(row.pace.effortMinutes)). Click to change.")
                 .popover(isPresented: $editingEffort) { effortEditor }
+                if let note = row.remindersNote {
+                    Text(note).font(.system(size: 10)).foregroundColor(PlanStyle.secondary.opacity(0.8))
+                        .help("The date here is kept in TaskReminder only. Reminders is unchanged.")
+                }
             }
             .frame(width: 230, alignment: .leading)
             track.frame(height: 22)
             status.frame(width: 210, alignment: .trailing)
+            Menu {
+                Button("Edit…") { actions.edit(row.commitment) }
+                Divider()
+                Button("Remove from list") { actions.remove(row.commitment, false) }
+                Button("Remove and delete planned sessions") { actions.remove(row.commitment, true) }
+            } label: {
+                Image(systemName: "ellipsis.circle").foregroundColor(PlanStyle.secondary)
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help("Edit or remove. Reminders is never changed.")
+            .accessibilityLabel("More for \(row.title)")
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(row.title), \(row.detailText)")

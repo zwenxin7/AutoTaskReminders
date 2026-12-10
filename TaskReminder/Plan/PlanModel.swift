@@ -24,11 +24,15 @@ struct PlanSnapshot {
     var columns: [PlanDayColumn]
     var doneByDay: [(day: Date, minutes: Int)]
     var capacityMinutes: Int
+    /// Items the user took off the list, by Reminder ID, with their titles. Shown under Add back.
+    var removed: [(reminderID: String, title: String)] = []
 
     static func make(now: Date, weekStart: Date, plans: [LongTermPlan], tasks: [TaskItem],
+                     preferences: CommitmentPreferences = CommitmentPreferences(),
                      blocks: [DailyPlanBlock], anchors: [LongTermAnchor], busy: [PlanBusyItem],
                      runs: [WorkRun], capacityMinutes: Int, calendar: Calendar) -> PlanSnapshot {
-        let commitments = CommitmentProvider.commitments(plans: plans, tasks: tasks, calendar: calendar)
+        let commitments = CommitmentProvider.commitments(plans: plans, tasks: tasks, preferences: preferences,
+                                                         now: now, calendar: calendar)
         let sessions = PlanSessionReader.sessions(blocks: blocks, anchors: anchors, now: now)
         let rows = PlanRail.rows(commitments: commitments, sessions: sessions, now: now, calendar: calendar)
         return PlanSnapshot(
@@ -38,7 +42,9 @@ struct PlanSnapshot {
                                       busy: busy, capacityMinutes: capacityMinutes, now: now, calendar: calendar),
             doneByDay: PlanWeek.doneMinutesByDay(weekStart: weekStart, runs: runs, sessions: sessions, now: now,
                                                  calendar: calendar),
-            capacityMinutes: capacityMinutes)
+            capacityMinutes: capacityMinutes,
+            removed: preferences.removed.map { ($0.key, $0.value) }
+                .sorted { $0.1.localizedCaseInsensitiveCompare($1.1) == .orderedAscending })
     }
 
     func session(id: String?) -> PlanSession? { id.flatMap { id in sessions.first { $0.id == id } } }

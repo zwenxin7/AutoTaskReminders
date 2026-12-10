@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 /// Colors that stay with a commitment everywhere in the Plan window: its rail row, its flags and
 /// its session cards.
@@ -56,6 +57,8 @@ struct PlanRailRow: Identifiable, Equatable {
     var fillFraction: Double
     var todayFraction: Double
     var status: Status
+    /// Shown when the date here differs from the task's due date in Reminders.
+    var remindersNote: String? = nil
 
     var title: String { commitment.title }
     var percentText: String { pace.percentDone.map { "\(Int(($0 * 100).rounded()))% done" } ?? "No estimate" }
@@ -86,7 +89,10 @@ enum PlanRail {
         return PlanRailRow(commitment: commitment, colorHex: PlanPalette.colorHex(for: commitment.id),
                            daysLeft: days, pace: pace, flagFraction: flag,
                            fillFraction: flag * (pace.percentDone ?? 0), todayFraction: fraction(now),
-                           status: status)
+                           status: status,
+                           remindersNote: commitment.datesDiffer(calendar: calendar) ? commitment.remindersDueDate.map {
+                               "Reminders says \($0.formatted(Date.FormatStyle(timeZone: calendar.timeZone).month(.abbreviated).day()))"
+                           } : nil)
     }
 
     /// Rows due within 14 days (overdue included) show; the rest fold under "Later".
@@ -244,5 +250,13 @@ enum PlanPlacementRules {
     static func addedMinutes(for pace: CommitmentPace?) -> Int {
         guard let short = pace?.shortByMinutes, short > 0 else { return 30 }
         return min((max(short, 15) + 14) / 15 * 15, RespreadRules.maximumSessionMinutes)
+    }
+}
+
+enum PlanLayout {
+    /// Height for the must-be-done-by list above the hour grid: about a third of the space, so the
+    /// grid always keeps most of the window.
+    static func hoursRailHeight(available: CGFloat) -> CGFloat {
+        min(max(available * 0.32, 120), 280)
     }
 }

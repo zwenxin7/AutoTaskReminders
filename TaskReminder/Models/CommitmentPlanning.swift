@@ -18,8 +18,10 @@ struct Commitment: Identifiable, Equatable {
     /// The open task this commitment belongs to. Nil when a plan's task isn't open in Reminders.
     var taskID: String?
     var reminderID: String
-    /// The date used for pace: the earlier of the plan's target date and the Reminders due date.
+    /// The date used for pace: the plan's own date when there is one, else the Reminders due date.
     var mustBeDoneBy: Date
+    /// The due date in Reminders, when the task has one. Shown when it differs from the local date.
+    var remindersDueDate: Date? = nil
     /// The plan's own estimate, else the task's estimate (the sum of its steps).
     var effortMinutes: Int?
     /// Sessions on these tasks count toward the commitment: the task, its steps and its Reminder.
@@ -33,6 +35,12 @@ struct Commitment: Identifiable, Equatable {
         return nil
     }
 
+    /// The local date and the Reminders due date are on different days.
+    func datesDiffer(calendar: Calendar) -> Bool {
+        guard let remindersDueDate else { return false }
+        return !calendar.isDate(remindersDueDate, inSameDayAs: mustBeDoneBy)
+    }
+
     func owns(_ session: PlanSession) -> Bool {
         if let planID, session.planID == planID { return true }
         return sessionTaskIDs.contains(session.taskID)
@@ -44,9 +52,14 @@ enum CommitmentProvider {
 
     /// Every target-date plan that isn't completed, then every open top-level task with a due
     /// date that has no such plan, sorted by must-be-done-by date.
+    ///
+    /// A task whose due date was before today is left out unless the user kept it (it has a plan
+    /// or is in `preferences.kept`). Anything the user removed stays out until added back.
     static func commitments(
         plans: [LongTermPlan],
         tasks: [TaskItem],
+        preferences: CommitmentPreferences = CommitmentPreferences(),
+        now: Date = Date(),
         calendar: Calendar = .autoupdatingCurrent
     ) -> [Commitment] {
         let stepIDs = Set(tasks.flatMap { $0.steps.map(\.id) })
@@ -66,32 +79,38 @@ enum CommitmentProvider {
             }
             return ids
         }
+        let today = calendar.startOfDay(for: now)
 
         let targetPlans = plans.filter { $0.horizonKind == .targetDate && $0.state != .completed }
-        var result: [Commitment] = targetPlans.map { plan in
+        var result: [Commitment] = targetPlans.compactMap { plan in
+            guard !preferences.isRemoved(plan.reminderID) else { return nil }
             let task = topLevel.first { matches($0, plan) }
-            let due = task.flatMap { DeadlineColumnRules.deadline(for: $0, calendar: calendar) }
             return Commitment(
                 id: "plan:\(plan.id.uuidString)",
                 source: .plan(plan.id),
-                title: task?.title ?? plan.title,
+                title: preferences.titles[plan.reminderID] ?? task?.title ?? plan.title,
                 taskID: task?.id,
                 reminderID: plan.reminderID,
-                mustBeDoneBy: due.map { min($0, plan.horizonDate) } ?? plan.horizonDate,
+                // The user's own date wins; Reminders is never changed to match it.
+                mustBeDoneBy: plan.horizonDate,
+                remindersDueDate: task.flatMap { DeadlineColumnRules.deadline(for: $0, calendar: calendar) },
                 effortMinutes: plan.effectiveEffortMinutes(taskMinutes: task?.durationMinutes),
                 sessionTaskIDs: sessionIDs(task, reminderID: plan.reminderID),
                 completedStepMinutes: task.map(completedStepMinutes) ?? 0
             )
         }
         for task in topLevel where !targetPlans.contains(where: { matches(task, $0) }) {
-            guard let due = DeadlineColumnRules.deadline(for: task, calendar: calendar) else { continue }
+            guard let due = DeadlineColumnRules.deadline(for: task, calendar: calendar),
+                  !preferences.isRemoved(task.reminderID),
+                  due >= today || preferences.kept.contains(task.reminderID) else { continue }
             result.append(Commitment(
                 id: "task:\(task.id)",
                 source: .dueDate,
-                title: task.title,
+                title: preferences.titles[task.reminderID] ?? task.title,
                 taskID: task.id,
                 reminderID: task.reminderID,
                 mustBeDoneBy: due,
+                remindersDueDate: due,
                 effortMinutes: task.durationMinutes,
                 sessionTaskIDs: sessionIDs(task, reminderID: task.reminderID),
                 completedStepMinutes: completedStepMinutes(task)
@@ -394,4 +413,63 @@ enum RespreadRules {
               first.duration >= TimeInterval(minimumSessionMinutes * 60) else { return nil }
         return first
     }
+}
+
+// MARK: Local choices
+
+/// The user's own choices about the must-be-done-by list. Stored only in TaskReminder; nothing
+/// here changes Reminders.
+struct CommitmentPreferences: Codable, Equatable {
+    /// Items taken off the list, by Reminder ID, with the title shown when they were removed.
+    var removed: [String: String] = [:]
+    /// Past-due tasks the user chose to keep on the list.
+    var kept: Set<String> = []
+    /// Names chosen in the Plan window, by Reminder ID.
+    var titles: [String: String] = [:]
+
+    func isRemoved(_ reminderID: String) -> Bool { removed[reminderID] != nil }
+}
+
+/// Keeps `CommitmentPreferences` in UserDefaults.
+final class CommitmentPreferencesStore: ObservableObject {
+    static let shared = CommitmentPreferencesStore()
+    static let key = "plan.commitmentPreferences.v1"
+
+    @Published private(set) var value: CommitmentPreferences
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        value = defaults.data(forKey: Self.key)
+            .flatMap { try? JSONDecoder().decode(CommitmentPreferences.self, from: $0) } ?? CommitmentPreferences()
+    }
+
+    func update(_ change: (inout CommitmentPreferences) -> Void) {
+        var next = value
+        change(&next)
+        guard next != value else { return }
+        if let data = try? JSONEncoder().encode(next) { defaults.set(data, forKey: Self.key) }
+        value = next
+    }
+
+    func remove(reminderID: String, title: String) { update { $0.removed[reminderID] = title } }
+
+    /// Puts an item back on the list. A past-due task stays, because the user asked for it.
+    func addBack(reminderID: String) {
+        update {
+            $0.removed[reminderID] = nil
+            $0.kept.insert(reminderID)
+        }
+    }
+
+    /// Nil or the task's own title clears the local name.
+    func setTitle(_ title: String?, for reminderID: String, taskTitle: String?) {
+        let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        update {
+            if let trimmed, !trimmed.isEmpty, trimmed != taskTitle { $0.titles[reminderID] = trimmed }
+            else { $0.titles[reminderID] = nil }
+        }
+    }
+
+    func restore(_ previous: CommitmentPreferences) { update { $0 = previous } }
 }

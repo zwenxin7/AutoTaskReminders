@@ -196,6 +196,28 @@ final class LongTermStore: ObservableObject {
         }
     }
 
+    /// Puts a plan's own settings back as they were, for Undo after an edit.
+    @discardableResult
+    func restorePlan(_ plan: LongTermPlan, now: Date = Date()) -> Bool {
+        let draft = LongTermPlanDraft(horizonKind: plan.horizonKind, horizonDate: plan.horizonDate,
+                                      desiredAnchorsPerWeek: plan.desiredAnchorsPerWeek,
+                                      minimumFocusMinutes: plan.minimumFocusMinutes, outcomeMode: plan.outcomeMode)
+        do {
+            guard let staged = try stagePlan(reminderID: plan.reminderID, title: plan.title,
+                                             taskTypeListIdentifier: plan.taskTypeListIdentifier,
+                                             taskTypeListName: plan.taskTypeListName, draft: draft, now: now) else {
+                return false
+            }
+            try coreDataStack.saveContextThrowing()
+            try reload()
+            return setPlanEffort(planID: staged.id, minutes: plan.effortMinutes, now: now)
+        } catch {
+            context.rollback()
+            calendarError = error.localizedDescription
+            return false
+        }
+    }
+
     /// Removes a plan that has no focus blocks, such as one the Plan window just made. Plans with
     /// blocks are left alone.
     @discardableResult

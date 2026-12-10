@@ -27,19 +27,23 @@ final class CommitmentPlanner {
 
     private let plan: DailyPlanManager
     private let store: LongTermStore
+    let preferences: CommitmentPreferencesStore
     private let nowProvider: () -> Date
     private let calendar: Calendar
 
     init(plan: DailyPlanManager = .shared, store: LongTermStore? = nil,
+         preferences: CommitmentPreferencesStore = .shared,
          nowProvider: @escaping () -> Date = { Date() }, calendar: Calendar = .autoupdatingCurrent) {
         self.plan = plan
         self.store = store ?? .shared
+        self.preferences = preferences
         self.nowProvider = nowProvider
         self.calendar = calendar
     }
 
     func commitments(tasks: [TaskItem]) -> [Commitment] {
-        CommitmentProvider.commitments(plans: store.plans, tasks: tasks, calendar: calendar)
+        CommitmentProvider.commitments(plans: store.plans, tasks: tasks, preferences: preferences.value,
+                                       now: nowProvider(), calendar: calendar)
     }
 
     var sessions: [PlanSession] {
@@ -133,5 +137,79 @@ final class CommitmentPlanner {
             }
         }
         return problems.isEmpty ? nil : problems.joined(separator: " ")
+    }
+
+    // MARK: Removing, editing and adding back
+
+    /// Takes a commitment off the list. Its Reminder is never changed. Planned sessions stay unless
+    /// `deletingPlannedSessions`, which removes its upcoming Plan Today sessions. Returns Undo.
+    func remove(_ commitment: Commitment, deletingPlannedSessions: Bool = false,
+                tasks: [TaskItem]) -> () -> String? {
+        let rid = commitment.reminderID
+        let wasKept = preferences.value.kept.contains(rid)
+        preferences.remove(reminderID: rid, title: commitment.title)
+        var removedBlocks: [DailyPlanBlock] = []
+        if deletingPlannedSessions {
+            let open = tasks.flatMap { [$0] + $0.steps }
+            for session in sessions where commitment.owns(session) && session.state == .planned && session.start > nowProvider() {
+                guard case .block(let id) = session.source, let block = plan.scheduledBlock(id: id),
+                      block.state == .pending,
+                      plan.editCalendarBlock(nil, replacing: block, tasks: open) == nil else { continue }
+                removedBlocks.append(block)
+            }
+        }
+        return { [plan, preferences] in
+            preferences.update {
+                $0.removed[rid] = nil
+                if !wasKept { $0.kept.remove(rid) }
+            }
+            let failed = removedBlocks.filter { plan.restoreCalendarBlock($0) != nil }
+            return failed.isEmpty ? nil : "\(failed.count) session\(failed.count == 1 ? "" : "s") couldn't be put back."
+        }
+    }
+
+    /// Puts a removed item back. A past-due task stays on the list because the user asked for it.
+    func addBack(reminderID: String) -> () -> String? {
+        let previous = preferences.value
+        preferences.addBack(reminderID: reminderID)
+        return { [preferences] in
+            preferences.update {
+                $0.removed[reminderID] = previous.removed[reminderID]
+                if !previous.kept.contains(reminderID) { $0.kept.remove(reminderID) }
+            }
+            return nil
+        }
+    }
+
+    /// Changes the date, effort and name the Plan window uses. Saved only in TaskReminder: the
+    /// date and effort as the task's target-date plan, the name as a local title. Returns Undo.
+    func edit(_ commitment: Commitment, title: String, day: Date, effortMinutes: Int,
+              tasks: [TaskItem]) -> Result<() -> String?, LaterError> {
+        let rid = commitment.reminderID
+        let task = tasks.first { $0.reminderID == rid || $0.id == commitment.taskID }
+        let oldPlan = store.plans.first { $0.reminderID == rid }
+        let oldTitle = preferences.value.titles[rid]
+        let wasKept = preferences.value.kept.contains(rid)
+        // Keep an exact time when the day doesn't change.
+        let date = calendar.isDate(day, inSameDayAs: commitment.mustBeDoneBy) ? commitment.mustBeDoneBy
+            : DeadlineColumnRules.cutoff(for: .through(day, hasTime: false), now: day, calendar: calendar)
+        let planTask = task ?? TaskItem(id: rid, title: oldPlan?.title ?? commitment.title, reminderID: rid,
+                                        reminderListIdentifier: oldPlan?.taskTypeListIdentifier,
+                                        reminderListName: oldPlan?.taskTypeListName)
+        // The task's own estimate stays the effort unless it was changed.
+        let effort: Int? = task.map { $0.durationMinutes == effortMinutes } == true ? nil : effortMinutes
+        guard let saved = store.saveTargetPlan(for: planTask, by: date, effortMinutes: effort, now: nowProvider()) else {
+            return .failure(LaterError(store.calendarError ?? "The changes couldn't be saved."))
+        }
+        preferences.setTitle(title, for: rid, taskTitle: task?.title ?? oldPlan?.title)
+        preferences.update { $0.kept.insert(rid) }
+        return .success({ [store, preferences] in
+            preferences.update {
+                $0.titles[rid] = oldTitle
+                if !wasKept { $0.kept.remove(rid) }
+            }
+            if let oldPlan { return store.restorePlan(oldPlan) ? nil : "The previous date couldn't be restored." }
+            return store.deletePlanWithoutAnchors(id: saved.id) ? nil : "The previous date couldn't be restored."
+        })
     }
 }

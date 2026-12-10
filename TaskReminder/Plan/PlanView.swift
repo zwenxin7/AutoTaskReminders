@@ -9,8 +9,10 @@ struct PlanView: View {
     @ObservedObject private var sync = ReminderSyncEngine.shared
     @ObservedObject private var work = WorkHistoryStore.shared
     @ObservedObject private var focus = FocusStore.shared
+    @ObservedObject private var preferences = CommitmentPreferencesStore.shared
     @Environment(\.undoManager) private var undoManager
     @State private var creating = false
+    @State private var editing: Commitment?
 
     private var planner: CommitmentPlanner { .shared }
     private var later: SmartLaterCoordinator { .shared }
@@ -29,8 +31,13 @@ struct PlanView: View {
         .sheet(isPresented: $creating) {
             NewCommitmentSheet(tasks: tasks.filter { task in
                 !snapshot.commitments.contains { $0.planID != nil && $0.taskID == task.id }
-            }, now: snapshot.now) { choice in
+            }, now: snapshot.now, removed: snapshot.removed, onAddBack: addBack) { choice in
                 await create(choice)
+            }
+        }
+        .sheet(item: $editing) { commitment in
+            EditCommitmentSheet(commitment: commitment) { title, day, effort in
+                edit(commitment, title: title, day: day, effort: effort)
             }
         }
     }
@@ -39,7 +46,7 @@ struct PlanView: View {
         let busy = PlanWeek.busyItems(scheduleEvents: store.scheduleEvents, exceptions: store.scheduleExceptions,
                                       externalEvents: model.weekEvents, weekStart: model.weekStart, calendar: calendar)
         return PlanSnapshot.make(now: Date(), weekStart: model.weekStart, plans: store.plans, tasks: tasks,
-                                 blocks: dailyPlan.plannedCalendarBlocks, anchors: store.anchors, busy: busy,
+                                 preferences: preferences.value, blocks: dailyPlan.plannedCalendarBlocks, anchors: store.anchors, busy: busy,
                                  runs: work.runs, capacityMinutes: PlanCapacity.usualMinutesPerDay(focus.history),
                                  calendar: calendar)
     }
@@ -49,6 +56,8 @@ struct PlanView: View {
             respread: { row in Task { await respread(row.commitment) } },
             setEffort: { row, minutes in setEffort(row.commitment, minutes) },
             newCommitment: { creating = true },
+            edit: { editing = $0 },
+            remove: { commitment, deleteSessions in remove(commitment, deletingPlannedSessions: deleteSessions) },
             move: { id, day in move(snapshot.session(id: id), to: day) },
             add: { day, commitment in add(on: day, for: commitment, snapshot: snapshot) },
             markDone: markDone,
@@ -112,6 +121,26 @@ struct PlanView: View {
         }
     }
 
+    private func remove(_ commitment: Commitment, deletingPlannedSessions: Bool) {
+        let undo = planner.remove(commitment, deletingPlannedSessions: deletingPlannedSessions, tasks: tasks)
+        model.selectedSessionID = nil
+        done("Removed \(commitment.title) from the list", undo: undo)
+    }
+
+    private func addBack(_ reminderID: String) {
+        let title = preferences.value.removed[reminderID] ?? "item"
+        done("Added \(title) back", undo: planner.addBack(reminderID: reminderID))
+    }
+
+    private func edit(_ commitment: Commitment, title: String, day: Date, effort: Int) -> String? {
+        switch planner.edit(commitment, title: title, day: day, effortMinutes: effort, tasks: tasks) {
+        case .failure(let error): return error.message
+        case .success(let undo):
+            done("Saved changes to \(title)", undo: undo)
+            return nil
+        }
+    }
+
     private func create(_ choice: NewCommitmentChoice) async -> String? {
         var task: TaskItem
         switch choice.source {
@@ -132,6 +161,8 @@ struct PlanView: View {
         guard let plan = store.saveTargetPlan(for: task, by: deadline, effortMinutes: effort) else {
             return store.calendarError ?? "The must-be-done-by date couldn't be saved."
         }
+        // Choosing it here puts back an item that was removed from the list.
+        preferences.update { $0.removed[task.reminderID] = nil }
         task.isCompleted = false
         if let commitment = planner.commitments(tasks: tasks + [task]).first(where: { $0.planID == plan.id }) {
             await respread(commitment, extraTasks: [task])
