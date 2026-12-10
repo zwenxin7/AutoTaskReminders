@@ -151,7 +151,7 @@ final class MomentumCoordinator {
     }
 }
 
-/// A small card that suggests the next session.
+/// A small card that suggests the next session, in the Plan window's look.
 struct MomentumNudgeView: View {
     let message: String
     let next: NextUp
@@ -161,27 +161,29 @@ struct MomentumNudgeView: View {
     let onDismiss: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(message).font(.system(size: 12)).foregroundColor(.textSecondary)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Up next").font(.system(size: 10, weight: .semibold)).foregroundColor(.textSecondary)
-                Text(next.title).font(.system(size: 15, weight: .semibold)).lineLimit(2)
-                Text(next.detail).font(.system(size: 11)).monospacedDigit().foregroundColor(.textSecondary)
+        VStack(alignment: .leading, spacing: 12) {
+            Text(message).font(.system(size: 12)).foregroundColor(PlanStyle.secondary)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("UP NEXT").font(PlanStyle.label).tracking(0.6).foregroundColor(PlanStyle.secondary)
+                Text(next.title).font(PlanStyle.display(18)).lineLimit(2)
+                Text(next.detail).font(PlanStyle.digits(12)).foregroundColor(PlanStyle.secondary)
             }
             HStack(spacing: 8) {
                 Button(action: onStart) { Label("Start", systemImage: "play.fill") }
-                    .buttonStyle(PillButtonStyle(size: .regular)).keyboardShortcut(.defaultAction)
+                    .buttonStyle(PlanPrimaryButtonStyle()).keyboardShortcut(.defaultAction)
                 if canSnooze {
-                    Button("In 10 min", action: onSnooze).buttonStyle(PillButtonStyle(kind: .quiet, size: .regular))
+                    Button("In 10 min", action: onSnooze).buttonStyle(PlanSecondaryButtonStyle())
                 }
                 Spacer()
                 Button("Not now", action: onDismiss)
-                    .buttonStyle(PillButtonStyle(kind: .quiet, size: .regular, isSecondary: true))
+                    .buttonStyle(.plain).font(.system(size: 12)).foregroundColor(PlanStyle.secondary)
                     .keyboardShortcut(.cancelAction)
             }
         }
-        .padding(16)
+        .padding(18)
         .frame(width: 340, alignment: .leading)
-        .background(WorkspaceSurface(kind: .window))
+        .background(RoundedRectangle(cornerRadius: PlanStyle.radius, style: .continuous).fill(PlanStyle.page))
+        .foregroundColor(PlanStyle.ink)
+        .environment(\.colorScheme, .light)
     }
 }

@@ -413,3 +413,32 @@ struct RunwayPresentation: Equatable {
         return RunwayPresentation(days: days, rows: rows, load: load, capacityMinutes: capacityMinutes)
     }
 }
+
+// MARK: Sheet choices
+
+enum PlanSheetChoices {
+    static let efforts = [30, 60, 120, 240]
+
+    /// Quick dates for the done-by field: this coming Friday, next Monday, a week and two weeks
+    /// from today. Each is a day; the deadline is its end.
+    static func quickDates(now: Date, calendar: Calendar) -> [(title: String, day: Date)] {
+        let today = calendar.startOfDay(for: now)
+        func next(_ weekday: Int) -> Date {
+            calendar.nextDate(after: today, matching: DateComponents(weekday: weekday), matchingPolicy: .nextTime)!
+        }
+        return [("Fri", next(6)), ("Next Mon", next(2)),
+                ("+1 wk", calendar.date(byAdding: .day, value: 7, to: today)!),
+                ("+2 wks", calendar.date(byAdding: .day, value: 14, to: today)!)]
+    }
+
+    /// "3 days left · about 1h 20m/day needed", counting today as a working day.
+    static func preview(day: Date, effortMinutes: Int, doneMinutes: Int = 0, now: Date, calendar: Calendar) -> String {
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now),
+                                           to: calendar.startOfDay(for: day)).day ?? 0
+        let remaining = max(0, effortMinutes - doneMinutes)
+        guard days >= 0 else { return "\(PlanText.daysLeft(days)) · \(PlanText.duration(remaining)) left" }
+        guard remaining > 0 else { return "\(PlanText.daysLeft(days)) · nothing left to do" }
+        let perDay = Int((Double(remaining) / Double(days + 1) / 5).rounded(.up)) * 5
+        return "\(PlanText.daysLeft(days)) · about \(PlanText.duration(perDay))/day needed"
+    }
+}

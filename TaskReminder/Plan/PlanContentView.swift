@@ -19,30 +19,6 @@ struct PlanActions {
     var undoToast: (PlanToast) -> Void = { _ in }
 }
 
-private enum PlanStyle {
-    static let ink = Color(hex: PlanPalette.ink)
-    static let page = Color(hex: PlanPalette.page)
-    static let secondary = Color(hex: PlanPalette.ink).opacity(0.58)
-    static let hairline = Color(hex: PlanPalette.ink).opacity(0.10)
-    static let radius: CGFloat = 18
-
-    static func display(_ size: CGFloat) -> Font { .system(size: size, weight: .semibold, design: .serif) }
-    static func digits(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        .system(size: size, weight: weight).monospacedDigit()
-    }
-}
-
-private struct PlanPanel<Content: View>: View {
-    @ViewBuilder var content: Content
-    var body: some View {
-        content
-            .padding(18)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: PlanStyle.radius, style: .continuous).fill(Color.white))
-            .shadow(color: PlanStyle.ink.opacity(0.05), radius: 6, y: 2)
-    }
-}
-
 struct PlanContentView<Hours: View>: View {
     let snapshot: PlanSnapshot
     @ObservedObject var model: PlanWindowModel
@@ -125,11 +101,9 @@ struct PlanContentView<Hours: View>: View {
         HStack {
             Text("Everything this week").font(PlanStyle.display(17))
             Spacer()
-            Picker("View", selection: $model.mode) {
-                ForEach(PlanDisplayMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented).labelsHidden().frame(width: 150)
-            .accessibilityIdentifier("plan-mode")
+            PlanSegmented(options: PlanDisplayMode.allCases.map { ($0, $0.rawValue) }, selection: $model.mode)
+                .frame(width: 170)
+                .accessibilityIdentifier("plan-mode")
         }
         .padding(.horizontal, 4)
     }
@@ -410,18 +384,23 @@ private struct PlanRailRowView: View {
     }
 
     private var effortEditor: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Effort for \(row.title)").font(.system(size: 13, weight: .semibold))
-            Stepper(value: $effort, in: 15...6000, step: 15) {
-                Text(PlanText.duration(effort)).font(PlanStyle.digits(13))
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Effort").font(PlanStyle.display(17))
+                Text(row.title).font(.system(size: 12)).foregroundColor(PlanStyle.secondary).lineLimit(1)
             }
-            HStack {
+            PlanEffortChooser(minutes: $effort)
+            HStack(spacing: 8) {
                 Spacer()
-                Button("Cancel") { editingEffort = false }
-                Button("Save") { actions.setEffort(row, effort); editingEffort = false }.keyboardShortcut(.defaultAction)
+                Button("Cancel") { editingEffort = false }.buttonStyle(PlanSecondaryButtonStyle())
+                Button("Save") { actions.setEffort(row, effort); editingEffort = false }
+                    .buttonStyle(PlanPrimaryButtonStyle()).keyboardShortcut(.defaultAction)
             }
         }
-        .padding(14).frame(width: 240)
+        .padding(16).frame(width: 400)
+        .background(PlanStyle.page)
+        .foregroundColor(PlanStyle.ink)
+        .environment(\.colorScheme, .light)
     }
 }
 
@@ -539,22 +518,6 @@ private struct PlanCardView: View {
         .accessibilityHint("Click to select. Drag to another day to move.")
     }
 }
-
-struct PlanPillStyle: ButtonStyle {
-    var text: Color
-    var fill: Color
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundColor(text)
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(Capsule().fill(fill))
-            .opacity(configuration.isPressed ? 0.75 : 1)
-            .contentShape(Capsule())
-    }
-}
-
 
 // MARK: Runway
 

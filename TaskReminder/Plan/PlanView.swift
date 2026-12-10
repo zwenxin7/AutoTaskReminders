@@ -51,7 +51,9 @@ struct PlanView: View {
         }
         .onAppear { planner.migrateToMarkedOnly() }
         .sheet(item: $editing) { commitment in
-            EditCommitmentSheet(commitment: commitment) { title, day, effort in
+            EditCommitmentSheet(commitment: commitment,
+                                doneMinutes: CommitmentPace.make(for: commitment, sessions: planner.sessions,
+                                                                 now: Date()).doneMinutes) { title, day, effort in
                 edit(commitment, title: title, day: day, effort: effort)
             }
         }
