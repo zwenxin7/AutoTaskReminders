@@ -29,7 +29,7 @@ final class CoreDataPersistenceFoundationTests: XCTestCase {
         )
     }
 
-    func testModelVersionsAreAdditiveAndCurrentBuilderReturnsV7() throws {
+    func testModelVersionsAreAdditiveAndCurrentBuilderReturnsV8() throws {
         let stack = CoreDataStack(configuration: .inMemory())
         let v1 = stack.createV1ManagedObjectModel()
         let v2 = stack.createManagedObjectModel(version: .v2)
@@ -43,7 +43,7 @@ final class CoreDataPersistenceFoundationTests: XCTestCase {
         XCTAssertEqual(v3.versionIdentifiers, [CoreDataStack.ModelVersion.v3.rawValue])
         XCTAssertEqual(v4.versionIdentifiers, [CoreDataStack.ModelVersion.v4.rawValue])
         XCTAssertEqual(v5.versionIdentifiers, [CoreDataStack.ModelVersion.v5.rawValue])
-        XCTAssertEqual(current.versionIdentifiers, [CoreDataStack.ModelVersion.v7.rawValue])
+        XCTAssertEqual(current.versionIdentifiers, [CoreDataStack.ModelVersion.v8.rawValue])
         for field in ["reminderListIdentifier", "reminderListName"] {
             XCTAssertNil(v5.entitiesByName["BehaviorEventEntity"]?.attributesByName[field])
             XCTAssertEqual(current.entitiesByName["BehaviorEventEntity"]?.attributesByName[field]?.isOptional, true)

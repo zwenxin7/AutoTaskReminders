@@ -376,6 +376,14 @@ struct LongTermPlan: Identifiable, Codable, Equatable, Sendable {
     var waitingSince: Date
     var createdAt: Date
     var updatedAt: Date
+    /// The user's own estimate of the work left in this commitment. Nil uses the Reminder's
+    /// estimate (the sum of its steps), so older plans keep working unchanged.
+    var effortMinutes: Int?
+
+    /// Effective effort: the commitment's own estimate, else the task's estimate.
+    func effectiveEffortMinutes(taskMinutes: Int?) -> Int? {
+        effortMinutes ?? taskMinutes
+    }
 
     init(
         id: UUID = UUID(),
@@ -393,7 +401,8 @@ struct LongTermPlan: Identifiable, Codable, Equatable, Sendable {
         lastValidProgressAt: Date? = nil,
         waitingSince: Date = Date(),
         createdAt: Date = Date(),
-        updatedAt: Date = Date()
+        updatedAt: Date = Date(),
+        effortMinutes: Int? = nil
     ) {
         self.id = id
         self.reminderID = reminderID
@@ -411,6 +420,7 @@ struct LongTermPlan: Identifiable, Codable, Equatable, Sendable {
         self.waitingSince = waitingSince
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+        self.effortMinutes = effortMinutes.map { max($0, 0) }
     }
 }
 
@@ -435,6 +445,8 @@ enum LongTermAnchorState: String, Codable, CaseIterable, Sendable {
     case missed
     case needsReplan
     case completed
+    /// A missed session whose time was spread onto later sessions. It stays as a record only.
+    case moved
 }
 
 struct LongTermAnchor: Identifiable, Codable, Equatable, Sendable {

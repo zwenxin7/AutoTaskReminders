@@ -22,6 +22,13 @@ struct PersistentStoreBackupManager {
         self.fileManager = fileManager
     }
 
+    /// Preserve the source database before storing a commitment's own effort estimate.
+    @discardableResult
+    func createVerifiedPreV8BackupIfNeeded(sourceURL: URL = CoreDataStack.productionStoreURL, now: Date = Date()) throws -> URL? {
+        try createVerifiedBackupIfNeeded(sourceURL: sourceURL, now: now, targetVersion: .v8,
+            sourceVersions: [.v7, .v6, .v5, .v4, .v3, .v2, .v1], prefix: "TaskReminder-pre-v8")
+    }
+
     /// Preserve the source database before storing explicit manual focus-block placement.
     @discardableResult
     func createVerifiedPreV7BackupIfNeeded(sourceURL: URL = CoreDataStack.productionStoreURL, now: Date = Date()) throws -> URL? {

@@ -1,7 +1,11 @@
 import Foundation
 
 struct DailyPlanBlock: Identifiable, Codable, Equatable {
-    enum State: String, Codable { case pending, started, completed, needsReplan }
+    enum State: String, Codable {
+        case pending, started, completed, needsReplan
+        /// A missed session whose time was spread onto later sessions. It stays as a record only.
+        case moved
+    }
     var id: String
     var taskID: String
     var title: String
@@ -11,6 +15,9 @@ struct DailyPlanBlock: Identifiable, Codable, Equatable {
     var state: State = .pending
     var lastNotifiedAt: Date?
     var snoozedUntil: Date?
+    /// A name chosen by the planner, such as "Catch up: Draft". Nil shows the task's title.
+    var label: String?
+    var displayTitle: String { label ?? title }
     var endDate: Date { startDate.addingTimeInterval(Double(durationMinutes) * 60) }
     var interval: DateInterval { DateInterval(start: startDate, end: endDate) }
 
@@ -24,7 +31,7 @@ struct DailyPlanBlock: Identifiable, Codable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, taskID, title, taskTypeListID, startDate, durationMinutes, state, lastNotifiedAt, snoozedUntil
+        case id, taskID, title, taskTypeListID, startDate, durationMinutes, state, lastNotifiedAt, snoozedUntil, label
     }
 
     init(from decoder: Decoder) throws {
@@ -34,7 +41,11 @@ struct DailyPlanBlock: Identifiable, Codable, Equatable {
         taskTypeListID = try values.decodeIfPresent(String.self, forKey: .taskTypeListID)
         startDate = try values.decode(Date.self, forKey: .startDate)
         durationMinutes = try values.decode(Int.self, forKey: .durationMinutes)
-        state = try values.decodeIfPresent(State.self, forKey: .state) ?? .pending
+        // A state this version doesn't know (from a newer app) reads as needing a new time
+        // rather than making every saved plan unreadable.
+        let rawState = try values.decodeIfPresent(String.self, forKey: .state)
+        state = rawState.map { State(rawValue: $0) ?? .needsReplan } ?? .pending
+        label = try values.decodeIfPresent(String.self, forKey: .label)
         lastNotifiedAt = try values.decodeIfPresent(Date.self, forKey: .lastNotifiedAt)
         snoozedUntil = try values.decodeIfPresent(Date.self, forKey: .snoozedUntil)
         // Legacy plans had one block per task/day. Keep their identity stable across reads

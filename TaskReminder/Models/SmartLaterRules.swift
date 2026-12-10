@@ -72,9 +72,10 @@ enum SmartLaterRules {
 
     /// Times when reminders can appear, split at midnight because a session stays within one day.
     /// When Active Hours covers the whole day, suggestions stay between 8 AM and 10 PM.
-    static func reminderHours(settings: SettingsModel, from now: Date, calendar: Calendar) -> [DateInterval] {
+    static func reminderHours(settings: SettingsModel, from now: Date, calendar: Calendar,
+                              days dayCount: Int = searchDays) -> [DateInterval] {
         let today = calendar.startOfDay(for: now)
-        let days = (-1...searchDays).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
+        let days = (-1...max(dayCount, 0)).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
         func time(_ minutes: Int, on day: Date) -> Date {
             guard minutes < 1_440 else {
                 return time(minutes - 1_440, on: calendar.date(byAdding: .day, value: 1, to: day)!)

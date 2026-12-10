@@ -63,6 +63,30 @@ final class SmartLaterCoordinator {
         return try await loadEvents(DateInterval(start: now, end: end))
     }
 
+    /// Calendar events from now through `end`, for planning further ahead than Later's week.
+    func events(through end: Date) async throws -> [CalendarEventSnapshot] {
+        let now = nowProvider()
+        // One extra day covers sessions and buffers at the end of the range.
+        let last = calendar.date(byAdding: .day, value: 1, to: max(end, now))!
+        return try await loadEvents(DateInterval(start: now, end: last))
+    }
+
+    /// The same busy time Later avoids (calendar events, the user's schedule, planned sessions
+    /// and running timers), from now through `lastDate`.
+    func busyTimes(events: [CalendarEventSnapshot], through lastDate: Date) -> [LaterBusyTime] {
+        busyTimes(for: LaterRequest(taskID: "", title: "", minutes: 0, deadline: nil), events: events,
+                  from: nowProvider(), through: lastDate)
+    }
+
+    /// The hours Later suggests times in, from today through `lastDate`.
+    func reminderHours(through lastDate: Date) -> [DateInterval] {
+        let now = nowProvider()
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now),
+                                           to: calendar.startOfDay(for: max(lastDate, now))).day ?? 0
+        return SmartLaterRules.reminderHours(settings: SettingsManager.shared.settings, from: now,
+                                             calendar: calendar, days: max(days, SmartLaterRules.searchDays))
+    }
+
     // MARK: Finding a time
 
     func request(for task: TaskItem, parent: TaskItem? = nil, moving block: DailyPlanBlock?) -> LaterRequest {

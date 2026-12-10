@@ -1,0 +1,387 @@
+import Foundation
+
+// MARK: Commitments
+
+/// Work that must be done by a date: a long-term plan with a target date, or any open task with
+/// a due date in Reminders. A read model only: nothing here writes to Reminders.
+struct Commitment: Identifiable, Equatable {
+    enum Source: Equatable {
+        /// A long-term plan with a target date.
+        case plan(UUID)
+        /// An open task with a due date and no target-date plan.
+        case dueDate
+    }
+
+    var id: String
+    var source: Source
+    var title: String
+    /// The open task this commitment belongs to. Nil when a plan's task isn't open in Reminders.
+    var taskID: String?
+    var reminderID: String
+    /// The date used for pace: the earlier of the plan's target date and the Reminders due date.
+    var mustBeDoneBy: Date
+    /// The plan's own estimate, else the task's estimate (the sum of its steps).
+    var effortMinutes: Int?
+    /// Sessions on these tasks count toward the commitment: the task, its steps and its Reminder.
+    var sessionTaskIDs: Set<String>
+
+    var planID: UUID? {
+        if case .plan(let id) = source { return id }
+        return nil
+    }
+
+    func owns(_ session: PlanSession) -> Bool {
+        if let planID, session.planID == planID { return true }
+        return sessionTaskIDs.contains(session.taskID)
+    }
+}
+
+enum CommitmentProvider {
+    static let nearDays = 14
+
+    /// Every target-date plan that isn't completed, then every open top-level task with a due
+    /// date that has no such plan, sorted by must-be-done-by date.
+    static func commitments(
+        plans: [LongTermPlan],
+        tasks: [TaskItem],
+        calendar: Calendar = .autoupdatingCurrent
+    ) -> [Commitment] {
+        let stepIDs = Set(tasks.flatMap { $0.steps.map(\.id) })
+        let topLevel = tasks.filter { !$0.isCompleted && !stepIDs.contains($0.id) }
+        func matches(_ task: TaskItem, _ plan: LongTermPlan) -> Bool {
+            task.reminderID == plan.reminderID || task.id == plan.reminderID
+        }
+        func sessionIDs(_ task: TaskItem?, reminderID: String) -> Set<String> {
+            var ids: Set<String> = [reminderID]
+            if let task {
+                ids.insert(task.id)
+                if !task.reminderID.isEmpty { ids.insert(task.reminderID) }
+                for step in task.steps {
+                    ids.insert(step.id)
+                    if !step.reminderID.isEmpty { ids.insert(step.reminderID) }
+                }
+            }
+            return ids
+        }
+
+        let targetPlans = plans.filter { $0.horizonKind == .targetDate && $0.state != .completed }
+        var result: [Commitment] = targetPlans.map { plan in
+            let task = topLevel.first { matches($0, plan) }
+            let due = task.flatMap { DeadlineColumnRules.deadline(for: $0, calendar: calendar) }
+            return Commitment(
+                id: "plan:\(plan.id.uuidString)",
+                source: .plan(plan.id),
+                title: task?.title ?? plan.title,
+                taskID: task?.id,
+                reminderID: plan.reminderID,
+                mustBeDoneBy: due.map { min($0, plan.horizonDate) } ?? plan.horizonDate,
+                effortMinutes: plan.effectiveEffortMinutes(taskMinutes: task?.durationMinutes),
+                sessionTaskIDs: sessionIDs(task, reminderID: plan.reminderID)
+            )
+        }
+        for task in topLevel where !targetPlans.contains(where: { matches(task, $0) }) {
+            guard let due = DeadlineColumnRules.deadline(for: task, calendar: calendar) else { continue }
+            result.append(Commitment(
+                id: "task:\(task.id)",
+                source: .dueDate,
+                title: task.title,
+                taskID: task.id,
+                reminderID: task.reminderID,
+                mustBeDoneBy: due,
+                effortMinutes: task.durationMinutes,
+                sessionTaskIDs: sessionIDs(task, reminderID: task.reminderID)
+            ))
+        }
+        return result.sorted {
+            $0.mustBeDoneBy != $1.mustBeDoneBy ? $0.mustBeDoneBy < $1.mustBeDoneBy
+                : ($0.title != $1.title ? $0.title < $1.title : $0.id < $1.id)
+        }
+    }
+
+    /// Overdue commitments and those due within the next 14 days come first; the rest are later.
+    static func split(
+        _ commitments: [Commitment], now: Date, days: Int = nearDays,
+        calendar: Calendar = .autoupdatingCurrent
+    ) -> (next: [Commitment], later: [Commitment]) {
+        let cutoff = DeadlineColumnRules.cutoff(for: .nextDays(days), now: now, calendar: calendar)
+        let sorted = commitments.sorted { $0.mustBeDoneBy < $1.mustBeDoneBy }
+        return (sorted.filter { $0.mustBeDoneBy <= cutoff }, sorted.filter { $0.mustBeDoneBy > cutoff })
+    }
+}
+
+// MARK: Sessions
+
+/// One planned stretch of work, read from either a Plan Today session or a long-term focus
+/// block. Changes are still written to the store that owns it.
+struct PlanSession: Identifiable, Equatable {
+    enum State: String, Equatable { case planned, done, missed, moved }
+    enum Source: Equatable {
+        case block(String)
+        case anchor(UUID)
+    }
+
+    var id: String
+    var source: Source
+    var taskID: String
+    var reminderID: String?
+    var planID: UUID?
+    var title: String
+    var start: Date
+    var minutes: Int
+    var state: State
+    /// Keys that identify the same focus time recorded in more than one place.
+    var dedupeKeys: Set<String>
+
+    var end: Date { start.addingTimeInterval(TimeInterval(minutes * 60)) }
+    var interval: DateInterval { DateInterval(start: start, end: end) }
+}
+
+enum PlanSessionReader {
+    static func session(_ block: DailyPlanBlock, now: Date) -> PlanSession {
+        let state: PlanSession.State
+        switch block.state {
+        case .pending: state = block.endDate <= now ? .missed : .planned
+        case .started: state = .planned
+        case .completed: state = .done
+        case .needsReplan: state = .missed
+        case .moved: state = .moved
+        }
+        return PlanSession(
+            id: "block:\(block.id)", source: .block(block.id), taskID: block.taskID, reminderID: nil,
+            planID: nil, title: block.displayTitle, start: block.startDate,
+            minutes: max(block.durationMinutes, 0), state: state, dedupeKeys: ["block:\(block.id)"]
+        )
+    }
+
+    static func session(_ anchor: LongTermAnchor, now: Date) -> PlanSession {
+        let state: PlanSession.State
+        switch anchor.state {
+        // A planned block whose time has passed is missed, even before the coordinator marks it.
+        case .planned: state = anchor.endDate <= now ? .missed : .planned
+        case .started: state = .planned
+        case .valid, .completed: state = .done
+        case .missed, .needsReplan: state = .missed
+        case .moved: state = .moved
+        }
+        let minutes = Int((anchor.endDate.timeIntervalSince(anchor.startDate) / 60).rounded())
+        // Recorded keys may name the Plan Today session the anchor's time was logged in.
+        let keys = Set(anchor.sessionDedupeKeys.flatMap { [$0, "block:\($0)"] })
+            .union(["anchor:\(anchor.id.uuidString)"])
+        return PlanSession(
+            id: "anchor:\(anchor.id.uuidString)", source: .anchor(anchor.id), taskID: anchor.reminderID,
+            reminderID: anchor.reminderID, planID: anchor.planID, title: anchor.title,
+            start: anchor.startDate, minutes: max(minutes, 0), state: state, dedupeKeys: keys
+        )
+    }
+
+    static func sessions(blocks: [DailyPlanBlock], anchors: [LongTermAnchor], now: Date) -> [PlanSession] {
+        (blocks.map { session($0, now: now) } + anchors.map { session($0, now: now) })
+            .sorted { $0.start != $1.start ? $0.start < $1.start : $0.id < $1.id }
+    }
+}
+
+// MARK: Pace
+
+struct CommitmentPace: Equatable {
+    var effortMinutes: Int
+    var hasEffort: Bool
+    var doneMinutes: Int
+    var remainingMinutes: Int
+    /// Planned time from now through the must-be-done-by date.
+    var plannedMinutes: Int
+    /// Remaining work that no planned session covers. Zero when on pace.
+    var shortByMinutes: Int
+    /// Planned time beyond what's needed.
+    var extraPlannedMinutes: Int
+    /// Nil when there is no effort to measure against.
+    var percentDone: Double?
+    var isPastDue: Bool
+    var missedSessionCount: Int
+
+    var isOnPace: Bool { shortByMinutes == 0 }
+
+    static func make(for commitment: Commitment, sessions: [PlanSession], now: Date) -> CommitmentPace {
+        let owned = sessions.filter(commitment.owns)
+        let effort = max(commitment.effortMinutes ?? 0, 0)
+        let done = doneMinutes(owned)
+        let remaining = max(0, effort - done)
+        let deadline = commitment.mustBeDoneBy
+        let planned: Int
+        if deadline > now {
+            let seconds = owned.filter { $0.state == .planned }.reduce(0.0) { total, session in
+                let start = max(session.start, now), end = min(session.end, deadline)
+                return total + max(0, end.timeIntervalSince(start))
+            }
+            planned = Int((seconds / 60).rounded(.down))
+        } else {
+            planned = 0
+        }
+        return CommitmentPace(
+            effortMinutes: effort,
+            hasEffort: effort > 0,
+            doneMinutes: done,
+            remainingMinutes: remaining,
+            plannedMinutes: planned,
+            shortByMinutes: max(0, remaining - planned),
+            extraPlannedMinutes: max(0, planned - remaining),
+            percentDone: effort > 0 ? min(1, Double(done) / Double(effort)) : nil,
+            isPastDue: deadline <= now,
+            missedSessionCount: owned.filter { $0.state == .missed }.count
+        )
+    }
+
+    /// Completed time, counted once: a session also recorded under another key, or two sessions
+    /// covering the same minutes, never add up twice.
+    static func doneMinutes(_ sessions: [PlanSession]) -> Int {
+        var seen: Set<String> = []
+        var intervals: [DateInterval] = []
+        for session in sessions.filter({ $0.state == .done }).sorted(by: { $0.id < $1.id }) {
+            guard seen.isDisjoint(with: session.dedupeKeys) else { continue }
+            seen.formUnion(session.dedupeKeys)
+            if session.minutes > 0 { intervals.append(session.interval) }
+        }
+        var total: TimeInterval = 0
+        var current: DateInterval?
+        for interval in intervals.sorted(by: { $0.start < $1.start }) {
+            guard let last = current, interval.start <= last.end else {
+                if let last = current { total += last.duration }
+                current = interval
+                continue
+            }
+            current = DateInterval(start: last.start, end: max(last.end, interval.end))
+        }
+        if let last = current { total += last.duration }
+        return Int((total / 60).rounded())
+    }
+}
+
+// MARK: Capacity
+
+enum PlanCapacity {
+    static let fallbackMinutes = FocusPlanner.fallbackMinutes
+
+    /// How much focus fits in a usual day, from recorded history.
+    static func usualMinutesPerDay(_ history: FocusHistory) -> Int {
+        history.usualMinutes ?? fallbackMinutes
+    }
+}
+
+// MARK: Re-spread
+
+/// A new session the re-spread adds. Written as a Plan Today session.
+struct RespreadSession: Equatable {
+    var taskID: String
+    var title: String
+    var start: Date
+    var minutes: Int
+    var end: Date { start.addingTimeInterval(TimeInterval(minutes * 60)) }
+}
+
+struct RespreadPlan: Equatable {
+    /// Missed sessions that become records only.
+    var moved: [PlanSession] = []
+    var added: [RespreadSession] = []
+    /// Time that found no free slot before the must-be-done-by date.
+    var unplacedMinutes = 0
+
+    var isEmpty: Bool { moved.isEmpty && added.isEmpty }
+}
+
+enum RespreadRules {
+    static let maximumSessionMinutes = 60
+    static let minimumSessionMinutes = 15
+
+    /// Marks the commitment's missed sessions as moved, keeps every planned session, and adds
+    /// catch-up sessions until the commitment is on pace again. Each new session goes on the
+    /// least-loaded day from today through the must-be-done-by date, in a free time found the same
+    /// way Later finds one (`busy` and `hours` come from Smart Later).
+    static func plan(
+        for commitment: Commitment,
+        sessions: [PlanSession],
+        busy: [LaterBusyTime],
+        hours: [DateInterval],
+        now: Date,
+        calendar: Calendar = .autoupdatingCurrent
+    ) -> RespreadPlan {
+        let owned = sessions.filter(commitment.owns)
+        var result = RespreadPlan()
+        result.moved = owned.filter { $0.state == .missed }
+        let pace = CommitmentPace.make(for: commitment, sessions: sessions, now: now)
+        var needed = pace.shortByMinutes
+        let deadline = commitment.mustBeDoneBy
+        guard needed > 0, deadline > now else {
+            result.unplacedMinutes = needed
+            return result
+        }
+
+        var blocked = busy
+        for session in sessions where session.state == .planned && session.end > now {
+            blocked.append(LaterBusyTime(interval: session.interval, title: session.title))
+        }
+        var load: [Date: Int] = [:]
+        for session in sessions where session.state == .planned {
+            load[calendar.startOfDay(for: session.start), default: 0] += session.minutes
+        }
+        var days: [Date] = []
+        var day = calendar.startOfDay(for: now)
+        while day < deadline {
+            days.append(day)
+            day = calendar.date(byAdding: .day, value: 1, to: day)!
+        }
+
+        // Catch-ups name the missed sessions they replace, oldest first.
+        var missedQueue = result.moved.sorted { $0.start < $1.start }.map { ($0, $0.minutes) }
+        while needed > 0 {
+            let candidates = days.sorted { (load[$0] ?? 0, $0) < (load[$1] ?? 0, $1) }
+            guard let chosen = candidates.lazy.compactMap({ day -> (Date, DateInterval)? in
+                slot(on: day, minutes: chunk(needed), deadline: deadline, busy: blocked, hours: hours,
+                     now: now, calendar: calendar).map { (day, $0) }
+            }).first else { break }
+            let (chosenDay, interval) = chosen
+            let minutes = Int(interval.duration / 60)
+            var title = "Extra time: \(commitment.title)"
+            var taskID = commitment.taskID
+            if let first = missedQueue.first {
+                title = "Catch up: \(first.0.title)"
+                taskID = first.0.planID == nil ? first.0.taskID : (commitment.taskID ?? first.0.taskID)
+                var remaining = minutes
+                while remaining > 0, !missedQueue.isEmpty {
+                    let used = min(remaining, missedQueue[0].1)
+                    missedQueue[0].1 -= used
+                    remaining -= used
+                    if missedQueue[0].1 <= 0 { missedQueue.removeFirst() }
+                }
+            }
+            guard let taskID else { break }
+            result.added.append(RespreadSession(taskID: taskID, title: title, start: interval.start, minutes: minutes))
+            blocked.append(LaterBusyTime(interval: interval, title: title))
+            load[chosenDay, default: 0] += minutes
+            needed -= minutes
+        }
+        result.unplacedMinutes = max(needed, 0)
+        return result
+    }
+
+    /// Up to an hour, in quarter hours.
+    private static func chunk(_ needed: Int) -> Int {
+        let rounded = (max(needed, minimumSessionMinutes) + 14) / 15 * 15
+        return min(rounded, maximumSessionMinutes)
+    }
+
+    private static func slot(
+        on day: Date, minutes: Int, deadline: Date, busy: [LaterBusyTime], hours: [DateInterval],
+        now: Date, calendar: Calendar
+    ) -> DateInterval? {
+        let dayEnd = calendar.date(byAdding: .day, value: 1, to: day)!
+        let dayHours = hours.compactMap { hour -> DateInterval? in
+            let start = max(hour.start, day), end = min(hour.end, dayEnd)
+            return end > start ? DateInterval(start: start, end: end) : nil
+        }
+        guard !dayHours.isEmpty else { return nil }
+        let found = SmartLaterRules.suggestions(minutes: minutes, now: now, limit: min(dayEnd, deadline),
+                                                busy: busy, hours: dayHours)
+        guard let first = found.slots.first,
+              first.duration >= TimeInterval(minimumSessionMinutes * 60) else { return nil }
+        return first
+    }
+}

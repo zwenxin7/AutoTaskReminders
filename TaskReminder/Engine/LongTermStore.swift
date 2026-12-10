@@ -127,7 +127,9 @@ final class LongTermStore: ObservableObject {
             lastValidProgressAt: existing?.value(forKey: "lastValidProgressAt") as? Date,
             waitingSince: existing?.value(forKey: "waitingSince") as? Date ?? now,
             createdAt: existing?.value(forKey: "createdAt") as? Date ?? now,
-            updatedAt: now
+            updatedAt: now,
+            // The draft has no effort field; an edit of the plan keeps the stored estimate.
+            effortMinutes: existing.flatMap(Self.storedEffortMinutes)
         )
         let entity: NSManagedObject
         if let existing {
@@ -158,6 +160,30 @@ final class LongTermStore: ObservableObject {
         entity.setValue(value.createdAt, forKey: "createdAt")
         entity.setValue(value.updatedAt, forKey: "updatedAt")
         return value
+    }
+
+    static func storedEffortMinutes(_ entity: NSManagedObject) -> Int? {
+        guard entity.entity.attributesByName["effortMinutes"] != nil else { return nil }
+        return (entity.value(forKey: "effortMinutes") as? NSNumber)?.intValue
+    }
+
+    /// Sets or clears a commitment's own effort estimate. Returns false when the plan is missing
+    /// or the store predates the field. Nothing is written to Reminders.
+    @discardableResult
+    func setPlanEffort(planID: UUID, minutes: Int?, now: Date = Date()) -> Bool {
+        do {
+            guard let entity = try findEntity("LongTermPlanEntity", id: planID),
+                  entity.entity.attributesByName["effortMinutes"] != nil else { return false }
+            entity.setValue(minutes.map { NSNumber(value: max($0, 0)) }, forKey: "effortMinutes")
+            entity.setValue(now, forKey: "updatedAt")
+            try coreDataStack.saveContextThrowing()
+            try reload()
+            return true
+        } catch {
+            context.rollback()
+            calendarError = error.localizedDescription
+            return false
+        }
     }
 
     func didCommitStagedChanges() {
@@ -733,7 +759,8 @@ final class LongTermStore: ObservableObject {
             lastValidProgressAt: entity.value(forKey: "lastValidProgressAt") as? Date,
             waitingSince: entity.value(forKey: "waitingSince") as? Date ?? Date(),
             createdAt: entity.value(forKey: "createdAt") as? Date ?? Date(),
-            updatedAt: entity.value(forKey: "updatedAt") as? Date ?? Date()
+            updatedAt: entity.value(forKey: "updatedAt") as? Date ?? Date(),
+            effortMinutes: Self.storedEffortMinutes(entity)
         )
     }
 

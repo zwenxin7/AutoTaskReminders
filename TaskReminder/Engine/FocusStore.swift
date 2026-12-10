@@ -367,7 +367,7 @@ extension FocusSession {
         case .pending: status = .live
         case .started: status = .started
         case .completed: status = .done
-        case .needsReplan: status = .unfinished
+        case .needsReplan, .moved: status = .unfinished
         }
         self.init(id: block.id, taskID: block.taskID, title: block.title, start: block.startDate, end: block.endDate,
                   status: status, snoozedUntil: block.snoozedUntil,
@@ -382,7 +382,7 @@ extension FocusSession {
         case .planned: status = .live
         case .started: status = .started
         case .valid, .completed: status = .done
-        case .missed, .needsReplan: status = .unfinished
+        case .missed, .needsReplan, .moved: status = .unfinished
         }
         self.init(id: anchor.id.uuidString, taskID: anchor.reminderID, title: anchor.title,
                   start: anchor.startDate, end: anchor.endDate, status: status, anchorID: anchor.id)
