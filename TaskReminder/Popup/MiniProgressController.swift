@@ -553,8 +553,16 @@ class MiniProgressController: NSObject, ObservableObject {
         return true
     }
 
+    /// Today's planned sessions come first, then the usual ranking.
     func nextFocusTasks(excluding id: String, at now: Date = Date()) -> [TaskItem] {
-        TaskRanker.shared.focusCandidates(taskSnapshot(), excluding: Set(miniItems.keys).union([id]), at: now)
+        let excluded = Set(miniItems.keys).union([id])
+        let tasks = taskSnapshot()
+        let ranked = TaskRanker.shared.focusCandidates(tasks, excluding: excluded, at: now)
+        let planned = MomentumRules.todaysPlanned(
+            PlanSessionReader.sessions(blocks: DailyPlanManager.shared.plannedCalendarBlocks, anchors: [], now: now),
+            now: now, calendar: .autoupdatingCurrent)
+        let open = TaskHierarchyRules.grouped(tasks).flatMap { [$0] + $0.steps }.filter { !$0.isCompleted }
+        return MomentumRules.orderedNextTasks(ranked, planned: planned, open: open, excluding: excluded)
     }
 
     /// Save the old session first, and keep its window/draft available if either save or start fails.

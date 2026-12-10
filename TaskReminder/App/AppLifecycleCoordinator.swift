@@ -202,9 +202,11 @@ struct AppLifecycleDependencies {
             },
             startTaskScheduler: {
                 TaskScheduler.shared.start()
+                MomentumCoordinator.shared.start()
             },
             stopTaskScheduler: {
                 TaskScheduler.shared.stop()
+                MomentumCoordinator.shared.stop()
             },
             startReminderAutoSync: {
                 ReminderSyncEngine.shared.startAutoSync()

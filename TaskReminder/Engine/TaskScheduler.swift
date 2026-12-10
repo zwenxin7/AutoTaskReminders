@@ -703,8 +703,13 @@ class TaskScheduler: ObservableObject {
         if closeMiniProgress {
             MiniProgressController.shared.closeWindow(id: task.id)
         }
+        MomentumCoordinator.shared.didFinish(taskID: task.id)
         if !showedAchievement && task.hierarchy?.parentID == nil {
-            AlertWindowController.shared.showCelebration(after: 0.25, reminderListIdentifier: task.reminderListIdentifier)
+            let next = MomentumCoordinator.shared.nextUp(excluding: [task.id, familyID]).map { next in
+                CelebrationNextUp(title: next.title, detail: next.detail) { MomentumCoordinator.shared.start(next) }
+            }
+            AlertWindowController.shared.showCelebration(after: 0.25, reminderListIdentifier: task.reminderListIdentifier,
+                                                         nextUp: next)
         }
         return true
     }

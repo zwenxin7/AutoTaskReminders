@@ -295,7 +295,8 @@ final class TaskHierarchyIntegrationTests: XCTestCase {
         let suite = "SubtaskPlan-" + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        let now = Date()
+        // Midday, so the session 15–30 minutes ahead never crosses midnight.
+        let now = Calendar.autoupdatingCurrent.date(bySettingHour: 12, minute: 7, second: 0, of: Date())!
         let manager = DailyPlanManager(defaults: defaults, nowProvider: { now })
         let p = UUID()
         let root = TaskItem(id: "parent", hierarchy: .init(id: p))

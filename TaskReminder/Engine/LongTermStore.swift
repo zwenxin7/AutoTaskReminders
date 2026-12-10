@@ -565,6 +565,28 @@ final class LongTermStore: ObservableObject {
         }
     }
 
+    /// Deletes one focus block and its calendar event. Week commitments are left as they are.
+    @discardableResult
+    func deleteAnchor(_ anchor: LongTermAnchor) -> Bool {
+        do {
+            guard let entity = try findEntity("LongTermAnchorEntity", id: anchor.id) else { return false }
+            context.delete(entity)
+            _ = try SyncOperationStore(context: context).enqueue(
+                coalescingKey: SyncOperationKey.longTermAnchorCalendar(anchor.id),
+                targetID: anchor.id.uuidString,
+                payload: .longTermAnchorDelete(LongTermAnchorDeleteSyncPayload(
+                    anchorID: anchor.id, calendarEventID: anchor.calendarEventID, stableIdentity: anchor.stableIdentity)))
+            try coreDataStack.saveContextThrowing()
+            try reload()
+            ExternalSyncReconciler.shared.calendarOperationRecorded()
+            return true
+        } catch {
+            context.rollback()
+            calendarError = error.localizedDescription
+            return false
+        }
+    }
+
     func setExternalCalendarEvents(_ events: [CalendarEventSnapshot], error: Error? = nil) {
         externalCalendarEvents = events.filter { !$0.isOwnedSchedule && !$0.isOwnedAnchor }
         calendarError = error?.localizedDescription

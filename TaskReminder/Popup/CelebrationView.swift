@@ -6,11 +6,19 @@ enum CelebrationStyle {
     case light
 }
 
+/// The next session offered on the celebration, with one-click Start.
+struct CelebrationNextUp {
+    var title: String
+    var detail: String
+    var start: () -> Void
+}
+
 struct CelebrationView: View {
     let title: String
     let message: String
     let style: CelebrationStyle
     var reminderListIdentifier: String? = nil
+    var nextUp: CelebrationNextUp? = nil
     let onComplete: () -> Void
     @Environment(\.listTheme) private var theme
     @State private var opacity: Double = 0.0
@@ -36,6 +44,17 @@ struct CelebrationView: View {
                 Text(message)
                     .font(.system(size: 16, weight: .medium))
                     .foregroundColor(theme == nil ? .white.opacity(0.8) : .textSecondary)
+                if let nextUp {
+                    VStack(spacing: 6) {
+                        Text("Up next: \(nextUp.title)").font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                        Text(nextUp.detail).font(.system(size: 12)).monospacedDigit().opacity(0.8)
+                        Button(action: nextUp.start) { Label("Start", systemImage: "play.fill") }
+                            .buttonStyle(PillButtonStyle(size: .regular))
+                            .accessibilityLabel("Start \(nextUp.title)")
+                    }
+                    .foregroundColor(theme == nil ? .white : .textPrimary)
+                    .padding(.top, 4)
+                }
             }
             .padding(32)
             .background(theme == nil ? (style == .strong ? Color.primaryGreen : Color.primaryBlue).opacity(0.9) : .clear)
@@ -51,7 +70,8 @@ struct CelebrationView: View {
                 opacity = 1.0
                 scale = 1.0
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + (style == .strong ? 3.0 : 2.0)) {
+            // With a next session offered, stay long enough to choose it.
+            DispatchQueue.main.asyncAfter(deadline: .now() + (nextUp != nil ? 7.0 : style == .strong ? 3.0 : 2.0)) {
                 withAnimation(.easeOut(duration: 0.3)) {
                     opacity = 0.0
                 }

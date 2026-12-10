@@ -111,7 +111,7 @@ enum CommitmentProvider {
                 reminderID: task.reminderID,
                 mustBeDoneBy: due,
                 remindersDueDate: due,
-                effortMinutes: task.durationMinutes,
+                effortMinutes: preferences.efforts[task.reminderID] ?? task.durationMinutes,
                 sessionTaskIDs: sessionIDs(task, reminderID: task.reminderID),
                 completedStepMinutes: completedStepMinutes(task)
             ))
@@ -426,8 +426,23 @@ struct CommitmentPreferences: Codable, Equatable {
     var kept: Set<String> = []
     /// Names chosen in the Plan window, by Reminder ID.
     var titles: [String: String] = [:]
+    /// Effort chosen for a task that has only a Reminders due date, by Reminder ID.
+    var efforts: [String: Int] = [:]
 
     func isRemoved(_ reminderID: String) -> Bool { removed[reminderID] != nil }
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey { case removed, kept, titles, efforts }
+
+    /// Fields added later read as empty from older saves.
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        removed = try values.decodeIfPresent([String: String].self, forKey: .removed) ?? [:]
+        kept = try values.decodeIfPresent(Set<String>.self, forKey: .kept) ?? []
+        titles = try values.decodeIfPresent([String: String].self, forKey: .titles) ?? [:]
+        efforts = try values.decodeIfPresent([String: Int].self, forKey: .efforts) ?? [:]
+    }
 }
 
 /// Keeps `CommitmentPreferences` in UserDefaults.

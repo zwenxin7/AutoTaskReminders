@@ -45,10 +45,12 @@ struct PlanView: View {
     private func makeSnapshot() -> PlanSnapshot {
         let busy = PlanWeek.busyItems(scheduleEvents: store.scheduleEvents, exceptions: store.scheduleExceptions,
                                       externalEvents: model.weekEvents, weekStart: model.weekStart, calendar: calendar)
-        return PlanSnapshot.make(now: Date(), weekStart: model.weekStart, plans: store.plans, tasks: tasks,
+        var snapshot = PlanSnapshot.make(now: Date(), weekStart: model.weekStart, plans: store.plans, tasks: tasks,
                                  preferences: preferences.value, blocks: dailyPlan.plannedCalendarBlocks, anchors: store.anchors, busy: busy,
                                  runs: work.runs, capacityMinutes: PlanCapacity.usualMinutesPerDay(focus.history),
                                  calendar: calendar)
+        snapshot.nextUp = MomentumCoordinator.shared.nextUp()
+        return snapshot
     }
 
     private func actions(_ snapshot: PlanSnapshot) -> PlanActions {
@@ -61,6 +63,9 @@ struct PlanView: View {
             move: { id, day in move(snapshot.session(id: id), to: day) },
             add: { day, commitment in add(on: day, for: commitment, snapshot: snapshot) },
             markDone: markDone,
+            startNext: { next in
+                if !MomentumCoordinator.shared.start(next) { model.fail("This task couldn't be started. Try again.") }
+            },
             delete: delete,
             undoToast: { toast in
                 model.toast = nil
@@ -104,20 +109,9 @@ struct PlanView: View {
     }
 
     private func setEffort(_ commitment: Commitment, _ minutes: Int) {
-        if let planID = commitment.planID {
-            let old = store.plans.first { $0.id == planID }?.effortMinutes
-            guard store.setPlanEffort(planID: planID, minutes: minutes) else { return model.fail(store.calendarError ?? "The effort couldn't be saved.") }
-            done("Effort set to \(PlanText.duration(minutes))") {
-                store.setPlanEffort(planID: planID, minutes: old) ? nil : "The previous effort couldn't be restored."
-            }
-        } else {
-            guard let task = tasks.first(where: { $0.id == commitment.taskID }),
-                  let plan = store.saveTargetPlan(for: task, by: commitment.mustBeDoneBy, effortMinutes: minutes) else {
-                return model.fail(store.calendarError ?? "The effort couldn't be saved.")
-            }
-            done("Effort set to \(PlanText.duration(minutes))") {
-                store.deletePlanWithoutAnchors(id: plan.id) ? nil : "The previous effort couldn't be restored."
-            }
+        switch planner.setEffort(commitment, minutes: minutes) {
+        case .success(let undo): done("Effort set to \(PlanText.duration(minutes))", undo: undo)
+        case .failure(let error): model.fail(error.message)
         }
     }
 
@@ -238,9 +232,19 @@ struct PlanView: View {
     }
 
     private func delete(_ session: PlanSession) {
-        guard case .block(let id) = session.source, let block = dailyPlan.scheduledBlock(id: id) else { return }
-        if let error = later.remove(block) { return model.fail(error) }
-        model.selectedSessionID = nil
-        done("Session removed") { later.restore(block) }
+        switch session.source {
+        case .block(let id):
+            guard let block = dailyPlan.scheduledBlock(id: id) else { return }
+            if let error = later.remove(block) { return model.fail(error) }
+            model.selectedSessionID = nil
+            done("Session removed") { later.restore(block) }
+        case .anchor(let id):
+            switch planner.deleteAnchor(id: id) {
+            case .success(let undo):
+                model.selectedSessionID = nil
+                done("Focus block removed", undo: undo)
+            case .failure(let error): model.fail(error.message)
+            }
+        }
     }
 }

@@ -181,35 +181,94 @@ final class CommitmentPlanner {
         }
     }
 
-    /// Changes the date, effort and name the Plan window uses. Saved only in TaskReminder: the
-    /// date and effort as the task's target-date plan, the name as a local title. Returns Undo.
+    /// Changes the date, effort and name the Plan window uses. Saved only in TaskReminder: a task
+    /// keeping its Reminders date keeps the effort and name as local choices; a new date (or an
+    /// item that already has a plan) is saved as its target-date plan. Returns Undo.
     func edit(_ commitment: Commitment, title: String, day: Date, effortMinutes: Int,
               tasks: [TaskItem]) -> Result<() -> String?, LaterError> {
         let rid = commitment.reminderID
         let task = tasks.first { $0.reminderID == rid || $0.id == commitment.taskID }
         let oldPlan = store.plans.first { $0.reminderID == rid }
-        let oldTitle = preferences.value.titles[rid]
-        let wasKept = preferences.value.kept.contains(rid)
+        let previous = preferences.value
+        // The task's own estimate stays the effort unless it was changed.
+        let effort: Int? = task.map { $0.durationMinutes == effortMinutes } == true ? nil : effortMinutes
+        let keepsRemindersDate = oldPlan == nil && commitment.remindersDueDate.map {
+            calendar.isDate($0, inSameDayAs: day)
+        } == true
+        func restorePreferences() {
+            preferences.update {
+                $0.titles[rid] = previous.titles[rid]
+                $0.efforts[rid] = previous.efforts[rid]
+                if !previous.kept.contains(rid) { $0.kept.remove(rid) }
+            }
+        }
+        if keepsRemindersDate {
+            preferences.setTitle(title, for: rid, taskTitle: task?.title)
+            preferences.update { $0.efforts[rid] = effort }
+            return .success({ restorePreferences(); return nil })
+        }
         // Keep an exact time when the day doesn't change.
         let date = calendar.isDate(day, inSameDayAs: commitment.mustBeDoneBy) ? commitment.mustBeDoneBy
             : DeadlineColumnRules.cutoff(for: .through(day, hasTime: false), now: day, calendar: calendar)
         let planTask = task ?? TaskItem(id: rid, title: oldPlan?.title ?? commitment.title, reminderID: rid,
                                         reminderListIdentifier: oldPlan?.taskTypeListIdentifier,
                                         reminderListName: oldPlan?.taskTypeListName)
-        // The task's own estimate stays the effort unless it was changed.
-        let effort: Int? = task.map { $0.durationMinutes == effortMinutes } == true ? nil : effortMinutes
         guard let saved = store.saveTargetPlan(for: planTask, by: date, effortMinutes: effort, now: nowProvider()) else {
             return .failure(LaterError(store.calendarError ?? "The changes couldn't be saved."))
         }
         preferences.setTitle(title, for: rid, taskTitle: task?.title ?? oldPlan?.title)
-        preferences.update { $0.kept.insert(rid) }
-        return .success({ [store, preferences] in
-            preferences.update {
-                $0.titles[rid] = oldTitle
-                if !wasKept { $0.kept.remove(rid) }
-            }
+        preferences.update {
+            $0.kept.insert(rid)
+            $0.efforts[rid] = nil
+        }
+        return .success({ [store] in
+            restorePreferences()
             if let oldPlan { return store.restorePlan(oldPlan) ? nil : "The previous date couldn't be restored." }
             return store.deletePlanWithoutAnchors(id: saved.id) ? nil : "The previous date couldn't be restored."
+        })
+    }
+
+    /// Effort for one item, stored locally. A plan keeps it on the plan; a task with only a
+    /// Reminders due date keeps it as a local choice. Returns Undo.
+    func setEffort(_ commitment: Commitment, minutes: Int) -> Result<() -> String?, LaterError> {
+        let rid = commitment.reminderID
+        if let planID = commitment.planID {
+            let old = store.plans.first { $0.id == planID }?.effortMinutes
+            guard store.setPlanEffort(planID: planID, minutes: minutes, now: nowProvider()) else {
+                return .failure(LaterError(store.calendarError ?? "The effort couldn't be saved."))
+            }
+            return .success({ [store] in
+                store.setPlanEffort(planID: planID, minutes: old) ? nil : "The previous effort couldn't be restored."
+            })
+        }
+        let old = preferences.value.efforts[rid]
+        preferences.update { $0.efforts[rid] = minutes }
+        return .success({ [preferences] in
+            preferences.update { $0.efforts[rid] = old }
+            return nil
+        })
+    }
+
+    /// Removes a long-term focus block, including its calendar event. Returns Undo, which puts the
+    /// block back as it was.
+    func deleteAnchor(id: UUID) -> Result<() -> String?, LaterError> {
+        guard let anchor = store.anchors.first(where: { $0.id == id }) else {
+            return .failure(LaterError("This focus block changed. Select it again."))
+        }
+        guard ![.started, .valid, .completed].contains(anchor.state) else {
+            return .failure(LaterError("Finished or running focus blocks stay as a record."))
+        }
+        guard store.deleteAnchor(anchor) else {
+            return .failure(LaterError(store.calendarError ?? "The focus block couldn't be removed."))
+        }
+        return .success({ [store] in
+            // A fresh identity gets its own calendar event, so a delete still waiting to reach the
+            // calendar can't swallow the restore.
+            var restored = anchor
+            restored.id = UUID()
+            restored.stableIdentity = "taskreminder://long-term-anchor/\(restored.id.uuidString)"
+            restored.calendarEventID = nil
+            return store.saveAnchor(restored) ? nil : (store.calendarError ?? "The focus block couldn't be put back.")
         })
     }
 }

@@ -697,4 +697,60 @@ final class CommitmentEditRemoveTests: XCTestCase {
         XCTAssertEqual(f.store.plans.first?.effortMinutes, 45)
         XCTAssertEqual(f.store.plans.first?.horizonDate, existing.horizonDate)
     }
+
+    func testEffortOnADueDateTaskStaysLocalWithoutAPlan() async throws {
+        let f = try await fixture()
+        defer { f.defaults.removePersistentDomain(forName: f.suite) }
+        let task = TaskItem(id: "essay", title: "Essay", reminderID: "essay",
+                            dueDate: f.now.addingTimeInterval(3 * 86_400), durationMinutes: 120)
+        let commitment = try XCTUnwrap(f.planner.commitments(tasks: [task]).first)
+        let undo = try f.planner.setEffort(commitment, minutes: 200).get()
+        XCTAssertTrue(f.store.plans.isEmpty)
+        XCTAssertEqual(f.planner.commitments(tasks: [task]).first?.effortMinutes, 200)
+        XCTAssertNil(undo())
+        XCTAssertEqual(f.planner.commitments(tasks: [task]).first?.effortMinutes, 120)
+
+        // Editing only the name and effort keeps the Reminders date and makes no plan.
+        let editUndo = try f.planner.edit(commitment, title: "Essay v2", day: task.dueDate!, effortMinutes: 90,
+                                          tasks: [task]).get()
+        XCTAssertTrue(f.store.plans.isEmpty)
+        let edited = try XCTUnwrap(f.planner.commitments(tasks: [task]).first)
+        XCTAssertEqual(edited.title, "Essay v2")
+        XCTAssertEqual(edited.effortMinutes, 90)
+        XCTAssertNil(edited.planID)
+        XCTAssertNil(editUndo())
+        XCTAssertEqual(f.planner.commitments(tasks: [task]).first?.title, "Essay")
+    }
+
+    func testDeletingAFocusBlockQueuesItsCalendarDeleteAndUndoRestoresIt() async throws {
+        let f = try await fixture()
+        defer { f.defaults.removePersistentDomain(forName: f.suite) }
+        let start = f.now.addingTimeInterval(86_400)
+        let anchor = LongTermAnchor(planID: UUID(), weekCommitmentID: UUID(), reminderID: "essay", title: "Essay",
+                                    startDate: start, endDate: start.addingTimeInterval(3600), calendarEventID: "event-1")
+        XCTAssertTrue(f.store.saveAnchor(anchor, projectToCalendar: false))
+        let undo = try f.planner.deleteAnchor(id: anchor.id).get()
+        XCTAssertTrue(f.store.anchors.isEmpty)
+        XCTAssertTrue(f.store.hasPendingCalendarIntent(coalescingKey: SyncOperationKey.longTermAnchorCalendar(anchor.id)))
+        XCTAssertNil(undo())
+        let restored = try XCTUnwrap(f.store.anchors.first)
+        XCTAssertEqual(restored.startDate, anchor.startDate)
+        XCTAssertEqual(restored.title, anchor.title)
+        XCTAssertNotEqual(restored.id, anchor.id, "A fresh identity, so the pending delete can't remove it.")
+        XCTAssertNil(restored.calendarEventID)
+
+        var done = anchor; done.id = UUID(); done.state = .valid
+        XCTAssertTrue(f.store.saveAnchor(done, projectToCalendar: false))
+        guard case .failure = f.planner.deleteAnchor(id: done.id) else { return XCTFail("Finished blocks stay.") }
+    }
+
+    func testHoursToolbarWeekMovesThePlanHeader() {
+        let model = PlanWindowModel(now: Date(timeIntervalSinceReferenceDate: 818_000_000), calendar: calendar)
+        let start = model.weekStart
+        model.hoursNavigation.move(1)
+        XCTAssertEqual(model.weekStart, calendar.date(byAdding: .day, value: 7, to: start))
+        model.moveWeek(-1)
+        XCTAssertEqual(model.weekStart, start)
+        XCTAssertTrue(calendar.isDate(model.hoursNavigation.selectedDate, inSameDayAs: start))
+    }
 }

@@ -12,6 +12,7 @@ struct PlanActions {
     var move: (String, Date) -> Void = { _, _ in }
     var add: (Date, Commitment) -> Void = { _, _ in }
     var markDone: (PlanSession) -> Void = { _ in }
+    var startNext: (NextUp) -> Void = { _ in }
     var delete: (PlanSession) -> Void = { _ in }
     var undoToast: (PlanToast) -> Void = { _ in }
 }
@@ -55,6 +56,7 @@ struct PlanContentView<Hours: View>: View {
                 ScrollView(.vertical) {
                     VStack(spacing: 14) {
                         rail
+                        if isThisWeek, let next = snapshot.nextUp { upNext(next) }
                         spread
                         if let session = snapshot.session(id: model.selectedSessionID) { drawer(session) }
                         footer
@@ -184,7 +186,7 @@ struct PlanContentView<Hours: View>: View {
                 Button("Delete") { actions.delete(session) }
                     .buttonStyle(PlanPillStyle(text: Color(hex: PlanPalette.short.text), fill: Color(hex: PlanPalette.short.fill)))
                     .disabled(!canDelete(session))
-                    .help(canDelete(session) ? "Remove this session" : "Long-term focus blocks are removed in Hours")
+                    .help(canDelete(session) ? "Remove this session" : "Finished sessions stay as a record")
                 if let owner = snapshot.commitment(for: session) {
                     Menu("Must be done by") {
                         Button("Edit…") { actions.edit(owner) }
@@ -199,9 +201,22 @@ struct PlanContentView<Hours: View>: View {
         }
     }
 
-    private func canDelete(_ session: PlanSession) -> Bool {
-        if case .block = session.source { return session.state != .done }
-        return false
+    private func canDelete(_ session: PlanSession) -> Bool { session.state != .done }
+
+    // MARK: Up next
+
+    private func upNext(_ next: NextUp) -> some View {
+        HStack(spacing: 14) {
+            Text("Up next").font(.system(size: 11, weight: .semibold)).foregroundColor(PlanStyle.secondary)
+            Text(next.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+            Text(next.detail).font(PlanStyle.digits(12)).foregroundColor(PlanStyle.secondary)
+            Spacer()
+            Button { actions.startNext(next) } label: { Label("Start", systemImage: "play.fill") }
+                .buttonStyle(PlanPillStyle(text: .white, fill: PlanStyle.ink))
+                .accessibilityIdentifier("plan-start-next")
+        }
+        .padding(.horizontal, 18).padding(.vertical, 12)
+        .background(RoundedRectangle(cornerRadius: PlanStyle.radius, style: .continuous).fill(Color.white))
     }
 
     // MARK: Footer

@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import Combine
 
 enum PlanDisplayMode: String, CaseIterable {
     case spread = "Spread"
@@ -26,6 +27,8 @@ struct PlanSnapshot {
     var capacityMinutes: Int
     /// Items the user took off the list, by Reminder ID, with their titles. Shown under Add back.
     var removed: [(reminderID: String, title: String)] = []
+    /// What to work on next today, for the Up next strip.
+    var nextUp: NextUp? = nil
 
     static func make(now: Date, weekStart: Date, plans: [LongTermPlan], tasks: [TaskItem],
                      preferences: CommitmentPreferences = CommitmentPreferences(),
@@ -63,12 +66,19 @@ final class PlanWindowModel: ObservableObject {
     @Published var isWorking = false
     let hoursNavigation: CalendarNavigation
     let calendar: Calendar
+    private var weekSync: AnyCancellable?
 
     init(now: Date = Date(), calendar: Calendar = .autoupdatingCurrent) {
         self.calendar = calendar
         weekStart = LongTermPlanningRules.mondayStart(for: now, calendar: calendar)
         hoursNavigation = CalendarNavigation(date: now, mode: .week, calendar: calendar)
         hoursNavigation.showsTasks = false
+        // Moving weeks in the Hours toolbar moves the Plan header too.
+        weekSync = hoursNavigation.$selectedDate.dropFirst().sink { [weak self] date in
+            guard let self else { return }
+            let monday = LongTermPlanningRules.mondayStart(for: date, calendar: self.calendar)
+            if monday != self.weekStart { self.weekStart = monday }
+        }
     }
 
     func show(weekOf date: Date) {

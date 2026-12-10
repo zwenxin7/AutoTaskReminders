@@ -145,6 +145,20 @@ class AlertWindowController: NSObject, NSWindowDelegate {
         showPanel(id: id, view: view, size: NSSize(width: 500, height: 290))
     }
 
+    /// Suggests the next session. Start, snooze and dismiss each close the card.
+    @MainActor
+    func showMomentumNudge(id: String, message: String, next: NextUp, canSnooze: Bool,
+                           onStart: @escaping () -> Void, onSnooze: @escaping () -> Void,
+                           onDismiss: @escaping () -> Void) {
+        guard activeWindows[id] == nil else { return }
+        let view = MomentumNudgeView(
+            message: message, next: next, canSnooze: canSnooze,
+            onStart: { [weak self] in self?.closePopup(for: id); onStart() },
+            onSnooze: { [weak self] in self?.closePopup(for: id); onSnooze() },
+            onDismiss: { [weak self] in self?.closePopup(for: id); onDismiss() })
+        showPanel(id: id, view: view, size: NSSize(width: 340, height: 170), tracksContentSize: true)
+    }
+
     func showLongTermWeeklyReview(
         taskCount: Int,
         onReview: @escaping () -> Void,
@@ -236,17 +250,18 @@ class AlertWindowController: NSObject, NSWindowDelegate {
         title: String = "Task Complete!",
         message: String = "Great job!",
         style: CelebrationStyle = .strong,
-        reminderListIdentifier: String? = nil
+        reminderListIdentifier: String? = nil,
+        nextUp: CelebrationNextUp? = nil
     ) {
         guard SettingsManager.shared.settings.celebrationEnabled else { return }
         guard delay > 0 else {
             presentCelebration(title: title, message: message, style: style,
-                               reminderListIdentifier: reminderListIdentifier)
+                               reminderListIdentifier: reminderListIdentifier, nextUp: nextUp)
             return
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             self?.presentCelebration(title: title, message: message, style: style,
-                                     reminderListIdentifier: reminderListIdentifier)
+                                     reminderListIdentifier: reminderListIdentifier, nextUp: nextUp)
         }
     }
 
@@ -254,7 +269,8 @@ class AlertWindowController: NSObject, NSWindowDelegate {
         title: String,
         message: String,
         style: CelebrationStyle,
-        reminderListIdentifier: String?
+        reminderListIdentifier: String?,
+        nextUp: CelebrationNextUp? = nil
     ) {
         let id = "celebration"
         if activeWindows[id] != nil { activeWindows[id]?.close(); activeWindows.removeValue(forKey: id) }
@@ -263,6 +279,12 @@ class AlertWindowController: NSObject, NSWindowDelegate {
             message: message,
             style: style,
             reminderListIdentifier: reminderListIdentifier,
+            nextUp: nextUp.map { next in
+                CelebrationNextUp(title: next.title, detail: next.detail) { [weak self] in
+                    self?.closePopup(for: id)
+                    next.start()
+                }
+            },
             onComplete: { [weak self] in
             self?.closePopup(for: id)
         })
