@@ -146,7 +146,7 @@ final class CommitmentPlanner {
     func remove(_ commitment: Commitment, deletingPlannedSessions: Bool = false,
                 tasks: [TaskItem]) -> () -> String? {
         let rid = commitment.reminderID
-        let wasKept = preferences.value.kept.contains(rid)
+        let wasKept = preferences.value.marked.contains(rid)
         preferences.remove(reminderID: rid, title: commitment.title)
         var removedBlocks: [DailyPlanBlock] = []
         if deletingPlannedSessions {
@@ -161,7 +161,7 @@ final class CommitmentPlanner {
         return { [plan, preferences] in
             preferences.update {
                 $0.removed[rid] = nil
-                if !wasKept { $0.kept.remove(rid) }
+                if !wasKept { $0.marked.remove(rid) }
             }
             let failed = removedBlocks.filter { plan.restoreCalendarBlock($0) != nil }
             return failed.isEmpty ? nil : "\(failed.count) session\(failed.count == 1 ? "" : "s") couldn't be put back."
@@ -175,7 +175,7 @@ final class CommitmentPlanner {
         return { [preferences] in
             preferences.update {
                 $0.removed[reminderID] = previous.removed[reminderID]
-                if !previous.kept.contains(reminderID) { $0.kept.remove(reminderID) }
+                if !previous.marked.contains(reminderID) { $0.marked.remove(reminderID) }
             }
             return nil
         }
@@ -199,12 +199,17 @@ final class CommitmentPlanner {
             preferences.update {
                 $0.titles[rid] = previous.titles[rid]
                 $0.efforts[rid] = previous.efforts[rid]
-                if !previous.kept.contains(rid) { $0.kept.remove(rid) }
+                $0.removed[rid] = previous.removed[rid]
+                if !previous.marked.contains(rid) { $0.marked.remove(rid) }
             }
         }
         if keepsRemindersDate {
             preferences.setTitle(title, for: rid, taskTitle: task?.title)
-            preferences.update { $0.efforts[rid] = effort }
+            preferences.update {
+                $0.efforts[rid] = effort
+                $0.marked.insert(rid)
+                $0.removed[rid] = nil
+            }
             return .success({ restorePreferences(); return nil })
         }
         // Keep an exact time when the day doesn't change.
@@ -218,8 +223,9 @@ final class CommitmentPlanner {
         }
         preferences.setTitle(title, for: rid, taskTitle: task?.title ?? oldPlan?.title)
         preferences.update {
-            $0.kept.insert(rid)
+            $0.marked.insert(rid)
             $0.efforts[rid] = nil
+            $0.removed[rid] = nil
         }
         return .success({ [store] in
             restorePreferences()
@@ -242,9 +248,16 @@ final class CommitmentPlanner {
             })
         }
         let old = preferences.value.efforts[rid]
-        preferences.update { $0.efforts[rid] = minutes }
+        let wasMarked = preferences.value.marked.contains(rid)
+        preferences.update {
+            $0.efforts[rid] = minutes
+            $0.marked.insert(rid)
+        }
         return .success({ [preferences] in
-            preferences.update { $0.efforts[rid] = old }
+            preferences.update {
+                $0.efforts[rid] = old
+                if !wasMarked { $0.marked.remove(rid) }
+            }
             return nil
         })
     }
@@ -270,5 +283,110 @@ final class CommitmentPlanner {
             restored.calendarEventID = nil
             return store.saveAnchor(restored) ? nil : (store.calendarError ?? "The focus block couldn't be put back.")
         })
+    }
+
+    // MARK: Runway
+
+    /// Removes a commitment's planned sessions on one day: Plan Today sessions and long-term
+    /// focus blocks. Running or finished ones stay. Returns Undo.
+    func clearPlanned(_ commitment: Commitment, on day: Date, tasks: [TaskItem]) -> Result<() -> String?, LaterError> {
+        let open = tasks.flatMap { [$0] + $0.steps }
+        let targets = sessions.filter {
+            commitment.owns($0) && $0.state == .planned && calendar.isDate($0.start, inSameDayAs: day)
+        }
+        guard !targets.isEmpty else { return .failure(LaterError("Nothing planned that day.")) }
+        var removedBlocks: [DailyPlanBlock] = []
+        var anchorUndos: [() -> String?] = []
+        var problems: [String] = []
+        for session in targets {
+            switch session.source {
+            case .block(let id):
+                guard let block = plan.scheduledBlock(id: id), block.state == .pending else { continue }
+                if let error = plan.editCalendarBlock(nil, replacing: block, tasks: open) { problems.append(error) }
+                else { removedBlocks.append(block) }
+            case .anchor(let id):
+                switch deleteAnchor(id: id) {
+                case .success(let undo): anchorUndos.append(undo)
+                case .failure(let error): problems.append(error.message)
+                }
+            }
+        }
+        guard !removedBlocks.isEmpty || !anchorUndos.isEmpty else {
+            return .failure(LaterError(problems.first ?? "Those sessions have started. Nothing was removed."))
+        }
+        return .success({ [plan] in
+            let failed = removedBlocks.filter { plan.restoreCalendarBlock($0) != nil }.count
+                + anchorUndos.compactMap { $0() }.count
+            return failed == 0 ? nil : "\(failed) session\(failed == 1 ? "" : "s") couldn't be put back."
+        })
+    }
+
+    /// Adds a session for the commitment in the day's first free time, found the way Later finds
+    /// one. Returns Undo.
+    func addSession(_ commitment: Commitment, on day: Date, minutes: Int, busy: [LaterBusyTime],
+                    hours: [DateInterval], tasks: [TaskItem]) -> Result<() -> String?, LaterError> {
+        let open = tasks.flatMap { [$0] + $0.steps }.filter { !$0.isCompleted }
+        guard let task = open.first(where: { $0.id == commitment.taskID }) else {
+            return .failure(LaterError("This task is no longer available."))
+        }
+        guard let slot = PlanPlacementRules.firstFreeSlot(on: day, minutes: minutes, busy: busy, hours: hours,
+                                                          now: nowProvider(), calendar: calendar) else {
+            return .failure(LaterError("No free \(PlanText.duration(minutes)) left that day."))
+        }
+        let block = DailyPlanBlock(task: task, startDate: slot.start, durationMinutes: minutes)
+        if let error = plan.editCalendarBlock(block, replacing: nil, tasks: open) { return .failure(LaterError(error)) }
+        guard let saved = plan.scheduledBlock(id: block.id) else {
+            return .failure(LaterError("The session could not be saved. Try again."))
+        }
+        return .success({ [plan] in plan.revertCalendarBlock(saved, to: nil) })
+    }
+
+    // MARK: Marking
+
+    /// What the Mark sheet starts with for a task: its Reminders due date (or a week from now) and
+    /// its own estimate.
+    func markDraft(for task: TaskItem) -> Commitment {
+        let due = DeadlineColumnRules.deadline(for: task, calendar: calendar)
+        let fallback = DeadlineColumnRules.cutoff(
+            for: .through(calendar.date(byAdding: .day, value: 7, to: nowProvider())!, hasTime: false),
+            now: nowProvider(), calendar: calendar)
+        return Commitment(id: "task:\(task.id)", source: .dueDate,
+                          title: preferences.value.titles[task.reminderID] ?? task.title, taskID: task.id,
+                          reminderID: task.reminderID, mustBeDoneBy: due ?? fallback, remindersDueDate: due,
+                          effortMinutes: task.durationMinutes, sessionTaskIDs: [task.id, task.reminderID])
+    }
+
+    /// Puts a task on the must-be-done-by list. Saved only in TaskReminder. Returns Undo.
+    func mark(_ task: TaskItem, title: String, day: Date, effortMinutes: Int,
+              tasks: [TaskItem]) -> Result<() -> String?, LaterError> {
+        edit(markDraft(for: task), title: title, day: day, effortMinutes: effortMinutes,
+             tasks: tasks.contains { $0.id == task.id } ? tasks : tasks + [task])
+    }
+
+    func isMarked(_ task: TaskItem) -> Bool {
+        commitments(tasks: [task]).contains { $0.reminderID == task.reminderID }
+    }
+
+    /// Takes a task off the list. A target-date plan is hidden (it can be added back); a marked
+    /// task simply stops counting. Returns Undo.
+    func unmark(_ commitment: Commitment, tasks: [TaskItem]) -> () -> String? {
+        if commitment.planID != nil { return remove(commitment, tasks: tasks) }
+        let rid = commitment.reminderID
+        let previous = preferences.value
+        preferences.update {
+            $0.marked.remove(rid)
+            if let taskID = commitment.taskID { $0.marked.remove(taskID) }
+        }
+        return { [preferences] in
+            preferences.update { $0.marked = $0.marked.union(previous.marked.intersection([rid, commitment.taskID ?? rid])) }
+            return nil
+        }
+    }
+
+    /// Converts older lists once: items the user touched stay, due-date-only ones drop off.
+    func migrateToMarkedOnly() {
+        guard preferences.value.version < 2 else { return }
+        let touched = Set(plan.plannedCalendarBlocks.filter { $0.label != nil }.map(\.taskID))
+        preferences.migrateToMarkedOnly(touched: touched)
     }
 }

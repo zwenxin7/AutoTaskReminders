@@ -13,6 +13,8 @@ struct PlanActions {
     var add: (Date, Commitment) -> Void = { _, _ in }
     var markDone: (PlanSession) -> Void = { _ in }
     var startNext: (NextUp) -> Void = { _ in }
+    /// A runway cell was clicked: add, clear or re-spread, by the cell's kind.
+    var runwayTap: (RunwayRow, RunwayCell) -> Void = { _, _ in }
     var delete: (PlanSession) -> Void = { _ in }
     var undoToast: (PlanToast) -> Void = { _ in }
 }
@@ -57,6 +59,8 @@ struct PlanContentView<Hours: View>: View {
                 ScrollView(.vertical) {
                     VStack(spacing: 14) {
                         rail
+                        runway
+                        modeSwitch
                         if isThisWeek, let next = snapshot.nextUp { upNext(next) }
                         spread
                         if let session = snapshot.session(id: model.selectedSessionID) { drawer(session) }
@@ -72,8 +76,9 @@ struct PlanContentView<Hours: View>: View {
                 // a capped height and scrolls by itself, so a long list can't squeeze the grid away.
                 GeometryReader { geometry in
                     VStack(spacing: 14) {
-                        ScrollView(.vertical) { rail }
+                        ScrollView(.vertical) { VStack(spacing: 14) { rail; runway } }
                             .frame(height: PlanLayout.hoursRailHeight(available: geometry.size.height))
+                        modeSwitch
                         hours()
                             .clipShape(RoundedRectangle(cornerRadius: PlanStyle.radius, style: .continuous))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -110,13 +115,29 @@ struct PlanContentView<Hours: View>: View {
                 Text(error).font(.system(size: 12)).foregroundColor(Color(hex: PlanPalette.short.text))
                     .lineLimit(2).frame(maxWidth: 320, alignment: .trailing)
             }
+
+        }
+        .buttonStyle(.borderless)
+    }
+
+    /// The detailed views of everything this week sit below the runway.
+    private var modeSwitch: some View {
+        HStack {
+            Text("Everything this week").font(PlanStyle.display(17))
+            Spacer()
             Picker("View", selection: $model.mode) {
                 ForEach(PlanDisplayMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented).labelsHidden().frame(width: 150)
             .accessibilityIdentifier("plan-mode")
         }
-        .buttonStyle(.borderless)
+        .padding(.horizontal, 4)
+    }
+
+    @ViewBuilder private var runway: some View {
+        if let runway = snapshot.runway {
+            PlanRunwayView(runway: runway, now: snapshot.now, calendar: calendar, onTap: actions.runwayTap)
+        }
     }
 
     private var isThisWeek: Bool { calendar.isDate(snapshot.weekStart, inSameDayAs: PlanRail.trackStart(now: snapshot.now, calendar: calendar)) }
@@ -531,5 +552,180 @@ struct PlanPillStyle: ButtonStyle {
             .background(Capsule().fill(fill))
             .opacity(configuration.isPressed ? 0.75 : 1)
             .contentShape(Capsule())
+    }
+}
+
+
+// MARK: Runway
+
+struct PlanRunwayView: View {
+    let runway: RunwayPresentation
+    let now: Date
+    let calendar: Calendar
+    let onTap: (RunwayRow, RunwayCell) -> Void
+
+    private let titleWidth: CGFloat = 190
+    private let rowHeight: CGFloat = 36
+
+    private var rows: some View {
+        VStack(spacing: 6) { ForEach(runway.rows) { row($0) } }
+    }
+
+    var body: some View {
+        PlanPanel {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("The runway: two weeks, every deadline").font(PlanStyle.display(19))
+                header
+                if runway.rows.isEmpty {
+                    Text("Nothing has a date yet. Tasks with a due date in Reminders show here.")
+                        .font(.system(size: 13)).foregroundColor(PlanStyle.secondary)
+                }
+                if runway.rows.count > RunwayPresentation.visibleRows {
+                    ScrollView(.vertical) { rows }
+                        .frame(height: CGFloat(RunwayPresentation.visibleRows) * (rowHeight + 6))
+                } else {
+                    rows
+                }
+                Divider().padding(.vertical, 2)
+                loadRow
+                legend
+            }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 4) {
+            Color.clear.frame(width: titleWidth, height: 1)
+            ForEach(runway.days, id: \.self) { day in
+                let isToday = calendar.isDate(day, inSameDayAs: now)
+                VStack(spacing: 1) {
+                    Text(day.formatted(Date.FormatStyle(timeZone: calendar.timeZone).weekday(.narrow)))
+                        .font(.system(size: 9, weight: .semibold))
+                    Text(day.formatted(Date.FormatStyle(timeZone: calendar.timeZone).day()))
+                        .font(PlanStyle.digits(12, weight: .semibold))
+                }
+                .foregroundColor(isToday ? .white : PlanStyle.ink)
+                .frame(maxWidth: .infinity).padding(.vertical, 4)
+                .background(RoundedRectangle(cornerRadius: 6).fill(isToday ? PlanStyle.ink : Color.clear))
+            }
+        }
+    }
+
+    private func row(_ row: RunwayRow) -> some View {
+        HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Circle().fill(Color(hex: row.colorHex)).frame(width: 7, height: 7)
+                    Text(row.commitment.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                }
+                Text(row.statusText).font(PlanStyle.digits(10, weight: row.isBehind ? .bold : .medium))
+                    .foregroundColor(Color(hex: row.isBehind ? PlanPalette.short.text : PlanPalette.onPace.text))
+            }
+            .padding(.leading, 6)
+            .frame(width: titleWidth, alignment: .leading)
+            // Behind pace stands out: an orange edge on the left.
+            .overlay(alignment: .leading) {
+                Capsule().fill(Color(hex: "#E8862C")).frame(width: 3).opacity(row.isBehind ? 1 : 0)
+            }
+            ForEach(row.cells) { cell in
+                PlanRunwayCellView(cell: cell, colorHex: row.colorHex) { onTap(row, cell) }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(row.commitment.title), \(row.statusText)")
+    }
+
+    private var loadRow: some View {
+        HStack(spacing: 4) {
+            Text("Load per day").font(.system(size: 11, weight: .semibold)).foregroundColor(PlanStyle.secondary)
+                .frame(width: titleWidth, alignment: .leading)
+            ForEach(runway.load) { item in
+                Text(item.minutes > 0 ? PlanText.duration(item.minutes) : "–")
+                    .font(PlanStyle.digits(10, weight: .medium))
+                    .foregroundColor(item.isOver ? Color(hex: "#C0612B") : PlanStyle.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 4)
+                    .background(RoundedRectangle(cornerRadius: 5)
+                        .fill(item.isOver ? Color(hex: PlanPalette.short.fill) : Color.clear))
+                    .accessibilityLabel("\(item.day.formatted(.dateTime.weekday(.wide).day())): \(PlanText.duration(item.minutes))")
+            }
+        }
+    }
+
+    private var legend: some View {
+        Text("Only must-be-done-by work · Solid = done · Tinted = planned · Orange dashes = missed (re-spread it) · "
+             + "⚑ = must be done by · Load goes orange above your usual \(PlanText.duration(runway.capacityMinutes))")
+            .font(.system(size: 10)).foregroundColor(PlanStyle.secondary)
+    }
+}
+
+private struct PlanRunwayCellView: View {
+    let cell: RunwayCell
+    let colorHex: String
+    let onTap: () -> Void
+
+    private var color: Color { Color(hex: colorHex) }
+    private var help: String {
+        switch cell.kind {
+        case .planned: return "Click to clear this day's planned time (Undo available)"
+        case .open: return "Click to add 30 minutes in this day's first free time"
+        case .missed: return "Missed. Click to re-spread it before the date"
+        case .done: return "Done"
+        case .closed: return cell.isAfterFlag ? "After the must-be-done-by date" : ""
+        }
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            ZStack {
+                background
+                Text(cell.text)
+                    .font(PlanStyle.digits(cell.kind == .open ? 12 : 10, weight: .semibold))
+                    .foregroundColor(foreground)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                if cell.isFlag {
+                    Text("⚑").font(.system(size: 9)).foregroundColor(PlanStyle.ink)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(2)
+                }
+            }
+            .frame(maxWidth: .infinity).frame(height: 34)
+            .overlay(alignment: .bottom) {
+                if cell.isFlag { Rectangle().fill(PlanStyle.ink).frame(height: 2.5) }
+            }
+            .opacity(cell.isAfterFlag ? 0.35 : 1)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // Done and closed days don't react, without the dimmed look of a disabled button.
+        .allowsHitTesting(cell.kind != .done && cell.kind != .closed)
+        .help(help)
+        .accessibilityLabel("\(cell.day.formatted(.dateTime.weekday(.wide).month().day())): \(cell.text.isEmpty ? "nothing" : cell.text)")
+        .accessibilityHint(help)
+    }
+
+    @ViewBuilder private var background: some View {
+        switch cell.kind {
+        case .done:
+            RoundedRectangle(cornerRadius: 6).fill(color)
+        case .planned:
+            RoundedRectangle(cornerRadius: 6).fill(color.opacity(0.16))
+        case .missed:
+            RoundedRectangle(cornerRadius: 6).fill(Color(hex: PlanPalette.short.fill).opacity(0.5))
+                .overlay(RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(Color(hex: "#E8862C"), style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])))
+        case .open:
+            RoundedRectangle(cornerRadius: 6).strokeBorder(PlanStyle.hairline)
+        case .closed:
+            RoundedRectangle(cornerRadius: 6).fill(PlanStyle.page.opacity(0.6))
+        }
+    }
+
+    private var foreground: Color {
+        switch cell.kind {
+        case .done: return .white
+        case .planned: return color
+        case .missed: return Color(hex: PlanPalette.short.text)
+        case .open, .closed: return PlanStyle.secondary
+        }
     }
 }

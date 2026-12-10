@@ -23,6 +23,7 @@ final class CommitmentStatusStore: ObservableObject {
         clock = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
+        CommitmentPlanner.shared.migrateToMarkedOnly()
         refresh()
     }
 
@@ -66,6 +67,52 @@ struct CommitmentMarker: View {
             .accessibilityLabel("Must be done by \(badge.mustBeDoneBy.formatted(date: .abbreviated, time: .omitted))"
                                 + (badge.label.map { ", \($0)" } ?? ", on pace"))
             .accessibilityHint("Opens the Plan window on this item")
+        }
+    }
+}
+
+
+/// "Mark must be done by…" and "Unmark" for a task's context menu. Marking opens the Plan window
+/// with the date and effort to confirm. Nothing is written to Reminders.
+struct CommitmentMarkMenuItems: View {
+    let task: TaskItem
+    @ObservedObject private var statuses = CommitmentStatusStore.shared
+
+    var body: some View {
+        if let badge = statuses.badge(for: task) {
+            Button("Show in Plan") { PlanWindowController.shared.showWindow(focusing: badge.commitmentID) }
+            Button("Unmark must be done by") {
+                let planner = CommitmentPlanner.shared
+                let tasks = ReminderSyncEngine.shared.topLevelTasks
+                if let commitment = planner.commitments(tasks: tasks).first(where: { $0.id == badge.commitmentID }) {
+                    _ = planner.unmark(commitment, tasks: tasks)
+                }
+            }
+        } else {
+            Button("Mark must be done by…") { PlanWindowController.shared.showWindow(marking: task) }
+        }
+    }
+}
+
+/// Context menu for task rows: Choose time (in planning lists) and marking.
+struct TaskRowContextMenu: ViewModifier {
+    let task: TaskItem
+    let onChooseTime: (() -> Void)?
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(AccessibleChooseTime(onChooseTime: onChooseTime))
+            .contextMenu {
+                if let onChooseTime { Button("Choose time…", action: onChooseTime) }
+                CommitmentMarkMenuItems(task: task)
+            }
+    }
+
+    private struct AccessibleChooseTime: ViewModifier {
+        let onChooseTime: (() -> Void)?
+        @ViewBuilder func body(content: Content) -> some View {
+            if let onChooseTime { content.accessibilityAction(named: Text("Choose time"), onChooseTime) }
+            else { content }
         }
     }
 }

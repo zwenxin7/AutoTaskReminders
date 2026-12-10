@@ -2,6 +2,13 @@ import CoreData
 import XCTest
 @testable import TaskReminder
 
+/// Tasks only count once the user marks them.
+func markedChoices(_ ids: Set<String>) -> CommitmentPreferences {
+    var value = CommitmentPreferences()
+    value.marked = ids
+    return value
+}
+
 final class CommitmentPlanningTests: XCTestCase {
     private let calendar: Calendar = {
         var value = Calendar(identifier: .gregorian)
@@ -62,7 +69,7 @@ final class CommitmentPlanningTests: XCTestCase {
 
     // MARK: Commitments
 
-    func testEveryOpenTaskWithADueDateIsACommitmentAndPlansWin() {
+    func testMarkedTasksWithADueDateAreCommitmentsAndPlansWin() {
         let plans = [targetPlan("planned", by: at(12, day: 20), effort: 300),
                      targetPlan("reviewed", by: at(12, day: 3), kind: .reviewDate),
                      targetPlan("finished", by: at(12, day: 3), state: .completed)]
@@ -75,7 +82,9 @@ final class CommitmentPlanningTests: XCTestCase {
                 var done = task("done", due: at(0, day: 2)); done.isCompleted = true; return done
             }()
         ]
-        let result = CommitmentProvider.commitments(plans: plans, tasks: tasks, now: at(9), calendar: calendar)
+        let result = CommitmentProvider.commitments(plans: plans, tasks: tasks,
+                                                    preferences: markedChoices(["reviewed", "finished", "undated", "done"]),
+                                                    now: at(9), calendar: calendar)
         XCTAssertEqual(result.map(\.id), ["task:reviewed", "task:finished", "plan:\(plans[0].id.uuidString)"])
         let planned = result[2]
         XCTAssertEqual(planned.planID, plans[0].id)
@@ -103,7 +112,8 @@ final class CommitmentPlanningTests: XCTestCase {
         let step1 = task("step1", due: at(0, day: 2), minutes: 30)
         let step2 = task("step2", minutes: 45)
         let project = task("project", due: at(0, day: 5), steps: [step1, step2])
-        let result = CommitmentProvider.commitments(plans: [], tasks: [project, step1, step2], now: at(9), calendar: calendar)
+        let result = CommitmentProvider.commitments(plans: [], tasks: [project, step1, step2],
+                                                    preferences: markedChoices(["project"]), now: at(9), calendar: calendar)
         XCTAssertEqual(result.map(\.id), ["task:project"])
         XCTAssertEqual(result[0].effortMinutes, 75)
         XCTAssertEqual(result[0].sessionTaskIDs, ["project", "step1", "step2"])
@@ -333,6 +343,7 @@ final class CommitmentPlannerStoreTests: XCTestCase {
         XCTAssertTrue(store.saveAnchor(missedAnchor, projectToCalendar: false))
 
         let planner = CommitmentPlanner(plan: plan, store: store, preferences: CommitmentPreferencesStore(defaults: defaults), nowProvider: { now }, calendar: calendar)
+        planner.preferences.update { $0.marked.insert("essay") }
         let commitment = try XCTUnwrap(planner.commitments(tasks: [task]).first)
         XCTAssertEqual(planner.sessions.filter(commitment.owns).map(\.state), [.missed, .missed])
 
@@ -373,6 +384,7 @@ final class CommitmentPlannerStoreTests: XCTestCase {
         missed.state = .needsReplan
         XCTAssertTrue(plan.applyPhonePlanChanges(replacements: [missed], deletions: []))
         let planner = CommitmentPlanner(plan: plan, store: store, preferences: CommitmentPreferencesStore(defaults: defaults), nowProvider: { now }, calendar: calendar)
+        planner.preferences.update { $0.marked.insert("essay") }
         let commitment = try XCTUnwrap(planner.commitments(tasks: [task]).first)
         let proposal = RespreadPlan(
             moved: planner.sessions.filter(commitment.owns),
@@ -485,7 +497,8 @@ final class CommitmentStepProgressTests: XCTestCase {
         let open = TaskItem(id: "s3", title: "Edit", reminderID: "s3", durationMinutes: 120)
         var project = TaskItem(id: "essay", title: "Essay", reminderID: "essay", dueDate: at(0, day: 8))
         project.steps = [done1, done2, open]
-        let commitment = CommitmentProvider.commitments(plans: [], tasks: [project, open], now: at(9), calendar: calendar)[0]
+        let commitment = CommitmentProvider.commitments(plans: [], tasks: [project, open], preferences: markedChoices(["essay"]),
+                                                        now: at(9), calendar: calendar)[0]
         XCTAssertEqual(commitment.completedStepMinutes, 120)
         XCTAssertEqual(commitment.effortMinutes, 240)
         let pace = CommitmentPace.make(for: commitment, sessions: [], now: at(9))
@@ -498,7 +511,8 @@ final class CommitmentStepProgressTests: XCTestCase {
         var finished = TaskItem(id: "s1", title: "Outline", reminderID: "s1", durationMinutes: 30); finished.isCompleted = true
         var project = TaskItem(id: "essay", title: "Essay", reminderID: "essay", dueDate: at(0, day: 8))
         project.steps = [finished, TaskItem(id: "s2", reminderID: "s2", durationMinutes: 90)]
-        let commitment = CommitmentProvider.commitments(plans: [], tasks: [project], now: at(9), calendar: calendar)[0]
+        let commitment = CommitmentProvider.commitments(plans: [], tasks: [project], preferences: markedChoices(["essay"]),
+                                                        now: at(9), calendar: calendar)[0]
         var block = DailyPlanBlock(task: project, startDate: at(6), durationMinutes: 75)
         block.state = .completed
         let sessions = PlanSessionReader.sessions(blocks: [block], anchors: [], now: at(9))
@@ -522,25 +536,40 @@ final class CommitmentListChoiceTests: XCTestCase {
         TaskItem(id: id, title: id.capitalized, reminderID: id, dueDate: due, dueDateHasTime: hasTime, durationMinutes: 60)
     }
 
-    func testPastDueTasksAreLeftOutUnlessKept() {
+    func testOnlyMarkedTasksCountWhateverTheirDueDate() {
         let tasks = [task("yesterday", due: at(0, day: 9)), task("lastweek", due: at(0, day: 2)),
                      task("today", due: at(0)), task("earlytoday", due: at(7), hasTime: true),
                      task("tomorrow", due: at(0, day: 11))]
-        let plain = CommitmentProvider.commitments(plans: [], tasks: tasks, now: at(9), calendar: calendar)
-        XCTAssertEqual(Set(plain.map(\.reminderID)), ["today", "earlytoday", "tomorrow"])
+        XCTAssertTrue(CommitmentProvider.commitments(plans: [], tasks: tasks, now: at(9), calendar: calendar).isEmpty,
+                      "A due date in Reminders alone never adds an item.")
 
-        var choices = CommitmentPreferences()
-        choices.kept = ["yesterday"]
-        let kept = CommitmentProvider.commitments(plans: [], tasks: tasks, preferences: choices, now: at(9),
-                                                  calendar: calendar)
-        XCTAssertEqual(kept.first?.reminderID, "yesterday")
-        XCTAssertFalse(kept.contains { $0.reminderID == "lastweek" })
+        let marked = CommitmentProvider.commitments(plans: [], tasks: tasks, preferences: markedChoices(["yesterday", "tomorrow"]),
+                                                    now: at(9), calendar: calendar)
+        XCTAssertEqual(marked.map(\.reminderID), ["yesterday", "tomorrow"], "A marked past-due task stays.")
 
         // A target-date plan is the user's own choice, so a past date still shows.
         let plan = LongTermPlan(reminderID: "lastweek", title: "Lastweek", horizonKind: .targetDate,
                                 horizonDate: at(12, day: 5))
         let planned = CommitmentProvider.commitments(plans: [plan], tasks: tasks, now: at(9), calendar: calendar)
-        XCTAssertTrue(planned.contains { $0.planID == plan.id })
+        XCTAssertEqual(planned.map(\.planID), [plan.id])
+    }
+
+    func testOlderListsKeepOnlyWhatTheUserTouched() throws {
+        let suite = "CommitmentListChoiceTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let old = #"{"removed":{"gone":"Gone"},"kept":["late"],"titles":{"renamed":"New name"},"efforts":{"sized":90}}"#
+        defaults.set(Data(old.utf8), forKey: CommitmentPreferencesStore.key)
+        let store = CommitmentPreferencesStore(defaults: defaults)
+        XCTAssertEqual(store.value.version, 1)
+        XCTAssertEqual(store.value.marked, ["late"])
+        store.migrateToMarkedOnly(touched: ["planned"])
+        XCTAssertEqual(store.value.marked, ["late", "renamed", "sized", "planned"])
+        XCTAssertEqual(store.value.version, 2)
+        store.update { $0.marked.remove("planned") }
+        store.migrateToMarkedOnly(touched: ["planned"])
+        XCTAssertFalse(store.value.marked.contains("planned"), "Runs once.")
+        XCTAssertEqual(CommitmentPreferencesStore(defaults: defaults).value.version, 2)
     }
 
     func testRemovedItemsStayOffEvenWhenTheirDateChanges() {
@@ -553,6 +582,7 @@ final class CommitmentListChoiceTests: XCTestCase {
             XCTAssertTrue(result.isEmpty)
         }
         choices.titles = ["deck": "Pitch deck v2"]
+        choices.marked = ["deck"]
         let renamed = CommitmentProvider.commitments(plans: [], tasks: [task("deck", due: at(0, day: 12))],
                                                      preferences: choices, now: at(9), calendar: calendar)
         XCTAssertEqual(renamed.first?.title, "Pitch deck v2")
@@ -571,7 +601,7 @@ final class CommitmentListChoiceTests: XCTestCase {
         XCTAssertTrue(store.value.titles.isEmpty)
         store.addBack(reminderID: "a")
         XCTAssertTrue(store.value.removed.isEmpty)
-        XCTAssertEqual(store.value.kept, ["a"])
+        XCTAssertEqual(store.value.marked, ["a"])
     }
 
     func testHoursModeKeepsMostOfTheWindowForTheGrid() {
@@ -618,6 +648,7 @@ final class CommitmentEditRemoveTests: XCTestCase {
     func testRemoveKeepsRemindersAndSessionsAndUndoAndAddBackWork() async throws {
         let f = try await fixture()
         defer { f.defaults.removePersistentDomain(forName: f.suite) }
+        f.planner.preferences.update { $0.marked.insert("essay") }
         let task = TaskItem(id: "essay", title: "Essay", reminderID: "essay",
                             dueDate: f.now.addingTimeInterval(5 * 86_400), durationMinutes: 240)
         let start = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: f.now.addingTimeInterval(2 * 86_400))!
@@ -646,6 +677,7 @@ final class CommitmentEditRemoveTests: XCTestCase {
     func testEditStoresDateEffortAndNameLocallyAndPaceFollows() async throws {
         let f = try await fixture()
         defer { f.defaults.removePersistentDomain(forName: f.suite) }
+        f.planner.preferences.update { $0.marked.insert("essay") }
         let due = f.now.addingTimeInterval(3 * 86_400)
         let task = TaskItem(id: "essay", title: "Essay", reminderID: "essay", dueDate: due, durationMinutes: 120)
         let original = try XCTUnwrap(f.planner.commitments(tasks: [task]).first)
@@ -701,6 +733,7 @@ final class CommitmentEditRemoveTests: XCTestCase {
     func testEffortOnADueDateTaskStaysLocalWithoutAPlan() async throws {
         let f = try await fixture()
         defer { f.defaults.removePersistentDomain(forName: f.suite) }
+        f.planner.preferences.update { $0.marked.insert("essay") }
         let task = TaskItem(id: "essay", title: "Essay", reminderID: "essay",
                             dueDate: f.now.addingTimeInterval(3 * 86_400), durationMinutes: 120)
         let commitment = try XCTUnwrap(f.planner.commitments(tasks: [task]).first)
@@ -752,5 +785,54 @@ final class CommitmentEditRemoveTests: XCTestCase {
         model.moveWeek(-1)
         XCTAssertEqual(model.weekStart, start)
         XCTAssertTrue(calendar.isDate(model.hoursNavigation.selectedDate, inSameDayAs: start))
+    }
+
+    func testMarkingPutsATaskOnTheListAndUnmarkTakesItOff() async throws {
+        let f = try await fixture()
+        defer { f.defaults.removePersistentDomain(forName: f.suite) }
+        let due = f.now.addingTimeInterval(4 * 86_400)
+        let task = TaskItem(id: "essay", title: "Essay", reminderID: "essay", dueDate: due, durationMinutes: 120)
+        let undated = TaskItem(id: "idea", title: "Idea", reminderID: "idea", durationMinutes: 45)
+        XCTAssertTrue(f.planner.commitments(tasks: [task, undated]).isEmpty)
+
+        let draft = f.planner.markDraft(for: task)
+        XCTAssertTrue(calendar.isDate(draft.mustBeDoneBy, inSameDayAs: due))
+        XCTAssertEqual(draft.effortMinutes, 120)
+        let undo = try f.planner.mark(task, title: "Essay", day: due, effortMinutes: 120, tasks: [task]).get()
+        let marked = try XCTUnwrap(f.planner.commitments(tasks: [task]).first)
+        XCTAssertNil(marked.planID, "Keeping the Reminders date needs no plan.")
+        XCTAssertTrue(f.planner.isMarked(task))
+        XCTAssertNil(undo())
+        XCTAssertTrue(f.planner.commitments(tasks: [task]).isEmpty)
+
+        // A task with no due date gets its date from the sheet, kept as a target-date plan.
+        let undatedDraft = f.planner.markDraft(for: undated)
+        XCTAssertNil(undatedDraft.remindersDueDate)
+        _ = try f.planner.mark(undated, title: "Idea", day: f.now.addingTimeInterval(6 * 86_400), effortMinutes: 45,
+                               tasks: [undated]).get()
+        XCTAssertEqual(f.planner.commitments(tasks: [undated]).first?.planID, f.store.plans.first?.id)
+
+        _ = try f.planner.mark(task, title: "Essay", day: due, effortMinutes: 120, tasks: [task]).get()
+        let commitment = try XCTUnwrap(f.planner.commitments(tasks: [task]).first)
+        let undoUnmark = f.planner.unmark(commitment, tasks: [task])
+        XCTAssertFalse(f.planner.isMarked(task))
+        XCTAssertNil(undoUnmark())
+        XCTAssertTrue(f.planner.isMarked(task))
+    }
+
+    func testMigrationKeepsTasksWithPlanWindowSessions() async throws {
+        let f = try await fixture()
+        defer { f.defaults.removePersistentDomain(forName: f.suite) }
+        let task = TaskItem(id: "essay", title: "Essay", reminderID: "essay",
+                            dueDate: f.now.addingTimeInterval(4 * 86_400), durationMinutes: 120)
+        let other = TaskItem(id: "other", title: "Other", reminderID: "other",
+                             dueDate: f.now.addingTimeInterval(4 * 86_400), durationMinutes: 60)
+        var block = DailyPlanBlock(task: task, startDate: calendar.date(bySettingHour: 12, minute: 0, second: 0,
+                                                                        of: f.now.addingTimeInterval(86_400))!,
+                                   durationMinutes: 30)
+        block.label = "Catch up: Essay"
+        XCTAssertNil(f.plan.editCalendarBlock(block, replacing: nil, tasks: [task]))
+        f.planner.migrateToMarkedOnly()
+        XCTAssertEqual(f.planner.commitments(tasks: [task, other]).map(\.reminderID), ["essay"])
     }
 }

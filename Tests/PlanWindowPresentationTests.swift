@@ -209,7 +209,7 @@ final class PlanWindowPresentationTests: XCTestCase {
         let rows = PlanRail.rows(commitments: renamed, sessions: all, now: now, calendar: calendar)
         let busy = [PlanBusyItem(title: "Standup", interval: DateInterval(start: at(10, day: 8), duration: 1800)),
                     PlanBusyItem(title: "Seminar", interval: DateInterval(start: at(13), duration: 3600))]
-        let snapshot = PlanSnapshot(
+        var snapshot = PlanSnapshot(
             now: now, weekStart: weekStart, commitments: renamed, sessions: all, nextRows: rows.next,
             laterRows: rows.later,
             columns: PlanWeek.columns(weekStart: weekStart, commitments: renamed, sessions: all, busy: busy,
@@ -217,9 +217,14 @@ final class PlanWindowPresentationTests: XCTestCase {
             doneByDay: PlanWeek.doneMinutesByDay(weekStart: weekStart, runs: [], sessions: all, now: now,
                                                  calendar: calendar),
             capacityMinutes: 120)
+        snapshot.runway = RunwayPresentation.make(start: weekStart, commitments: renamed, sessions: all,
+                                                  capacityMinutes: 120, now: now, calendar: calendar)
         let directory = ProcessInfo.processInfo.environment["PLAN_SCREENSHOT_DIR"].map(URL.init(fileURLWithPath:))
+        let suite = "PlanRender.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
         for mode in PlanDisplayMode.allCases {
-            let model = PlanWindowModel(now: now, calendar: calendar)
+            let model = PlanWindowModel(now: now, calendar: calendar, defaults: defaults)
             model.mode = mode
             if mode == .spread { model.selectedSessionID = all.first { $0.start == at(14) }?.id }
             let navigation = CalendarNavigation(date: now, mode: .week, calendar: calendar)
@@ -279,5 +284,142 @@ final class CommitmentBadgeTests: XCTestCase {
         model.focus(commitmentID: "task:essay")
         XCTAssertEqual(model.mode, .spread)
         XCTAssertEqual(model.focusedCommitmentID, "task:essay")
+    }
+}
+
+final class RunwayTests: XCTestCase {
+    private let calendar: Calendar = {
+        var value = Calendar(identifier: .gregorian)
+        value.timeZone = TimeZone(identifier: "America/New_York")!
+        return value
+    }()
+    /// Wednesday, December 9, 2026. The runway starts Monday the 7th.
+    private func at(_ hour: Int, _ minute: Int = 0, day: Int = 9) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))!
+    }
+    private func commitment(_ id: String, by date: Date, effort: Int = 240, taskID: String? = nil) -> Commitment {
+        Commitment(id: "task:\(id)", source: .dueDate, title: id.capitalized, taskID: taskID ?? id, reminderID: id,
+                   mustBeDoneBy: date, effortMinutes: effort, sessionTaskIDs: [id])
+    }
+    private func block(_ taskID: String, start: Date, minutes: Int = 60,
+                       state: DailyPlanBlock.State = .pending) -> DailyPlanBlock {
+        var value = DailyPlanBlock(task: TaskItem(id: taskID, title: taskID, reminderID: taskID), startDate: start,
+                                   durationMinutes: minutes)
+        value.state = state
+        return value
+    }
+
+    func testCellsShowDonePlannedMissedOpenAndClosedDays() {
+        let essay = commitment("essay", by: at(18, day: 12))
+        let sessions = PlanSessionReader.sessions(blocks: [
+            block("essay", start: at(9, day: 7), minutes: 120, state: .completed),
+            block("essay", start: at(10, day: 8), minutes: 30, state: .needsReplan),
+            block("essay", start: at(14), minutes: 60),
+            block("essay", start: at(15), minutes: 30),
+            block("essay", start: at(9, day: 10), minutes: 45, state: .moved),
+            block("other", start: at(9, day: 11), minutes: 90)
+        ], anchors: [], now: at(9))
+        let runway = RunwayPresentation.make(start: at(0, day: 7), commitments: [essay], sessions: sessions,
+                                             capacityMinutes: 60, now: at(9), calendar: calendar)
+        XCTAssertEqual(runway.days.count, 14)
+        let cells = runway.rows[0].cells
+        XCTAssertEqual(cells.map(\.kind), [.done, .missed, .planned, .open, .open, .open,
+                                           .closed, .closed, .closed, .closed, .closed, .closed, .closed, .closed])
+        XCTAssertEqual(cells[0].text, "✓ 2h")
+        XCTAssertEqual(cells[1].text, "30m")
+        XCTAssertEqual(cells[2].text, "1h 30m")
+        XCTAssertEqual(cells[3].text, "+", "A moved session leaves its day open.")
+        XCTAssertTrue(cells[2].isToday)
+        XCTAssertEqual(cells.filter(\.isFlag).map { calendar.component(.day, from: $0.day) }, [12])
+        XCTAssertFalse(cells[5].isAfterFlag)
+        XCTAssertTrue(cells[6].isAfterFlag)
+        XCTAssertEqual(runway.rows[0].statusText, "Short by 30m")
+        XCTAssertTrue(runway.rows[0].isBehind)
+        // Only must-be-done-by time counts toward the load; "other" isn't on the list.
+        XCTAssertEqual(runway.load.map(\.minutes).prefix(5), [120, 0, 90, 0, 0])
+        XCTAssertEqual(runway.load.map(\.isOver).prefix(3), [true, false, true])
+    }
+
+    func testRowsSortSoonestFirstAndPlansWithoutAnOpenTaskCantAdd() {
+        let late = commitment("late", by: at(9, day: 18))
+        let soon = commitment("soon", by: at(9, day: 10))
+        let orphan = Commitment(id: "plan:x", source: .plan(UUID()), title: "Orphan", taskID: nil, reminderID: "x",
+                                mustBeDoneBy: at(9, day: 15), effortMinutes: 60, sessionTaskIDs: ["x"])
+        let runway = RunwayPresentation.make(start: at(0, day: 7), commitments: [late, orphan, soon], sessions: [],
+                                             capacityMinutes: 180, now: at(9), calendar: calendar)
+        XCTAssertEqual(runway.rows.map(\.commitment.title), ["Soon", "Orphan", "Late"])
+        XCTAssertTrue(runway.rows[1].cells.allSatisfy { $0.kind == .closed })
+        XCTAssertEqual(runway.rows[2].cells.filter { $0.kind == .open }.count, 10, "Today through the 18th, inside 14 days.")
+    }
+
+    @MainActor
+    func testRunwayClicksAddThirtyMinutesAndClearADayWithUndo() async throws {
+        let suite = "RunwayTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let now = at(9)
+        let plan = DailyPlanManager(defaults: defaults, nowProvider: { now }, calendar: calendar)
+        let stack = CoreDataStack(configuration: .inMemory())
+        try await stack.prepare()
+        let store = LongTermStore(coreDataStack: stack)
+        let planner = CommitmentPlanner(plan: plan, store: store, preferences: CommitmentPreferencesStore(defaults: defaults),
+                                        nowProvider: { now }, calendar: calendar)
+        let task = TaskItem(id: "essay", title: "Essay", reminderID: "essay", dueDate: at(0, day: 12), durationMinutes: 240)
+        let essay = commitment("essay", by: at(18, day: 12))
+        let hours = (9...12).map { DateInterval(start: at(8, day: $0), end: at(22, day: $0)) }
+        let busy = [LaterBusyTime(interval: DateInterval(start: at(8, day: 10), end: at(11, day: 10)), title: "Class")]
+
+        let undoAdd = try planner.addSession(essay, on: at(0, day: 10), minutes: 30, busy: busy, hours: hours,
+                                             tasks: [task]).get()
+        let added = try XCTUnwrap(plan.plannedCalendarBlocks.first)
+        XCTAssertEqual(added.startDate, at(11, 15, day: 10), "First free time after the class and its buffer.")
+        XCTAssertEqual(added.durationMinutes, 30)
+        XCTAssertNil(undoAdd())
+        XCTAssertTrue(plan.plannedCalendarBlocks.isEmpty)
+
+        _ = try planner.addSession(essay, on: at(0, day: 11), minutes: 30, busy: [], hours: hours, tasks: [task]).get()
+        _ = try planner.addSession(essay, on: at(0, day: 11), minutes: 30, busy: [], hours: hours, tasks: [task]).get()
+        XCTAssertEqual(plan.plannedCalendarBlocks.count, 2)
+        let undoClear = try planner.clearPlanned(essay, on: at(0, day: 11), tasks: [task]).get()
+        XCTAssertTrue(plan.plannedCalendarBlocks.isEmpty)
+        XCTAssertNil(undoClear())
+        XCTAssertEqual(plan.plannedCalendarBlocks.count, 2)
+        guard case .failure = planner.clearPlanned(essay, on: at(0, day: 12), tasks: [task]) else {
+            return XCTFail("Nothing planned that day.")
+        }
+    }
+
+    /// Renders the runway with sample data. With PLAN_SCREENSHOT_DIR set, also saves a PNG.
+    @MainActor
+    func testRunwayRenders() throws {
+        let now = at(9)
+        let commitments = [commitment("essay draft", by: at(18, day: 11), effort: 360),
+                           commitment("pitch deck", by: at(12, day: 14), effort: 180),
+                           commitment("tax forms", by: at(17, day: 18), effort: 120)]
+        let sessions = PlanSessionReader.sessions(blocks: [
+            block("essay draft", start: at(9, day: 7), minutes: 60, state: .completed),
+            block("essay draft", start: at(10, day: 8), minutes: 90, state: .completed),
+            block("pitch deck", start: at(14, day: 8), minutes: 60, state: .needsReplan),
+            block("essay draft", start: at(14), minutes: 60),
+            block("pitch deck", start: at(16), minutes: 45),
+            block("essay draft", start: at(10, day: 10), minutes: 60),
+            block("pitch deck", start: at(13, day: 12), minutes: 60),
+            block("tax forms", start: at(10, day: 15), minutes: 60)
+        ], anchors: [], now: now)
+        let runway = RunwayPresentation.make(start: at(0, day: 7), commitments: commitments, sessions: sessions,
+                                             capacityMinutes: 120, now: now, calendar: calendar)
+        let view = PlanRunwayView(runway: runway, now: now, calendar: calendar, onTap: { _, _ in })
+            .padding(22).background(Color(hex: PlanPalette.page))
+            .environment(\.colorScheme, .light).environment(\.timeZone, calendar.timeZone)
+            .frame(width: 1280, height: 360)
+        let hosting = NSHostingView(rootView: view)
+        hosting.frame = NSRect(x: 0, y: 0, width: 1280, height: 360)
+        hosting.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+        hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+        if let directory = ProcessInfo.processInfo.environment["PLAN_SCREENSHOT_DIR"] {
+            let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+            try data.write(to: URL(fileURLWithPath: directory).appendingPathComponent("plan-window-runway.png"))
+        }
     }
 }

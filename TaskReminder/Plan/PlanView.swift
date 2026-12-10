@@ -25,7 +25,11 @@ struct PlanView: View {
             WeeklyCalendarView(navigation: model.hoursNavigation)
         }
         .task(id: model.weekStart) {
-            model.weekEvents = (try? await LongTermCoordinator.shared.calendarEvents(for: model.weekStart)) ?? []
+            // Two weeks, so the runway's second week finds free time too.
+            let next = calendar.date(byAdding: .day, value: 7, to: model.weekStart)!
+            let first = (try? await LongTermCoordinator.shared.calendarEvents(for: model.weekStart)) ?? []
+            let second = (try? await LongTermCoordinator.shared.calendarEvents(for: next)) ?? []
+            model.weekEvents = first + second
         }
         .onAppear { focus.refreshHistory() }
         .sheet(isPresented: $creating) {
@@ -35,6 +39,17 @@ struct PlanView: View {
                 await create(choice)
             }
         }
+        .sheet(item: $model.markingTask) { task in
+            EditCommitmentSheet(commitment: planner.markDraft(for: task), heading: "Mark must be done by") { title, day, effort in
+                switch planner.mark(task, title: title, day: day, effortMinutes: effort, tasks: tasks) {
+                case .failure(let error): return error.message
+                case .success(let undo):
+                    done("Marked \(title)", undo: undo)
+                    return nil
+                }
+            }
+        }
+        .onAppear { planner.migrateToMarkedOnly() }
         .sheet(item: $editing) { commitment in
             EditCommitmentSheet(commitment: commitment) { title, day, effort in
                 edit(commitment, title: title, day: day, effort: effort)
@@ -66,6 +81,7 @@ struct PlanView: View {
             startNext: { next in
                 if !MomentumCoordinator.shared.start(next) { model.fail("This task couldn't be started. Try again.") }
             },
+            runwayTap: { row, cell in runwayTap(row, cell) },
             delete: delete,
             undoToast: { toast in
                 model.toast = nil
@@ -155,8 +171,11 @@ struct PlanView: View {
         guard let plan = store.saveTargetPlan(for: task, by: deadline, effortMinutes: effort) else {
             return store.calendarError ?? "The must-be-done-by date couldn't be saved."
         }
-        // Choosing it here puts back an item that was removed from the list.
-        preferences.update { $0.removed[task.reminderID] = nil }
+        // Choosing it here marks it, and puts back an item that was removed from the list.
+        preferences.update {
+            $0.removed[task.reminderID] = nil
+            $0.marked.insert(task.reminderID)
+        }
         task.isCompleted = false
         if let commitment = planner.commitments(tasks: tasks + [task]).first(where: { $0.planID == plan.id }) {
             await respread(commitment, extraTasks: [task])
@@ -209,6 +228,30 @@ struct PlanView: View {
         model.selectedSessionID = "block:\(saved.id)"
         done("Added \(slot.start.formatted(date: .omitted, time: .shortened)) on \(day.formatted(.dateTime.weekday(.wide)))") {
             dailyPlan.revertCalendarBlock(saved, to: nil)
+        }
+    }
+
+    private func runwayTap(_ row: RunwayRow, _ cell: RunwayCell) {
+        let title = row.commitment.title
+        let dayName = cell.day.formatted(.dateTime.weekday(.wide))
+        switch cell.kind {
+        case .planned:
+            switch planner.clearPlanned(row.commitment, on: cell.day, tasks: tasks) {
+            case .success(let undo): done("Cleared \(title) on \(dayName)", undo: undo)
+            case .failure(let error): model.fail(error.message)
+            }
+        case .open:
+            let end = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: cell.day))!
+            switch planner.addSession(row.commitment, on: cell.day, minutes: 30,
+                                      busy: later.busyTimes(events: model.weekEvents, through: end),
+                                      hours: later.reminderHours(through: end), tasks: tasks) {
+            case .success(let undo): done("Added 30m of \(title) on \(dayName)", undo: undo)
+            case .failure(let error): model.fail(error.message)
+            }
+        case .missed:
+            Task { await respread(row.commitment) }
+        case .done, .closed:
+            break
         }
     }
 

@@ -1975,7 +1975,7 @@ struct DashboardTaskRow: View {
         }
         .padding(10)
         .listThemeSurface(.inner, radius: 9)
-        .modifier(PlanningChooseTimeAction(onChooseTime: onChooseTime.map { choose in { choose(task) } }))
+        .modifier(TaskRowContextMenu(task: task, onChooseTime: onChooseTime.map { choose in { choose(task) } }))
         .onDrag {
             NSItemProvider(object: ((onChooseTime == nil ? "taskreminder-task:" : CalendarTaskDragPayload.plan) + task.id) as NSString)
         }

@@ -23,6 +23,12 @@ final class PlanWindowController: NSObject, NSWindowDelegate {
         showWindow()
     }
 
+    /// Opens the window with the Mark sheet for one task.
+    func showWindow(marking task: TaskItem) {
+        model.markingTask = task
+        showWindow()
+    }
+
     func showWindow(on date: Date? = nil) {
         if let date { model.show(weekOf: date) }
         if window == nil {

@@ -531,6 +531,7 @@ private struct EdgeDeadlineTaskRow: View {
         .overlay(alignment: .bottom) { Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 0.5) }
         .contentShape(Rectangle())
         .onHover { hovered = $0 }
+        .contextMenu { CommitmentMarkMenuItems(task: task) }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
         .accessibilityElement(children: .contain)
         .accessibilityValue("Progress \(Int(EdgeDeadlineRules.progress(task.progress) * 100)) percent")

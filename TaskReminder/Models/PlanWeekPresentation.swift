@@ -295,3 +295,121 @@ struct CommitmentBadge: Equatable {
         return result
     }
 }
+
+// MARK: Runway
+
+/// One day of one commitment on the runway.
+struct RunwayCell: Identifiable, Equatable {
+    enum Kind: Equatable {
+        /// Only finished time: solid.
+        case done
+        /// Planned time ahead (finished time may be shown with it): tinted.
+        case planned
+        /// Missed time and nothing planned: orange dashes.
+        case missed
+        /// Nothing yet, and a session can still be added: "+".
+        case open
+        /// Before today or after the must-be-done-by day.
+        case closed
+    }
+
+    var id: Date { day }
+    var day: Date
+    var kind: Kind
+    var doneMinutes: Int
+    var plannedMinutes: Int
+    var missedMinutes: Int
+    var isFlag: Bool
+    var isToday: Bool
+    var isAfterFlag: Bool
+
+    var text: String {
+        switch kind {
+        case .done: return "✓ \(PlanText.duration(doneMinutes))"
+        case .planned: return PlanText.duration(plannedMinutes)
+        case .missed: return PlanText.duration(missedMinutes)
+        case .open: return "+"
+        case .closed: return ""
+        }
+    }
+}
+
+struct RunwayRow: Identifiable, Equatable {
+    var id: String { commitment.id }
+    var commitment: Commitment
+    var colorHex: String
+    var status: PlanRailRow.Status
+    var cells: [RunwayCell]
+
+    var isBehind: Bool { status != .onPace }
+
+    var statusText: String {
+        switch status {
+        case .onPace: return "On pace"
+        case .shortBy(let minutes): return "Short by \(PlanText.duration(minutes))"
+        case .pastDue(let minutes): return "Past due · \(PlanText.duration(minutes)) left"
+        }
+    }
+}
+
+struct RunwayDayLoad: Identifiable, Equatable {
+    var id: Date { day }
+    var day: Date
+    var minutes: Int
+    var isOver: Bool
+}
+
+/// Two weeks, every deadline: one row per must-be-done-by item, one column per day.
+struct RunwayPresentation: Equatable {
+    static let dayCount = 14
+    /// More rows than this scroll inside the section.
+    static let visibleRows = 8
+
+    var days: [Date]
+    var rows: [RunwayRow]
+    var load: [RunwayDayLoad]
+    var capacityMinutes: Int
+
+    static func make(start: Date, commitments: [Commitment], sessions: [PlanSession], capacityMinutes: Int,
+                     now: Date, calendar: Calendar) -> RunwayPresentation {
+        let first = calendar.startOfDay(for: start)
+        let days = (0..<dayCount).compactMap { calendar.date(byAdding: .day, value: $0, to: first) }
+        let today = calendar.startOfDay(for: now)
+        // Soonest date first, the order the rail uses.
+        let rows = commitments.sorted {
+            $0.mustBeDoneBy != $1.mustBeDoneBy ? $0.mustBeDoneBy < $1.mustBeDoneBy : $0.id < $1.id
+        }.map { commitment -> RunwayRow in
+            let owned = sessions.filter(commitment.owns)
+            let flagDay = calendar.startOfDay(for: commitment.mustBeDoneBy)
+            let cells = days.map { day -> RunwayCell in
+                let onDay = owned.filter { calendar.isDate($0.start, inSameDayAs: day) }
+                func minutes(_ state: PlanSession.State) -> Int {
+                    state == .done ? CommitmentPace.doneMinutes(onDay)
+                        : onDay.filter { $0.state == state }.reduce(0) { $0 + $1.minutes }
+                }
+                let done = minutes(.done), planned = minutes(.planned), missed = minutes(.missed)
+                let afterFlag = day > flagDay
+                let kind: RunwayCell.Kind
+                if planned > 0 { kind = .planned }
+                else if missed > 0 { kind = .missed }
+                else if done > 0 { kind = .done }
+                else if day >= today && !afterFlag && commitment.taskID != nil { kind = .open }
+                else { kind = .closed }
+                return RunwayCell(day: day, kind: kind, doneMinutes: done, plannedMinutes: planned,
+                                  missedMinutes: missed, isFlag: day == flagDay, isToday: day == today,
+                                  isAfterFlag: afterFlag)
+            }
+            let rail = PlanRail.row(for: commitment, sessions: sessions, now: now, calendar: calendar)
+            return RunwayRow(commitment: commitment, colorHex: rail.colorHex, status: rail.status, cells: cells)
+        }
+        // Only must-be-done-by time counts here; the week below shows everything else.
+        let committed = sessions.filter { session in commitments.contains { $0.owns(session) } }
+        let load = days.map { day -> RunwayDayLoad in
+            let minutes = committed.filter {
+                calendar.isDate($0.start, inSameDayAs: day) && ($0.state == .planned || $0.state == .done)
+            }.reduce(0) { $0 + $1.minutes }
+            return RunwayDayLoad(day: day, minutes: minutes, isOver: minutes > capacityMinutes)
+        }
+        return RunwayPresentation(days: days, rows: rows, load: load, capacityMinutes: capacityMinutes)
+    }
+}

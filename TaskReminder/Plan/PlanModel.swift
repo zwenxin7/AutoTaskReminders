@@ -5,6 +5,8 @@ import Combine
 enum PlanDisplayMode: String, CaseIterable {
     case spread = "Spread"
     case hours = "Hours"
+
+    static let storageKey = "plan.displayMode"
 }
 
 /// A short confirmation with an Undo button.
@@ -29,6 +31,8 @@ struct PlanSnapshot {
     var removed: [(reminderID: String, title: String)] = []
     /// What to work on next today, for the Up next strip.
     var nextUp: NextUp? = nil
+    /// Two weeks from the shown week's Monday: only must-be-done-by items and their sessions.
+    var runway: RunwayPresentation? = nil
 
     static func make(now: Date, weekStart: Date, plans: [LongTermPlan], tasks: [TaskItem],
                      preferences: CommitmentPreferences = CommitmentPreferences(),
@@ -38,7 +42,7 @@ struct PlanSnapshot {
                                                          now: now, calendar: calendar)
         let sessions = PlanSessionReader.sessions(blocks: blocks, anchors: anchors, now: now)
         let rows = PlanRail.rows(commitments: commitments, sessions: sessions, now: now, calendar: calendar)
-        return PlanSnapshot(
+        var snapshot = PlanSnapshot(
             now: now, weekStart: weekStart, commitments: commitments, sessions: sessions,
             nextRows: rows.next, laterRows: rows.later,
             columns: PlanWeek.columns(weekStart: weekStart, commitments: commitments, sessions: sessions,
@@ -48,6 +52,9 @@ struct PlanSnapshot {
             capacityMinutes: capacityMinutes,
             removed: preferences.removed.map { ($0.key, $0.value) }
                 .sorted { $0.1.localizedCaseInsensitiveCompare($1.1) == .orderedAscending })
+        snapshot.runway = RunwayPresentation.make(start: weekStart, commitments: commitments, sessions: sessions,
+                                                  capacityMinutes: capacityMinutes, now: now, calendar: calendar)
+        return snapshot
     }
 
     func session(id: String?) -> PlanSession? { id.flatMap { id in sessions.first { $0.id == id } } }
@@ -57,7 +64,10 @@ struct PlanSnapshot {
 @MainActor
 final class PlanWindowModel: ObservableObject {
     @Published var weekStart: Date
-    @Published var mode: PlanDisplayMode = .spread
+    @Published var mode: PlanDisplayMode {
+        didSet { defaults.set(mode.rawValue, forKey: PlanDisplayMode.storageKey) }
+    }
+    private let defaults: UserDefaults
     @Published var selectedSessionID: String?
     @Published var showsLater = false
     @Published var toast: PlanToast?
@@ -66,12 +76,17 @@ final class PlanWindowModel: ObservableObject {
     @Published var isWorking = false
     /// The item opened from a mark elsewhere. It's highlighted and scrolled into view.
     @Published var focusedCommitmentID: String?
+    /// A task waiting for the Mark sheet, from a context menu elsewhere.
+    @Published var markingTask: TaskItem?
     let hoursNavigation: CalendarNavigation
     let calendar: Calendar
     private var weekSync: AnyCancellable?
 
-    init(now: Date = Date(), calendar: Calendar = .autoupdatingCurrent) {
+    init(now: Date = Date(), calendar: Calendar = .autoupdatingCurrent, defaults: UserDefaults = .standard) {
         self.calendar = calendar
+        self.defaults = defaults
+        // The last view chosen opens again.
+        mode = defaults.string(forKey: PlanDisplayMode.storageKey).flatMap(PlanDisplayMode.init(rawValue:)) ?? .spread
         weekStart = LongTermPlanningRules.mondayStart(for: now, calendar: calendar)
         hoursNavigation = CalendarNavigation(date: now, mode: .week, calendar: calendar)
         hoursNavigation.showsTasks = false

@@ -53,8 +53,9 @@ enum CommitmentProvider {
     /// Every target-date plan that isn't completed, then every open top-level task with a due
     /// date that has no such plan, sorted by must-be-done-by date.
     ///
-    /// A task whose due date was before today is left out unless the user kept it (it has a plan
-    /// or is in `preferences.kept`). Anything the user removed stays out until added back.
+    /// Only what the user marked counts: a target-date plan, or a task in `preferences.marked`
+    /// (marked, edited, given an effort, or chosen in + New). A due date in Reminders alone never
+    /// adds an item. Anything the user removed stays out until added back.
     static func commitments(
         plans: [LongTermPlan],
         tasks: [TaskItem],
@@ -79,7 +80,6 @@ enum CommitmentProvider {
             }
             return ids
         }
-        let today = calendar.startOfDay(for: now)
 
         let targetPlans = plans.filter { $0.horizonKind == .targetDate && $0.state != .completed }
         var result: [Commitment] = targetPlans.compactMap { plan in
@@ -102,7 +102,7 @@ enum CommitmentProvider {
         for task in topLevel where !targetPlans.contains(where: { matches(task, $0) }) {
             guard let due = DeadlineColumnRules.deadline(for: task, calendar: calendar),
                   !preferences.isRemoved(task.reminderID),
-                  due >= today || preferences.kept.contains(task.reminderID) else { continue }
+                  preferences.marked.contains(task.reminderID) || preferences.marked.contains(task.id) else { continue }
             result.append(Commitment(
                 id: "task:\(task.id)",
                 source: .dueDate,
@@ -422,8 +422,10 @@ enum RespreadRules {
 struct CommitmentPreferences: Codable, Equatable {
     /// Items taken off the list, by Reminder ID, with the title shown when they were removed.
     var removed: [String: String] = [:]
-    /// Past-due tasks the user chose to keep on the list.
-    var kept: Set<String> = []
+    /// Tasks the user put on the list, by Reminder ID. Saved under its first name, "kept".
+    var marked: Set<String> = []
+    /// 2 once older lists have been converted to marked items only.
+    var version = 1
     /// Names chosen in the Plan window, by Reminder ID.
     var titles: [String: String] = [:]
     /// Effort chosen for a task that has only a Reminders due date, by Reminder ID.
@@ -433,13 +435,14 @@ struct CommitmentPreferences: Codable, Equatable {
 
     init() {}
 
-    private enum CodingKeys: String, CodingKey { case removed, kept, titles, efforts }
+    private enum CodingKeys: String, CodingKey { case removed, marked = "kept", titles, efforts, version }
 
     /// Fields added later read as empty from older saves.
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         removed = try values.decodeIfPresent([String: String].self, forKey: .removed) ?? [:]
-        kept = try values.decodeIfPresent(Set<String>.self, forKey: .kept) ?? []
+        marked = try values.decodeIfPresent(Set<String>.self, forKey: .marked) ?? []
+        version = try values.decodeIfPresent(Int.self, forKey: .version) ?? 1
         titles = try values.decodeIfPresent([String: String].self, forKey: .titles) ?? [:]
         efforts = try values.decodeIfPresent([String: Int].self, forKey: .efforts) ?? [:]
     }
@@ -473,7 +476,7 @@ final class CommitmentPreferencesStore: ObservableObject {
     func addBack(reminderID: String) {
         update {
             $0.removed[reminderID] = nil
-            $0.kept.insert(reminderID)
+            $0.marked.insert(reminderID)
         }
     }
 
@@ -487,4 +490,17 @@ final class CommitmentPreferencesStore: ObservableObject {
     }
 
     func restore(_ previous: CommitmentPreferences) { update { $0 = previous } }
+
+    /// Lists from before "only marked items count" keep what the user touched: edited names or
+    /// efforts, kept past-due items, and tasks with sessions the Plan window made (`touched`).
+    /// Items that were only there because of a Reminders due date drop off.
+    func migrateToMarkedOnly(touched: Set<String>) {
+        update {
+            guard $0.version < 2 else { return }
+            $0.marked.formUnion($0.titles.keys)
+            $0.marked.formUnion($0.efforts.keys)
+            $0.marked.formUnion(touched)
+            $0.version = 2
+        }
+    }
 }

@@ -123,6 +123,7 @@ struct NewCommitmentSheet: View {
 /// TaskReminder; the task in Reminders keeps its own title and due date.
 struct EditCommitmentSheet: View {
     let commitment: Commitment
+    var heading = "Edit must-be-done-by"
     let onSave: (_ title: String, _ day: Date, _ effortMinutes: Int) -> String?
     @Environment(\.dismiss) private var dismiss
     @State private var title: String
@@ -130,8 +131,10 @@ struct EditCommitmentSheet: View {
     @State private var effort: Int
     @State private var error: String?
 
-    init(commitment: Commitment, onSave: @escaping (String, Date, Int) -> String?) {
+    init(commitment: Commitment, heading: String = "Edit must-be-done-by",
+         onSave: @escaping (String, Date, Int) -> String?) {
         self.commitment = commitment
+        self.heading = heading
         self.onSave = onSave
         _title = State(initialValue: commitment.title)
         _date = State(initialValue: commitment.mustBeDoneBy)
@@ -140,7 +143,7 @@ struct EditCommitmentSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Edit must-be-done-by").font(.system(size: 20, weight: .semibold, design: .serif))
+            Text(heading).font(.system(size: 20, weight: .semibold, design: .serif))
             TextField("Name", text: $title).textFieldStyle(.roundedBorder)
             DatePicker("Done by", selection: $date, displayedComponents: .date)
             if let due = commitment.remindersDueDate,
