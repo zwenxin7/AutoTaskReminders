@@ -468,3 +468,43 @@ final class CommitmentPlannerStoreTests: XCTestCase {
         for store in coordinator.persistentStores { try coordinator.remove(store) }
     }
 }
+
+final class CommitmentStepProgressTests: XCTestCase {
+    private let calendar: Calendar = {
+        var value = Calendar(identifier: .gregorian)
+        value.timeZone = TimeZone(identifier: "America/New_York")!
+        return value
+    }()
+    private func at(_ hour: Int, day: Int = 1) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour))!
+    }
+
+    func testFinishedStepsCountAsDoneWithoutTimedSessions() {
+        var done1 = TaskItem(id: "s1", title: "Outline", reminderID: "s1", durationMinutes: 30); done1.isCompleted = true
+        var done2 = TaskItem(id: "s2", title: "Draft", reminderID: "s2", durationMinutes: 90); done2.isCompleted = true
+        let open = TaskItem(id: "s3", title: "Edit", reminderID: "s3", durationMinutes: 120)
+        var project = TaskItem(id: "essay", title: "Essay", reminderID: "essay", dueDate: at(0, day: 8))
+        project.steps = [done1, done2, open]
+        let commitment = CommitmentProvider.commitments(plans: [], tasks: [project, open], calendar: calendar)[0]
+        XCTAssertEqual(commitment.completedStepMinutes, 120)
+        XCTAssertEqual(commitment.effortMinutes, 240)
+        let pace = CommitmentPace.make(for: commitment, sessions: [], now: at(9))
+        XCTAssertEqual(pace.doneMinutes, 120)
+        XCTAssertEqual(pace.remainingMinutes, 120)
+        XCTAssertEqual(pace.percentDone ?? 0, 0.5, accuracy: 0.0001)
+    }
+
+    func testTimedSessionsWinWhenTheyAddUpToMore() {
+        var finished = TaskItem(id: "s1", title: "Outline", reminderID: "s1", durationMinutes: 30); finished.isCompleted = true
+        var project = TaskItem(id: "essay", title: "Essay", reminderID: "essay", dueDate: at(0, day: 8))
+        project.steps = [finished, TaskItem(id: "s2", reminderID: "s2", durationMinutes: 90)]
+        let commitment = CommitmentProvider.commitments(plans: [], tasks: [project], calendar: calendar)[0]
+        var block = DailyPlanBlock(task: project, startDate: at(6), durationMinutes: 75)
+        block.state = .completed
+        let sessions = PlanSessionReader.sessions(blocks: [block], anchors: [], now: at(9))
+        XCTAssertEqual(CommitmentPace.make(for: commitment, sessions: sessions, now: at(9)).doneMinutes, 75)
+        let plan = LongTermPlan(reminderID: "essay", title: "Essay", horizonKind: .targetDate, horizonDate: at(0, day: 9))
+        XCTAssertEqual(CommitmentProvider.commitments(plans: [plan], tasks: [project], calendar: calendar)[0]
+            .completedStepMinutes, 30)
+    }
+}

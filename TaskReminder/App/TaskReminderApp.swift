@@ -173,6 +173,15 @@ struct TaskReminderApp: App {
 
             Button(action: {
                 presentAfterMenuCloses {
+                    PlanWindowController.shared.showWindow()
+                }
+            }) {
+                Label("Plan", systemImage: "flag.checkered")
+            }
+            .disabled(!appHealth.canUseLocalData)
+
+            Button(action: {
+                presentAfterMenuCloses {
                     WeeklyCalendarWindowController.shared.showWindow()
                 }
             }) {

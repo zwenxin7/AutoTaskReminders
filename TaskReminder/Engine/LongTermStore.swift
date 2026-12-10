@@ -167,6 +167,53 @@ final class LongTermStore: ObservableObject {
         return (entity.value(forKey: "effortMinutes") as? NSNumber)?.intValue
     }
 
+    /// Makes a task a must-be-done-by commitment: a target-date plan with its own effort. An
+    /// existing plan keeps its weekly settings. Only TaskReminder's own data changes.
+    @discardableResult
+    func saveTargetPlan(for task: TaskItem, by date: Date, effortMinutes: Int?, now: Date = Date()) -> LongTermPlan? {
+        let existing = plans.first { $0.reminderID == task.reminderID }
+        let draft = LongTermPlanDraft(
+            horizonKind: .targetDate, horizonDate: date,
+            desiredAnchorsPerWeek: existing?.desiredAnchorsPerWeek ?? 2,
+            minimumFocusMinutes: existing?.minimumFocusMinutes ?? 25,
+            outcomeMode: existing?.outcomeMode ?? .milestone)
+        do {
+            guard let staged = try stagePlan(reminderID: task.reminderID, title: task.title,
+                                             taskTypeListIdentifier: task.reminderListIdentifier,
+                                             taskTypeListName: task.reminderListName, draft: draft, now: now) else {
+                return nil
+            }
+            try coreDataStack.saveContextThrowing()
+            try reload()
+            guard setPlanEffort(planID: staged.id, minutes: effortMinutes, now: now) else {
+                return plans.first { $0.id == staged.id }
+            }
+            return plans.first { $0.id == staged.id }
+        } catch {
+            context.rollback()
+            calendarError = error.localizedDescription
+            return nil
+        }
+    }
+
+    /// Removes a plan that has no focus blocks, such as one the Plan window just made. Plans with
+    /// blocks are left alone.
+    @discardableResult
+    func deletePlanWithoutAnchors(id: UUID) -> Bool {
+        guard !anchors.contains(where: { $0.planID == id }) else { return false }
+        do {
+            guard let entity = try findEntity("LongTermPlanEntity", id: id) else { return false }
+            context.delete(entity)
+            try coreDataStack.saveContextThrowing()
+            try reload()
+            return true
+        } catch {
+            context.rollback()
+            calendarError = error.localizedDescription
+            return false
+        }
+    }
+
     /// Sets or clears a commitment's own effort estimate. Returns false when the plan is missing
     /// or the store predates the field. Nothing is written to Reminders.
     @discardableResult

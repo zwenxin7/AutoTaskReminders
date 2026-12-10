@@ -24,6 +24,9 @@ struct Commitment: Identifiable, Equatable {
     var effortMinutes: Int?
     /// Sessions on these tasks count toward the commitment: the task, its steps and its Reminder.
     var sessionTaskIDs: Set<String>
+    /// Estimates of steps already checked off in Reminders. They count as done even without a
+    /// timed session.
+    var completedStepMinutes: Int = 0
 
     var planID: UUID? {
         if case .plan(let id) = source { return id }
@@ -76,7 +79,8 @@ enum CommitmentProvider {
                 reminderID: plan.reminderID,
                 mustBeDoneBy: due.map { min($0, plan.horizonDate) } ?? plan.horizonDate,
                 effortMinutes: plan.effectiveEffortMinutes(taskMinutes: task?.durationMinutes),
-                sessionTaskIDs: sessionIDs(task, reminderID: plan.reminderID)
+                sessionTaskIDs: sessionIDs(task, reminderID: plan.reminderID),
+                completedStepMinutes: task.map(completedStepMinutes) ?? 0
             )
         }
         for task in topLevel where !targetPlans.contains(where: { matches(task, $0) }) {
@@ -89,13 +93,18 @@ enum CommitmentProvider {
                 reminderID: task.reminderID,
                 mustBeDoneBy: due,
                 effortMinutes: task.durationMinutes,
-                sessionTaskIDs: sessionIDs(task, reminderID: task.reminderID)
+                sessionTaskIDs: sessionIDs(task, reminderID: task.reminderID),
+                completedStepMinutes: completedStepMinutes(task)
             ))
         }
         return result.sorted {
             $0.mustBeDoneBy != $1.mustBeDoneBy ? $0.mustBeDoneBy < $1.mustBeDoneBy
                 : ($0.title != $1.title ? $0.title < $1.title : $0.id < $1.id)
         }
+    }
+
+    static func completedStepMinutes(_ task: TaskItem) -> Int {
+        task.steps.filter(\.isCompleted).reduce(0) { $0 + max($1.durationMinutes, 0) }
     }
 
     /// Overdue commitments and those due within the next 14 days come first; the rest are later.
@@ -203,7 +212,8 @@ struct CommitmentPace: Equatable {
     static func make(for commitment: Commitment, sessions: [PlanSession], now: Date) -> CommitmentPace {
         let owned = sessions.filter(commitment.owns)
         let effort = max(commitment.effortMinutes ?? 0, 0)
-        let done = doneMinutes(owned)
+        // Checked-off steps move the bar even when no session was timed.
+        let done = max(doneMinutes(owned), commitment.completedStepMinutes)
         let remaining = max(0, effort - done)
         let deadline = commitment.mustBeDoneBy
         let planned: Int

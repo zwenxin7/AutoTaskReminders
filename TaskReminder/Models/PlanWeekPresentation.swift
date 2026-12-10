@@ -1,0 +1,248 @@
+import Foundation
+
+/// Colors that stay with a commitment everywhere in the Plan window: its rail row, its flags and
+/// its session cards.
+enum PlanPalette {
+    static let ink = "#1B2A41"
+    static let page = "#E7ECF1"
+    static let neutral = "#6B7A90"
+    static let onPace = (text: "#1E7A72", fill: "#DDF1EE")
+    static let short = (text: "#B4532A", fill: "#FBE6D8")
+    static let hexes = ["#2F8F86", "#C0612B", "#5468C4", "#B4436C", "#6E8B3D", "#8A5CB8", "#B98A1C", "#2C7DB0"]
+
+    /// Stable across launches and unaffected by other commitments coming and going.
+    static func colorHex(for commitmentID: String) -> String {
+        let hash = commitmentID.unicodeScalars.reduce(UInt64(5381)) { ($0 &* 33) &+ UInt64($1.value) }
+        return hexes[Int(hash % UInt64(hexes.count))]
+    }
+}
+
+enum PlanText {
+    static func duration(_ minutes: Int) -> String {
+        let value = max(minutes, 0)
+        let hours = value / 60, rest = value % 60
+        if hours == 0 { return "\(rest)m" }
+        return rest == 0 ? "\(hours)h" : "\(hours)h \(rest)m"
+    }
+
+    static func daysLeft(_ days: Int) -> String {
+        switch days {
+        case ..<(-1): return "\(-days) days overdue"
+        case -1: return "1 day overdue"
+        case 0: return "Due today"
+        case 1: return "1 day left"
+        default: return "\(days) days left"
+        }
+    }
+}
+
+// MARK: Rail
+
+struct PlanRailRow: Identifiable, Equatable {
+    enum Status: Equatable {
+        case onPace
+        case shortBy(Int)
+        /// The date has passed with work still left. Re-spread can't place anything.
+        case pastDue(Int)
+    }
+
+    var id: String { commitment.id }
+    var commitment: Commitment
+    var colorHex: String
+    var daysLeft: Int
+    var pace: CommitmentPace
+    /// Positions on the 14-day track, from 0 (its first day) to 1 (its end).
+    var flagFraction: Double
+    var fillFraction: Double
+    var todayFraction: Double
+    var status: Status
+
+    var title: String { commitment.title }
+    var percentText: String { pace.percentDone.map { "\(Int(($0 * 100).rounded()))% done" } ?? "No estimate" }
+    var detailText: String { "\(PlanText.daysLeft(daysLeft)) · \(percentText)" }
+}
+
+enum PlanRail {
+    static let spanDays = 14
+
+    /// The track starts on this week's Monday and runs 14 days.
+    static func trackStart(now: Date, calendar: Calendar) -> Date {
+        LongTermPlanningRules.mondayStart(for: now, calendar: calendar)
+    }
+
+    static func row(for commitment: Commitment, sessions: [PlanSession], now: Date,
+                    calendar: Calendar) -> PlanRailRow {
+        let pace = CommitmentPace.make(for: commitment, sessions: sessions, now: now)
+        let start = trackStart(now: now, calendar: calendar)
+        let span = calendar.date(byAdding: .day, value: spanDays, to: start)!.timeIntervalSince(start)
+        func fraction(_ date: Date) -> Double { min(max(date.timeIntervalSince(start) / span, 0), 1) }
+        let flag = fraction(commitment.mustBeDoneBy)
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now),
+                                           to: calendar.startOfDay(for: commitment.mustBeDoneBy)).day ?? 0
+        let status: PlanRailRow.Status
+        if pace.remainingMinutes > 0 && pace.isPastDue { status = .pastDue(pace.remainingMinutes) }
+        else if pace.shortByMinutes > 0 { status = .shortBy(pace.shortByMinutes) }
+        else { status = .onPace }
+        return PlanRailRow(commitment: commitment, colorHex: PlanPalette.colorHex(for: commitment.id),
+                           daysLeft: days, pace: pace, flagFraction: flag,
+                           fillFraction: flag * (pace.percentDone ?? 0), todayFraction: fraction(now),
+                           status: status)
+    }
+
+    /// Rows due within 14 days (overdue included) show; the rest fold under "Later".
+    static func rows(commitments: [Commitment], sessions: [PlanSession], now: Date,
+                     calendar: Calendar) -> (next: [PlanRailRow], later: [PlanRailRow]) {
+        let split = CommitmentProvider.split(commitments, now: now, days: spanDays, calendar: calendar)
+        return (split.next.map { row(for: $0, sessions: sessions, now: now, calendar: calendar) },
+                split.later.map { row(for: $0, sessions: sessions, now: now, calendar: calendar) })
+    }
+}
+
+// MARK: Week spread
+
+struct PlanBusyItem: Equatable {
+    var title: String
+    var interval: DateInterval
+}
+
+struct PlanCard: Identifiable, Equatable {
+    enum Style: Equatable { case planned, done, missed }
+    var id: String { session.id }
+    var session: PlanSession
+    var title: String
+    var colorHex: String
+    var style: Style
+    var timeText: String
+}
+
+struct PlanFlag: Equatable, Identifiable {
+    var id: String
+    var title: String
+    var colorHex: String
+}
+
+struct PlanDayColumn: Identifiable, Equatable {
+    var id: Date { date }
+    var date: Date
+    var isToday: Bool
+    var loadMinutes: Int
+    var capacityMinutes: Int
+    var flags: [PlanFlag]
+    var busy: [PlanBusyItem]
+    var cards: [PlanCard]
+
+    var isOverCapacity: Bool { loadMinutes > capacityMinutes }
+    var loadFraction: Double { capacityMinutes > 0 ? min(Double(loadMinutes) / Double(capacityMinutes), 1) : 1 }
+}
+
+enum PlanWeek {
+    static func days(weekStart: Date, calendar: Calendar) -> [Date] {
+        (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: calendar.startOfDay(for: weekStart)) }
+    }
+
+    static func commitment(for session: PlanSession, in commitments: [Commitment]) -> Commitment? {
+        commitments.first { $0.owns(session) }
+    }
+
+    static func columns(weekStart: Date, commitments: [Commitment], sessions: [PlanSession],
+                        busy: [PlanBusyItem], capacityMinutes: Int, now: Date,
+                        calendar: Calendar) -> [PlanDayColumn] {
+        let time = Date.FormatStyle(date: .omitted, time: .shortened, timeZone: calendar.timeZone)
+        return days(weekStart: weekStart, calendar: calendar).map { day in
+            let visible = sessions.filter { calendar.isDate($0.start, inSameDayAs: day) && $0.state != .moved }
+                .sorted { $0.start != $1.start ? $0.start < $1.start : $0.id < $1.id }
+            let cards = visible.map { session -> PlanCard in
+                let owner = commitment(for: session, in: commitments)
+                let style: PlanCard.Style = session.state == .done ? .done : session.state == .missed ? .missed : .planned
+                return PlanCard(session: session,
+                                title: style == .missed ? "Missed: \(session.title)" : session.title,
+                                colorHex: owner.map { PlanPalette.colorHex(for: $0.id) } ?? PlanPalette.neutral,
+                                style: style,
+                                timeText: "\(session.start.formatted(time)) · \(PlanText.duration(session.minutes))")
+            }
+            let load = visible.filter { $0.state == .planned || $0.state == .done }.reduce(0) { $0 + $1.minutes }
+            let flags = commitments.filter { calendar.isDate($0.mustBeDoneBy, inSameDayAs: day) }
+                .map { PlanFlag(id: $0.id, title: $0.title, colorHex: PlanPalette.colorHex(for: $0.id)) }
+            let dayBusy = busy.filter { calendar.isDate($0.interval.start, inSameDayAs: day) }
+                .sorted { $0.interval.start < $1.interval.start }
+            return PlanDayColumn(date: day, isToday: calendar.isDate(day, inSameDayAs: now), loadMinutes: load,
+                                 capacityMinutes: capacityMinutes, flags: flags, busy: dayBusy, cards: cards)
+        }
+    }
+
+    /// Timed events that take up the day: the user's schedule and calendar events that show as busy.
+    static func busyItems(scheduleEvents: [ScheduleEvent], exceptions: [ScheduleEventException],
+                          externalEvents: [CalendarEventSnapshot], weekStart: Date,
+                          calendar: Calendar) -> [PlanBusyItem] {
+        var result: [PlanBusyItem] = []
+        for day in days(weekStart: weekStart, calendar: calendar) {
+            result += CalendarScheduleRules.occurrences(events: scheduleEvents, exceptions: exceptions, on: day,
+                                                        calendar: calendar)
+                .filter { !$0.event.isAllDay && calendar.isDate($0.startDate, inSameDayAs: day) }
+                .map { PlanBusyItem(title: $0.event.title.isEmpty ? "Event" : $0.event.title,
+                                    interval: DateInterval(start: $0.startDate, end: max($0.endDate, $0.startDate))) }
+        }
+        result += externalEvents.filter { !$0.isAllDay && !$0.isFree && !$0.isOwnedSchedule && !$0.isOwnedAnchor }
+            .map { PlanBusyItem(title: $0.title.isEmpty ? "Event" : $0.title,
+                                interval: DateInterval(start: $0.startDate, end: max($0.endDate, $0.startDate))) }
+        return result.sorted { $0.interval.start < $1.interval.start }
+    }
+
+    /// Worked minutes per day this week: timed work, or finished sessions when those add up to more.
+    static func doneMinutesByDay(weekStart: Date, runs: [WorkRun], sessions: [PlanSession], now: Date,
+                                 calendar: Calendar) -> [(day: Date, minutes: Int)] {
+        days(weekStart: weekStart, calendar: calendar).map { day in
+            let end = calendar.date(byAdding: .day, value: 1, to: day)!
+            let worked = runs.reduce(0.0) { total, run in
+                let start = max(run.start, day), finish = min(run.end ?? now, end)
+                return total + max(0, finish.timeIntervalSince(start))
+            }
+            let finished = CommitmentPace.doneMinutes(sessions.filter { calendar.isDate($0.start, inSameDayAs: day) })
+            return (day, max(Int(worked / 60), finished))
+        }
+    }
+}
+
+// MARK: Placing a session
+
+enum PlanPlacementRules {
+    /// Moving a session to another day keeps its time when that time is free, otherwise takes the
+    /// day's first free time found the way Later finds one. Nil when nothing fits.
+    static func placement(of session: PlanSession, to day: Date, busy: [LaterBusyTime], hours: [DateInterval],
+                          now: Date, calendar: Calendar) -> DateInterval? {
+        let target = calendar.startOfDay(for: day)
+        guard !calendar.isDate(session.start, inSameDayAs: target) else { return nil }
+        let others = busy.filter { $0.interval != session.interval }
+        let clock = calendar.dateComponents([.hour, .minute], from: session.start)
+        if let start = calendar.date(bySettingHour: clock.hour ?? 0, minute: clock.minute ?? 0, second: 0, of: target) {
+            let kept = DateInterval(start: start, duration: TimeInterval(session.minutes * 60))
+            let dayEnd = calendar.date(byAdding: .day, value: 1, to: target)!
+            if kept.start > now, kept.end <= dayEnd,
+               !others.contains(where: { $0.interval.start < kept.end && kept.start < $0.interval.end }) {
+                return kept
+            }
+        }
+        return firstFreeSlot(on: target, minutes: session.minutes, busy: others, hours: hours, now: now,
+                             calendar: calendar)
+    }
+
+    /// The day's first free time for a session of this length, inside the hours Later uses.
+    static func firstFreeSlot(on day: Date, minutes: Int, busy: [LaterBusyTime], hours: [DateInterval],
+                              now: Date, calendar: Calendar) -> DateInterval? {
+        let start = calendar.startOfDay(for: day)
+        let end = calendar.date(byAdding: .day, value: 1, to: start)!
+        let dayHours = hours.compactMap { hour -> DateInterval? in
+            let from = max(hour.start, start), to = min(hour.end, end)
+            return to > from ? DateInterval(start: from, end: to) : nil
+        }
+        let found = SmartLaterRules.suggestions(minutes: minutes, now: now, limit: end, busy: busy, hours: dayHours)
+        guard !found.isPartial else { return nil }
+        return found.slots.first
+    }
+
+    /// Length of a session added by hand: what's still short, in quarter hours, up to an hour.
+    static func addedMinutes(for pace: CommitmentPace?) -> Int {
+        guard let short = pace?.shortByMinutes, short > 0 else { return 30 }
+        return min((max(short, 15) + 14) / 15 * 15, RespreadRules.maximumSessionMinutes)
+    }
+}

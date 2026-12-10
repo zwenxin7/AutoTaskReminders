@@ -1,0 +1,244 @@
+import AppKit
+import SwiftUI
+import XCTest
+@testable import TaskReminder
+
+final class PlanWindowPresentationTests: XCTestCase {
+    private let calendar: Calendar = {
+        var value = Calendar(identifier: .gregorian)
+        value.timeZone = TimeZone(identifier: "America/New_York")!
+        return value
+    }()
+    /// Wednesday, December 9, 2026. The week starts Monday the 7th.
+    private func at(_ hour: Int, _ minute: Int = 0, day: Int = 9) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))!
+    }
+    private var now: Date { at(9) }
+    private var weekStart: Date { at(0, day: 7) }
+
+    private func commitment(_ id: String, by date: Date, effort: Int? = 240) -> Commitment {
+        Commitment(id: "task:\(id)", source: .dueDate, title: id.capitalized, taskID: id, reminderID: id,
+                   mustBeDoneBy: date, effortMinutes: effort, sessionTaskIDs: [id])
+    }
+    private func block(_ taskID: String, start: Date, minutes: Int = 60,
+                       state: DailyPlanBlock.State = .pending) -> DailyPlanBlock {
+        var value = DailyPlanBlock(task: TaskItem(id: taskID, title: taskID.capitalized, reminderID: taskID),
+                                   startDate: start, durationMinutes: minutes)
+        value.state = state
+        return value
+    }
+    private func sessions(_ blocks: [DailyPlanBlock]) -> [PlanSession] {
+        PlanSessionReader.sessions(blocks: blocks, anchors: [], now: now)
+    }
+
+    // MARK: Rail
+
+    func testRailRowPlacesTodayFlagAndFillOnTheFourteenDayTrack() {
+        let c = commitment("essay", by: at(23, 59, day: 14), effort: 240)
+        let done = block("essay", start: at(6), minutes: 60, state: .completed)
+        let row = PlanRail.row(for: c, sessions: sessions([done]), now: now, calendar: calendar)
+        // Monday the 7th starts the track; Wednesday 9 AM is 2 days and 9 hours in.
+        XCTAssertEqual(row.todayFraction, (2 * 24 + 9) / (14 * 24.0), accuracy: 0.0001)
+        XCTAssertEqual(row.flagFraction, (7 * 24 + 23 + 59 / 60.0) / (14 * 24.0), accuracy: 0.0001)
+        XCTAssertEqual(row.fillFraction, row.flagFraction * 0.25, accuracy: 0.0001)
+        XCTAssertEqual(row.daysLeft, 5)
+        XCTAssertEqual(row.detailText, "5 days left · 25% done")
+        XCTAssertEqual(row.status, .shortBy(180))
+        XCTAssertEqual(row.colorHex, PlanPalette.colorHex(for: c.id))
+    }
+
+    func testRailStatusOnPacePastDueAndNoEstimate() {
+        let planned = [block("essay", start: at(14), minutes: 120)]
+        XCTAssertEqual(PlanRail.row(for: commitment("essay", by: at(23), effort: 120), sessions: sessions(planned),
+                                    now: now, calendar: calendar).status, .onPace)
+        let late = PlanRail.row(for: commitment("essay", by: at(0, day: 8), effort: 90), sessions: [], now: now,
+                                calendar: calendar)
+        XCTAssertEqual(late.status, .pastDue(90))
+        XCTAssertEqual(late.detailText, "1 day overdue · 0% done")
+        XCTAssertEqual(late.flagFraction, 1 / 14.0, accuracy: 0.0001)
+        let none = PlanRail.row(for: commitment("essay", by: at(23), effort: nil), sessions: [], now: now,
+                                calendar: calendar)
+        XCTAssertEqual(none.status, .onPace)
+        XCTAssertEqual(none.detailText, "Due today · No estimate")
+        XCTAssertEqual(none.fillFraction, 0)
+        let far = PlanRail.row(for: commitment("far", by: at(9, day: 30)), sessions: [], now: now, calendar: calendar)
+        XCTAssertEqual(far.flagFraction, 1, "A date past the track pins the flag to its end.")
+    }
+
+    func testLaterCommitmentsFoldPastFourteenDays() {
+        let rows = PlanRail.rows(commitments: [commitment("late", by: at(9, day: 2)), commitment("soon", by: at(9, day: 22)),
+                                               commitment("far", by: at(9, day: 24))],
+                                 sessions: [], now: now, calendar: calendar)
+        XCTAssertEqual(rows.next.map(\.id), ["task:late", "task:soon"])
+        XCTAssertEqual(rows.later.map(\.id), ["task:far"])
+    }
+
+    func testTextFormats() {
+        XCTAssertEqual(PlanText.duration(90), "1h 30m")
+        XCTAssertEqual(PlanText.duration(120), "2h")
+        XCTAssertEqual(PlanText.duration(45), "45m")
+        XCTAssertEqual(PlanText.daysLeft(1), "1 day left")
+        XCTAssertEqual(PlanText.daysLeft(-3), "3 days overdue")
+        XCTAssertEqual(PlanPalette.colorHex(for: "task:essay"), PlanPalette.colorHex(for: "task:essay"))
+        XCTAssertTrue(PlanPalette.hexes.contains(PlanPalette.colorHex(for: "anything")))
+    }
+
+    // MARK: Columns
+
+    func testColumnsLoadFlagsBusyAndCards() {
+        let essay = commitment("essay", by: at(18, day: 10))
+        let blocks = [
+            block("essay", start: at(14), minutes: 90),
+            block("essay", start: at(7), minutes: 60, state: .completed),
+            block("essay", start: at(6), minutes: 30, state: .needsReplan),
+            block("essay", start: at(5), minutes: 45, state: .moved),
+            block("other", start: at(16), minutes: 120)
+        ]
+        let busy = [PlanBusyItem(title: "Standup", interval: DateInterval(start: at(10), duration: 1800))]
+        let columns = PlanWeek.columns(weekStart: weekStart, commitments: [essay], sessions: sessions(blocks),
+                                       busy: busy, capacityMinutes: 180, now: now, calendar: calendar)
+        XCTAssertEqual(columns.count, 7)
+        XCTAssertEqual(columns.filter(\.isToday).map { calendar.component(.day, from: $0.date) }, [9])
+        let today = columns[2]
+        XCTAssertEqual(today.loadMinutes, 270, "Planned and done count; missed and moved don't.")
+        XCTAssertTrue(today.isOverCapacity)
+        XCTAssertEqual(today.loadFraction, 1)
+        XCTAssertEqual(today.busy.map(\.title), ["Standup"])
+        XCTAssertEqual(today.cards.map(\.style), [.missed, .done, .planned, .planned])
+        XCTAssertEqual(today.cards.first?.title, "Missed: Essay")
+        XCTAssertEqual(today.cards.first?.colorHex, PlanPalette.colorHex(for: essay.id))
+        XCTAssertEqual(today.cards.last?.colorHex, PlanPalette.neutral)
+        XCTAssertEqual(columns[3].flags.map(\.title), ["Essay"])
+        XCTAssertTrue(columns[3].cards.isEmpty)
+        XCTAssertFalse(columns[3].isOverCapacity)
+    }
+
+    func testBusyItemsSkipAllDayAndFreeEvents() {
+        let weekly = ScheduleEvent(title: "Class", startDate: at(13, day: 7), endDate: at(14, day: 7), recurrence: .weekly,
+                                   weekdays: [.monday, .wednesday])
+        let holiday = ScheduleEvent(title: "Holiday", startDate: at(0, day: 8), endDate: at(0, day: 9), isAllDay: true)
+        func snapshot(_ title: String, _ start: Date, allDay: Bool = false, free: Bool = false) -> CalendarEventSnapshot {
+            CalendarEventSnapshot(eventID: title, calendarID: "c", calendarTitle: "Work", calendarColorHex: "#000000",
+                                  title: title, location: nil, notes: nil, startDate: start,
+                                  endDate: start.addingTimeInterval(3600), isAllDay: allDay, isFree: free,
+                                  isOwnedSchedule: false, isOwnedAnchor: false, stableIdentity: nil)
+        }
+        let items = PlanWeek.busyItems(scheduleEvents: [weekly, holiday], exceptions: [],
+                                       externalEvents: [snapshot("Dentist", at(15, day: 10)),
+                                                        snapshot("Trip", at(0, day: 11), allDay: true),
+                                                        snapshot("Maybe", at(11), free: true)],
+                                       weekStart: weekStart, calendar: calendar)
+        XCTAssertEqual(items.map(\.title), ["Class", "Class", "Dentist"])
+    }
+
+    func testDoneMinutesPerDayUsesWorkOrFinishedSessions() {
+        let runs = [WorkRun(taskID: "essay", title: "Essay", listID: nil, start: at(7, day: 8), end: at(8, 30, day: 8),
+                            lastSeen: at(8, 30, day: 8)),
+                    WorkRun(taskID: "essay", title: "Essay", listID: nil, start: at(8, 30), end: nil, lastSeen: at(8, 45))]
+        let finished = sessions([block("essay", start: at(6), minutes: 90, state: .completed)])
+        let result = PlanWeek.doneMinutesByDay(weekStart: weekStart, runs: runs, sessions: finished, now: now,
+                                               calendar: calendar)
+        XCTAssertEqual(result.map(\.minutes), [0, 90, 90, 0, 0, 0, 0])
+    }
+
+    // MARK: Placement
+
+    private var hours: [DateInterval] {
+        (7...13).map { DateInterval(start: at(8, day: $0), end: at(22, day: $0)) }
+    }
+
+    func testDragToAnotherDayKeepsTheTimeWhenFree() {
+        let session = sessions([block("essay", start: at(14), minutes: 60)])[0]
+        let placed = PlanPlacementRules.placement(of: session, to: at(0, day: 11), busy: [], hours: hours, now: now,
+                                                  calendar: calendar)
+        XCTAssertEqual(placed, DateInterval(start: at(14, day: 11), duration: 3600))
+        XCTAssertNil(PlanPlacementRules.placement(of: session, to: at(0), busy: [], hours: hours, now: now,
+                                                  calendar: calendar), "Same day is not a move.")
+    }
+
+    func testDragFindsTheFirstFreeSlotWhenTheTimeIsTakenOrPast() {
+        let session = sessions([block("essay", start: at(14), minutes: 60)])[0]
+        let busy = [LaterBusyTime(interval: DateInterval(start: at(13, day: 11), end: at(15, day: 11)), title: "Lab"),
+                    LaterBusyTime(interval: session.interval, title: "Essay")]
+        let placed = PlanPlacementRules.placement(of: session, to: at(0, day: 11), busy: busy, hours: hours, now: now,
+                                                  calendar: calendar)
+        XCTAssertEqual(placed, DateInterval(start: at(8, day: 11), duration: 3600))
+
+        let tomorrowMorning = sessions([block("essay", start: at(7, day: 10), minutes: 60)])[0]
+        let today = PlanPlacementRules.placement(of: tomorrowMorning, to: at(0), busy: [], hours: hours, now: now,
+                                                 calendar: calendar)
+        XCTAssertEqual(today?.start, at(9, 30), "7 AM has passed, so it takes the first free time after now.")
+        XCTAssertNil(PlanPlacementRules.placement(of: tomorrowMorning, to: at(0, day: 8), busy: [], hours: hours,
+                                                  now: now, calendar: calendar), "Past days have no free time.")
+    }
+
+    func testAddedSessionLength() {
+        XCTAssertEqual(PlanPlacementRules.addedMinutes(for: nil), 30)
+        var pace = CommitmentPace.make(for: commitment("essay", by: at(23, day: 12), effort: 200), sessions: [], now: now)
+        XCTAssertEqual(PlanPlacementRules.addedMinutes(for: pace), 60)
+        pace.shortByMinutes = 20
+        XCTAssertEqual(PlanPlacementRules.addedMinutes(for: pace), 30)
+        let slot = PlanPlacementRules.firstFreeSlot(on: at(0, day: 10), minutes: 45, busy: [], hours: hours, now: now,
+                                                    calendar: calendar)
+        XCTAssertEqual(slot, DateInterval(start: at(8, day: 10), duration: 45 * 60))
+    }
+
+    // MARK: Rendering
+
+    /// Renders the window with sample data. With PLAN_SCREENSHOT_DIR set, also saves PNGs.
+    @MainActor
+    func testPlanWindowRendersInBothModes() throws {
+        let essay = commitment("essay", by: at(18, day: 11), effort: 360)
+        let deck = commitment("deck", by: at(12, day: 14), effort: 180)
+        let taxes = Commitment(id: "task:taxes", source: .dueDate, title: "Taxes", taskID: "taxes", reminderID: "taxes",
+                               mustBeDoneBy: at(17, day: 28), effortMinutes: 120, sessionTaskIDs: ["taxes"])
+        let blocks = [
+            block("essay", start: at(9, day: 7), minutes: 60, state: .completed),
+            block("essay", start: at(10, day: 8), minutes: 90, state: .completed),
+            block("deck", start: at(14, day: 8), minutes: 60, state: .needsReplan),
+            block("essay", start: at(14), minutes: 60),
+            block("deck", start: at(16), minutes: 45),
+            block("essay", start: at(10, day: 10), minutes: 60),
+            block("deck", start: at(13, day: 12), minutes: 60)
+        ].map { value -> DailyPlanBlock in
+            var copy = value; copy.title = value.taskID == "essay" ? "Essay draft" : "Pitch deck"; return copy
+        }
+        let renamed = [Commitment](arrayLiteral: { var c = essay; c.title = "Essay draft"; return c }(),
+                                   { var c = deck; c.title = "Pitch deck"; return c }(), taxes)
+        let all = sessions(blocks)
+        let rows = PlanRail.rows(commitments: renamed, sessions: all, now: now, calendar: calendar)
+        let busy = [PlanBusyItem(title: "Standup", interval: DateInterval(start: at(10, day: 8), duration: 1800)),
+                    PlanBusyItem(title: "Seminar", interval: DateInterval(start: at(13), duration: 3600))]
+        let snapshot = PlanSnapshot(
+            now: now, weekStart: weekStart, commitments: renamed, sessions: all, nextRows: rows.next,
+            laterRows: rows.later,
+            columns: PlanWeek.columns(weekStart: weekStart, commitments: renamed, sessions: all, busy: busy,
+                                      capacityMinutes: 120, now: now, calendar: calendar),
+            doneByDay: PlanWeek.doneMinutesByDay(weekStart: weekStart, runs: [], sessions: all, now: now,
+                                                 calendar: calendar),
+            capacityMinutes: 120)
+        let directory = ProcessInfo.processInfo.environment["PLAN_SCREENSHOT_DIR"].map(URL.init(fileURLWithPath:))
+        for mode in PlanDisplayMode.allCases {
+            let model = PlanWindowModel(now: now, calendar: calendar)
+            model.mode = mode
+            if mode == .spread { model.selectedSessionID = all.first { $0.start == at(14) }?.id }
+            let navigation = CalendarNavigation(date: now, mode: .week, calendar: calendar)
+            navigation.showsTasks = false
+            let view = PlanContentView(snapshot: snapshot, model: model, actions: PlanActions()) {
+                WeeklyCalendarView(navigation: navigation, usesLiveData: false)
+            }
+            .environment(\.calendar, calendar).environment(\.timeZone, calendar.timeZone)
+            .frame(width: 1280, height: 860)
+            let hosting = NSHostingView(rootView: view)
+            hosting.frame = NSRect(x: 0, y: 0, width: 1280, height: 860)
+            hosting.layoutSubtreeIfNeeded()
+            let bitmap = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+            hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+            XCTAssertEqual(bitmap.pixelsWide > 0, true)
+            if let directory {
+                let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                try data.write(to: directory.appendingPathComponent("plan-window-\(mode.rawValue.lowercased()).png"))
+            }
+        }
+    }
+}

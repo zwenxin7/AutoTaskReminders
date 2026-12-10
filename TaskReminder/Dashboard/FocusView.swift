@@ -211,8 +211,13 @@ private struct FocusNowLine: View {
     }
 
     private var planButton: some View {
-        Button("Plan today") { store.openPlan(.today) }
-            .buttonStyle(PillButtonStyle(size: .regular)).accessibilityIdentifier("focus-plan-today")
+        HStack(spacing: Spacing.sm) {
+            Button("Plan today") { store.openPlan(.today) }
+                .buttonStyle(PillButtonStyle(size: .regular)).accessibilityIdentifier("focus-plan-today")
+            Button("Plan") { PlanWindowController.shared.showWindow() }
+                .buttonStyle(PillButtonStyle(kind: .quiet, size: .regular)).accessibilityIdentifier("focus-open-plan")
+                .help("Open the Plan window: what must be done by when, spread over the week")
+        }
     }
 }
 
