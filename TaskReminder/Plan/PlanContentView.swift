@@ -17,50 +17,39 @@ struct PlanActions {
     var runwayTap: (RunwayRow, RunwayCell) -> Void = { _, _ in }
     var delete: (PlanSession) -> Void = { _ in }
     var undoToast: (PlanToast) -> Void = { _ in }
+    /// A session dragged or resized on the hour grid, to its new time.
+    var moveTo: (PlanSession, DateInterval) -> Void = { _, _ in }
+    /// A session added on the hour grid: task ID, start, minutes.
+    var addAt: (String, Date, Int) -> Void = { _, _, _ in }
 }
 
-struct PlanContentView<Hours: View>: View {
+struct PlanContentView: View {
     let snapshot: PlanSnapshot
     @ObservedObject var model: PlanWindowModel
     var actions: PlanActions
-    @ViewBuilder var hours: () -> Hours
 
     private var calendar: Calendar { model.calendar }
 
     var body: some View {
         VStack(spacing: 14) {
             header
-            if model.mode == .spread {
-                ScrollViewReader { proxy in
+            // One vertical scroll for the whole page, in both views. The hour grid shows the whole
+            // day at once, so nothing scrolls inside it.
+            ScrollViewReader { proxy in
                 ScrollView(.vertical) {
                     VStack(spacing: 14) {
                         rail
                         runway
                         modeSwitch
                         if isThisWeek, let next = snapshot.nextUp { upNext(next) }
-                        spread
+                        if model.mode == .spread { spread } else if let hours = snapshot.hours { hoursGrid(hours) }
                         if let session = snapshot.session(id: model.selectedSessionID) { drawer(session) }
-                        footer
+                        if model.mode == .spread { footer }
                     }
-                    .padding(.bottom, 4)
+                    .padding(.top, 2).padding(.bottom, 4)
                 }
                 .onAppear { reveal(model.focusedCommitmentID, proxy) }
                 .onChange(of: model.focusedCommitmentID) { reveal($0, proxy) }
-                }
-            } else {
-                // Hours has exactly one vertical scroll: the hour grid's own. The list above it gets
-                // a capped height and scrolls by itself, so a long list can't squeeze the grid away.
-                GeometryReader { geometry in
-                    VStack(spacing: 14) {
-                        ScrollView(.vertical) { VStack(spacing: 14) { rail; runway } }
-                            .frame(height: PlanLayout.hoursRailHeight(available: geometry.size.height))
-                        modeSwitch
-                        hours()
-                            .clipShape(RoundedRectangle(cornerRadius: PlanStyle.radius, style: .continuous))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .layoutPriority(1)
-                    }
-                }
             }
         }
         .padding(.horizontal, 22).padding(.top, 30).padding(.bottom, 18)
@@ -68,6 +57,12 @@ struct PlanContentView<Hours: View>: View {
         .foregroundColor(PlanStyle.ink)
         .overlay(alignment: .bottom) { toastView }
         .environment(\.colorScheme, .light)
+    }
+
+    private func hoursGrid(_ hours: PlanHoursPresentation) -> some View {
+        PlanHoursView(hours: hours, choices: snapshot.addChoices, now: snapshot.now, calendar: calendar,
+                      selection: $model.selectedSessionID, actions: actions,
+                      onPreviousWeek: { model.moveWeek(-1) }, onNextWeek: { model.moveWeek(1) })
     }
 
     // MARK: Header

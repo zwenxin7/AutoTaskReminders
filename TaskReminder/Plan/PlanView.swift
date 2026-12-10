@@ -21,9 +21,7 @@ struct PlanView: View {
 
     var body: some View {
         let snapshot = makeSnapshot()
-        PlanContentView(snapshot: snapshot, model: model, actions: actions(snapshot)) {
-            WeeklyCalendarView(navigation: model.hoursNavigation)
-        }
+        PlanContentView(snapshot: snapshot, model: model, actions: actions(snapshot))
         .task(id: model.weekStart) {
             // Two weeks, so the runway's second week finds free time too.
             let next = calendar.date(byAdding: .day, value: 7, to: model.weekStart)!
@@ -65,8 +63,11 @@ struct PlanView: View {
         var snapshot = PlanSnapshot.make(now: Date(), weekStart: model.weekStart, plans: store.plans, tasks: tasks,
                                  preferences: preferences.value, blocks: dailyPlan.plannedCalendarBlocks, anchors: store.anchors, busy: busy,
                                  runs: work.runs, capacityMinutes: PlanCapacity.usualMinutesPerDay(focus.history),
+                                 activeStartMinutes: SettingsManager.shared.settings.activeTimeStartMinutes,
+                                 activeEndMinutes: SettingsManager.shared.settings.activeTimeEndMinutes,
                                  calendar: calendar)
         snapshot.nextUp = MomentumCoordinator.shared.nextUp()
+        snapshot.addChoices = PlanTaskChoice.make(commitments: snapshot.commitments, tasks: tasks)
         return snapshot
     }
 
@@ -89,7 +90,9 @@ struct PlanView: View {
                 model.toast = nil
                 undoManager?.removeAllActions(withTarget: model)
                 model.fail(toast.undo?())
-            })
+            },
+            moveTo: { session, interval in moveSession(session, to: interval) },
+            addAt: { taskID, start, minutes in add(taskID: taskID, at: start, minutes: minutes) })
     }
 
     /// Shows a confirmation with Undo, and lets ⌘Z undo it too.
@@ -209,6 +212,38 @@ struct PlanView: View {
             case .success(let saved): done("Moved to \(day.formatted(.dateTime.weekday(.wide)))") { later.restoreAnchor(saved, to: anchor) }
             case .failure(let error): model.fail(error.message)
             }
+        }
+    }
+
+    /// An exact time chosen on the hour grid. Overlaps are allowed, as in Calendar.
+    private func moveSession(_ session: PlanSession, to interval: DateInterval) {
+        guard interval.start != session.start || Int(interval.duration / 60) != session.minutes else { return }
+        switch session.source {
+        case .block(let id):
+            guard let block = dailyPlan.scheduledBlock(id: id) else { return model.fail("This session changed. Select it again.") }
+            switch later.edit(block, to: interval) {
+            case .success(let saved): done("Moved to \(interval.start.formatted(date: .omitted, time: .shortened))") { later.revert(saved, to: block) }
+            case .failure(let error): model.fail(error.message)
+            }
+        case .anchor(let id):
+            guard let anchor = store.anchors.first(where: { $0.id == id }) else { return model.fail("This focus block changed. Select it again.") }
+            switch later.editAnchor(anchor, to: interval) {
+            case .success(let saved): done("Moved to \(interval.start.formatted(date: .omitted, time: .shortened))") { later.restoreAnchor(saved, to: anchor) }
+            case .failure(let error): model.fail(error.message)
+            }
+        }
+    }
+
+    private func add(taskID: String, at start: Date, minutes: Int) {
+        guard let task = sync.planningTasks.first(where: { $0.id == taskID }) else {
+            return model.fail("This task is no longer available.")
+        }
+        let block = DailyPlanBlock(task: task, startDate: start, durationMinutes: minutes)
+        if let error = dailyPlan.editCalendarBlock(block, replacing: nil, tasks: sync.planningTasks) { return model.fail(error) }
+        guard let saved = dailyPlan.scheduledBlock(id: block.id) else { return }
+        model.selectedSessionID = "block:\(saved.id)"
+        done("Added \(task.title) at \(start.formatted(date: .omitted, time: .shortened))") {
+            dailyPlan.revertCalendarBlock(saved, to: nil)
         }
     }
 

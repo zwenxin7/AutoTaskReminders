@@ -219,6 +219,11 @@ final class PlanWindowPresentationTests: XCTestCase {
             capacityMinutes: 120)
         snapshot.runway = RunwayPresentation.make(start: weekStart, commitments: renamed, sessions: all,
                                                   capacityMinutes: 120, now: now, calendar: calendar)
+        let events = busy + [PlanBusyItem(title: "ECON 400", interval: DateInterval(start: at(13, day: 7), end: at(15, day: 7))),
+                             PlanBusyItem(title: "Shift", interval: DateInterval(start: at(17, day: 10), end: at(21, day: 10)))]
+        snapshot.hours = PlanHoursPresentation.make(weekStart: weekStart, commitments: renamed, sessions: all, busy: events,
+                                                    activeStartMinutes: 8 * 60, activeEndMinutes: 22 * 60 - 1,
+                                                    now: now, calendar: calendar)
         let directory = ProcessInfo.processInfo.environment["PLAN_SCREENSHOT_DIR"].map(URL.init(fileURLWithPath:))
         let suite = "PlanRender.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -229,13 +234,13 @@ final class PlanWindowPresentationTests: XCTestCase {
             if mode == .spread { model.selectedSessionID = all.first { $0.start == at(14) }?.id }
             let navigation = CalendarNavigation(date: now, mode: .week, calendar: calendar)
             navigation.showsTasks = false
-            let view = PlanContentView(snapshot: snapshot, model: model, actions: PlanActions()) {
-                WeeklyCalendarView(navigation: navigation, usesLiveData: false)
-            }
+            let view = PlanContentView(snapshot: snapshot, model: model, actions: PlanActions())
             .environment(\.calendar, calendar).environment(\.timeZone, calendar.timeZone)
-            .frame(width: 1280, height: 860)
-            let hosting = NSHostingView(rootView: view)
-            hosting.frame = NSRect(x: 0, y: 0, width: 1280, height: 860)
+            // Tall enough for Hours to show its whole grid below the runway.
+            let height: CGFloat = mode == .hours ? 1800 : 860
+            let sized = view.frame(width: 1280, height: height)
+            let hosting = NSHostingView(rootView: sized)
+            hosting.frame = NSRect(x: 0, y: 0, width: 1280, height: height)
             hosting.layoutSubtreeIfNeeded()
             let bitmap = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
             hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
@@ -421,5 +426,89 @@ final class RunwayTests: XCTestCase {
             let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
             try data.write(to: URL(fileURLWithPath: directory).appendingPathComponent("plan-window-runway.png"))
         }
+    }
+}
+
+final class PlanHoursTests: XCTestCase {
+    private let calendar: Calendar = {
+        var value = Calendar(identifier: .gregorian)
+        value.timeZone = TimeZone(identifier: "America/New_York")!
+        return value
+    }()
+    private func at(_ hour: Int, _ minute: Int = 0, day: Int = 9) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))!
+    }
+    private func block(_ taskID: String, start: Date, minutes: Int = 60,
+                       state: DailyPlanBlock.State = .pending) -> DailyPlanBlock {
+        var value = DailyPlanBlock(task: TaskItem(id: taskID, title: taskID.capitalized, reminderID: taskID),
+                                   startDate: start, durationMinutes: minutes)
+        value.state = state
+        return value
+    }
+
+    func testBlockStylesDayTotalsFlagsAndOverlaps() {
+        let essay = Commitment(id: "task:essay", source: .dueDate, title: "Essay", taskID: "essay", reminderID: "essay",
+                               mustBeDoneBy: at(18, day: 10), effortMinutes: 240, sessionTaskIDs: ["essay"])
+        let sessions = PlanSessionReader.sessions(blocks: [
+            block("essay", start: at(7), minutes: 60, state: .completed),
+            block("essay", start: at(14), minutes: 90),
+            block("essay", start: at(6, 30), minutes: 30, state: .needsReplan),
+            block("errand", start: at(14, 30), minutes: 30),
+            block("essay", start: at(9, day: 8), minutes: 45, state: .moved)
+        ], anchors: [], now: at(9))
+        let busy = [PlanBusyItem(title: "Class", interval: DateInterval(start: at(13), end: at(15)))]
+        let hours = PlanHoursPresentation.make(weekStart: at(0, day: 7), commitments: [essay], sessions: sessions, busy: busy,
+                                               activeStartMinutes: 8 * 60, activeEndMinutes: 22 * 60 - 1, now: at(9),
+                                               calendar: calendar)
+        XCTAssertEqual(hours.title, "Week of Dec 7 – Dec 13")
+        XCTAssertEqual(hours.days.count, 7)
+        let today = hours.days[2]
+        XCTAssertTrue(today.isToday)
+        XCTAssertEqual(today.loadMinutes, 180, "Done and planned count, missed doesn't.")
+        XCTAssertEqual(today.blocks.map(\.style), [.missed, .done, .event, .planned, .neutral])
+        XCTAssertEqual(today.blocks.map(\.title), ["Missed: Essay", "✓ Essay", "Class", "Essay", "Errand"])
+        XCTAssertEqual(today.blocks[2].timeText, "1:00\u{202F}PM–3:00\u{202F}PM")
+        XCTAssertEqual(today.blocks[3].colorHex, PlanPalette.colorHex(for: essay.id))
+        XCTAssertEqual(today.blocks[4].colorHex, PlanPalette.neutral)
+        XCTAssertEqual(Set(today.blocks.filter { $0.start >= at(13) }.map(\.columnCount)), [3], "Class, essay and errand overlap.")
+        XCTAssertFalse(today.blocks[2].isEditable)
+        XCTAssertFalse(today.blocks[1].isEditable, "Finished sessions stay put.")
+        XCTAssertTrue(today.blocks[3].isEditable)
+        XCTAssertTrue(hours.days[1].blocks.isEmpty, "Moved sessions are hidden.")
+        XCTAssertEqual(hours.days[3].flags.map(\.title), ["Essay"])
+        // The day starts earlier to fit the 6:30 AM session.
+        XCTAssertEqual(hours.firstHour, 6)
+        XCTAssertEqual(hours.lastHour, 22)
+    }
+
+    func testHourRangeUsesActiveHoursOrEightToTen() {
+        XCTAssertTrue(PlanHoursPresentation.hourRange(activeStartMinutes: 0, activeEndMinutes: 1439, blocks: [], calendar: calendar)
+            == (8, 22))
+        XCTAssertTrue(PlanHoursPresentation.hourRange(activeStartMinutes: 9 * 60 + 30, activeEndMinutes: 18 * 60 - 1, blocks: [],
+                                                      calendar: calendar) == (9, 18))
+        XCTAssertTrue(PlanHoursPresentation.hourRange(activeStartMinutes: nil, activeEndMinutes: nil, blocks: [], calendar: calendar)
+            == (8, 22))
+        XCTAssertEqual(PlanHoursView.hourLabel(8), "8 AM")
+        XCTAssertEqual(PlanHoursView.hourLabel(12), "12 PM")
+        XCTAssertEqual(PlanHoursView.hourLabel(15), "3 PM")
+    }
+
+    func testDraggingAndResizingSnapToQuarterHoursWithinTheDay() {
+        let block = PlanHourBlock(id: "b", session: nil, title: "Essay", start: at(14), end: at(15), style: .planned,
+                                  colorHex: "#000000", timeText: "")
+        XCTAssertEqual(PlanHoursPresentation.moved(block, days: 1, minutes: 37, calendar: calendar),
+                       DateInterval(start: at(14, 30, day: 10), end: at(15, 30, day: 10)))
+        XCTAssertEqual(PlanHoursPresentation.resized(block, minutes: 22, calendar: calendar),
+                       DateInterval(start: at(14), end: at(15, 15)))
+        XCTAssertEqual(PlanHoursPresentation.resized(block, minutes: -120, calendar: calendar).duration, 15 * 60)
+        XCTAssertEqual(PlanHoursPresentation.time(on: at(0), offsetMinutes: 97, firstHour: 8, calendar: calendar), at(9, 30))
+    }
+
+    func testAddChoicesListMustBeDoneByTasksFirst() {
+        let essay = Commitment(id: "task:essay", source: .dueDate, title: "Essay", taskID: "essay", reminderID: "essay",
+                               mustBeDoneBy: at(18, day: 10), effortMinutes: 240, sessionTaskIDs: ["essay"])
+        let tasks = [TaskItem(id: "b", title: "Buy milk"), TaskItem(id: "essay", title: "Essay"), TaskItem(id: "a", title: "Answer email")]
+        XCTAssertEqual(PlanTaskChoice.make(commitments: [essay], tasks: tasks).map(\.id), ["essay", "a", "b"])
+        XCTAssertEqual(PlanTaskChoice.make(commitments: [essay], tasks: tasks, limit: 2).map(\.id), ["essay", "a"])
     }
 }

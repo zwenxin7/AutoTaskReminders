@@ -442,3 +442,144 @@ enum PlanSheetChoices {
         return "\(PlanText.daysLeft(days)) · about \(PlanText.duration(perDay))/day needed"
     }
 }
+
+// MARK: Hours
+
+/// One block on the Plan window's hour grid.
+struct PlanHourBlock: Identifiable, Equatable {
+    enum Style: Equatable {
+        /// A must-be-done-by session that's finished: solid, white text, ✓.
+        case done
+        /// A must-be-done-by session ahead: tinted with a colored border.
+        case planned
+        /// A missed session: orange dashes.
+        case missed
+        /// Any other task's session: neutral grey.
+        case neutral
+        /// A class, shift or calendar event: grey hatching.
+        case event
+    }
+
+    var id: String
+    var session: PlanSession?
+    var title: String
+    var start: Date
+    var end: Date
+    var style: Style
+    var colorHex: String
+    var timeText: String
+    /// Side-by-side placement when blocks overlap.
+    var column = 0
+    var columnCount = 1
+
+    var isEditable: Bool { session != nil && (style == .planned || style == .missed || style == .neutral) }
+}
+
+struct PlanHoursDay: Identifiable, Equatable {
+    var id: Date { date }
+    var date: Date
+    var isToday: Bool
+    var loadMinutes: Int
+    var flags: [PlanFlag]
+    var blocks: [PlanHourBlock]
+}
+
+/// The week as hours: the user's day, every session and event, and the must-be-done-by flags.
+struct PlanHoursPresentation: Equatable {
+    var days: [PlanHoursDay]
+    /// Hours shown, from the start of `firstHour` to the end of `lastHour - 1`.
+    var firstHour: Int
+    var lastHour: Int
+
+    var title: String = ""
+
+    /// The user's day from Active Hours; the whole day means 8 AM to 10 PM. Widened to fit any
+    /// block outside it.
+    static func hourRange(activeStartMinutes: Int?, activeEndMinutes: Int?, blocks: [PlanHourBlock],
+                          calendar: Calendar) -> (first: Int, last: Int) {
+        var start = activeStartMinutes ?? 0
+        var end = activeEndMinutes ?? 1_439
+        if start == 0 && end >= 1_439 || end <= start { start = 8 * 60; end = 22 * 60 - 1 }
+        var first = start / 60
+        var last = Int((Double(end + 1) / 60).rounded(.up))
+        for block in blocks {
+            let startHour = calendar.component(.hour, from: block.start)
+            let endParts = calendar.dateComponents([.hour, .minute], from: block.end)
+            let endHour = (endParts.hour ?? 0) + ((endParts.minute ?? 0) > 0 ? 1 : 0)
+            first = min(first, startHour)
+            if calendar.isDate(block.start, inSameDayAs: block.end) { last = max(last, endHour) } else { last = 24 }
+        }
+        return (max(0, first), min(24, max(last, first + 1)))
+    }
+
+    static func make(weekStart: Date, commitments: [Commitment], sessions: [PlanSession], busy: [PlanBusyItem],
+                     activeStartMinutes: Int?, activeEndMinutes: Int?, now: Date,
+                     calendar: Calendar) -> PlanHoursPresentation {
+        let time = Date.FormatStyle(date: .omitted, time: .shortened, timeZone: calendar.timeZone)
+        var all: [PlanHourBlock] = []
+        let days = PlanWeek.days(weekStart: weekStart, calendar: calendar).map { day -> PlanHoursDay in
+            var blocks: [PlanHourBlock] = sessions.filter {
+                calendar.isDate($0.start, inSameDayAs: day) && $0.state != .moved
+            }.map { session in
+                let owner = PlanWeek.commitment(for: session, in: commitments)
+                let style: PlanHourBlock.Style
+                switch session.state {
+                case .done: style = owner == nil ? .neutral : .done
+                case .missed: style = .missed
+                default: style = owner == nil ? .neutral : .planned
+                }
+                return PlanHourBlock(
+                    id: session.id, session: session,
+                    title: style == .missed ? "Missed: \(session.title)" : style == .done ? "✓ \(session.title)" : session.title,
+                    start: session.start, end: session.end, style: style,
+                    colorHex: owner.map { PlanPalette.colorHex(for: $0.id) } ?? PlanPalette.neutral,
+                    timeText: "\(session.start.formatted(time)) · \(PlanText.duration(session.minutes))")
+            }
+            blocks += busy.filter { calendar.isDate($0.interval.start, inSameDayAs: day) }.enumerated().map { index, item in
+                PlanHourBlock(id: "event-\(item.title)-\(item.interval.start.timeIntervalSinceReferenceDate)-\(index)",
+                              session: nil, title: item.title, start: item.interval.start, end: item.interval.end,
+                              style: .event, colorHex: PlanPalette.neutral,
+                              timeText: "\(item.interval.start.formatted(time))–\(item.interval.end.formatted(time))")
+            }
+            let columns = CalendarGridRules.columns(blocks.map { ($0.id, DateInterval(start: $0.start, end: max($0.end, $0.start))) })
+            for index in blocks.indices {
+                if let placement = columns[blocks[index].id] {
+                    blocks[index].column = placement.0
+                    blocks[index].columnCount = placement.1
+                }
+            }
+            blocks.sort { $0.start != $1.start ? $0.start < $1.start : $0.id < $1.id }
+            all += blocks
+            let load = sessions.filter {
+                calendar.isDate($0.start, inSameDayAs: day) && ($0.state == .planned || $0.state == .done)
+            }.reduce(0) { $0 + $1.minutes }
+            let flags = commitments.filter { calendar.isDate($0.mustBeDoneBy, inSameDayAs: day) }
+                .map { PlanFlag(id: $0.id, title: $0.title, colorHex: PlanPalette.colorHex(for: $0.id)) }
+            return PlanHoursDay(date: day, isToday: calendar.isDate(day, inSameDayAs: now), loadMinutes: load,
+                                flags: flags, blocks: blocks)
+        }
+        let range = hourRange(activeStartMinutes: activeStartMinutes, activeEndMinutes: activeEndMinutes,
+                              blocks: all, calendar: calendar)
+        let end = calendar.date(byAdding: .day, value: 6, to: weekStart) ?? weekStart
+        let format = Date.FormatStyle(timeZone: calendar.timeZone).month(.abbreviated).day()
+        return PlanHoursPresentation(days: days, firstHour: range.first, lastHour: range.last,
+                                     title: "Week of \(weekStart.formatted(format)) – \(end.formatted(format))")
+    }
+
+    /// Where a dragged block lands: whole days across, quarter hours down, kept inside its day.
+    static func moved(_ block: PlanHourBlock, days: Int, minutes: Double, calendar: Calendar) -> DateInterval {
+        CalendarGridRules.moved(DateInterval(start: block.start, end: block.end), days: days, minutes: minutes,
+                                calendar: calendar)
+    }
+
+    /// A block's new length after dragging its bottom edge, in quarter hours, at least 15 minutes.
+    static func resized(_ block: PlanHourBlock, minutes: Double, calendar: Calendar) -> DateInterval {
+        CalendarGridRules.resized(DateInterval(start: block.start, end: block.end), top: false, minutes: minutes,
+                                  calendar: calendar)
+    }
+
+    /// The time at a point in a day column, snapped to quarter hours.
+    static func time(on day: Date, offsetMinutes: Double, firstHour: Int, calendar: Calendar) -> Date {
+        CalendarGridRules.date(on: day, minute: Double(firstHour * 60) + offsetMinutes, calendar: calendar)
+    }
+}

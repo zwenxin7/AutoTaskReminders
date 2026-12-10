@@ -33,11 +33,16 @@ struct PlanSnapshot {
     var nextUp: NextUp? = nil
     /// Two weeks from the shown week's Monday: only must-be-done-by items and their sessions.
     var runway: RunwayPresentation? = nil
+    /// The shown week as hours, for the Hours view.
+    var hours: PlanHoursPresentation? = nil
+    /// Tasks offered when adding on the hour grid: must-be-done-by items first.
+    var addChoices: [PlanTaskChoice] = []
 
     static func make(now: Date, weekStart: Date, plans: [LongTermPlan], tasks: [TaskItem],
                      preferences: CommitmentPreferences = CommitmentPreferences(),
                      blocks: [DailyPlanBlock], anchors: [LongTermAnchor], busy: [PlanBusyItem],
-                     runs: [WorkRun], capacityMinutes: Int, calendar: Calendar) -> PlanSnapshot {
+                     runs: [WorkRun], capacityMinutes: Int, activeStartMinutes: Int? = nil,
+                     activeEndMinutes: Int? = nil, calendar: Calendar) -> PlanSnapshot {
         let commitments = CommitmentProvider.commitments(plans: plans, tasks: tasks, preferences: preferences,
                                                          now: now, calendar: calendar)
         let sessions = PlanSessionReader.sessions(blocks: blocks, anchors: anchors, now: now)
@@ -54,11 +59,36 @@ struct PlanSnapshot {
                 .sorted { $0.1.localizedCaseInsensitiveCompare($1.1) == .orderedAscending })
         snapshot.runway = RunwayPresentation.make(start: weekStart, commitments: commitments, sessions: sessions,
                                                   capacityMinutes: capacityMinutes, now: now, calendar: calendar)
+        snapshot.hours = PlanHoursPresentation.make(weekStart: weekStart, commitments: commitments, sessions: sessions,
+                                                    busy: busy, activeStartMinutes: activeStartMinutes,
+                                                    activeEndMinutes: activeEndMinutes, now: now, calendar: calendar)
         return snapshot
     }
 
     func session(id: String?) -> PlanSession? { id.flatMap { id in sessions.first { $0.id == id } } }
     func commitment(for session: PlanSession) -> Commitment? { PlanWeek.commitment(for: session, in: commitments) }
+}
+
+struct PlanTaskChoice: Identifiable, Equatable {
+    var id: String
+    var title: String
+    var colorHex: String?
+
+    /// Must-be-done-by tasks first, in list order, then other open tasks by title, at most `limit`.
+    static func make(commitments: [Commitment], tasks: [TaskItem], limit: Int = 12) -> [PlanTaskChoice] {
+        var seen = Set<String>()
+        var result: [PlanTaskChoice] = []
+        for commitment in commitments {
+            guard let id = commitment.taskID, seen.insert(id).inserted else { continue }
+            result.append(PlanTaskChoice(id: id, title: commitment.title, colorHex: PlanPalette.colorHex(for: commitment.id)))
+        }
+        for task in tasks.filter({ !$0.isCompleted }).sorted(by: {
+            $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+        }) where result.count < limit && seen.insert(task.id).inserted {
+            result.append(PlanTaskChoice(id: task.id, title: task.title.isEmpty ? "Untitled task" : task.title, colorHex: nil))
+        }
+        return result
+    }
 }
 
 @MainActor
