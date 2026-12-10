@@ -53,6 +53,7 @@ struct PlanContentView<Hours: View>: View {
         VStack(spacing: 14) {
             header
             if model.mode == .spread {
+                ScrollViewReader { proxy in
                 ScrollView(.vertical) {
                     VStack(spacing: 14) {
                         rail
@@ -62,6 +63,9 @@ struct PlanContentView<Hours: View>: View {
                         footer
                     }
                     .padding(.bottom, 4)
+                }
+                .onAppear { reveal(model.focusedCommitmentID, proxy) }
+                .onChange(of: model.focusedCommitmentID) { reveal($0, proxy) }
                 }
             } else {
                 // Hours has exactly one vertical scroll: the hour grid's own. The list above it gets
@@ -139,16 +143,38 @@ struct PlanContentView<Hours: View>: View {
                     Text("Nothing has a date yet. Tasks with a due date in Reminders show here.")
                         .font(.system(size: 13)).foregroundColor(PlanStyle.secondary)
                 }
-                ForEach(snapshot.nextRows) { PlanRailRowView(row: $0, actions: actions) }
+                ForEach(snapshot.nextRows) { railRow($0) }
                 if !snapshot.laterRows.isEmpty {
                     DisclosureGroup(isExpanded: $model.showsLater) {
-                        VStack(spacing: 10) { ForEach(snapshot.laterRows) { PlanRailRowView(row: $0, actions: actions) } }
+                        VStack(spacing: 10) { ForEach(snapshot.laterRows) { railRow($0) } }
                             .padding(.top, 8)
                     } label: {
                         Text("Later (\(snapshot.laterRows.count))").font(.system(size: 13, weight: .semibold))
                     }
                 }
             }
+        }
+    }
+
+    private func railRow(_ row: PlanRailRow) -> some View {
+        let focused = model.focusedCommitmentID == row.id
+        return PlanRailRowView(row: row, actions: actions)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(focused ? Color(hex: row.colorHex).opacity(0.10) : Color.clear))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(focused ? Color(hex: row.colorHex) : Color.clear, lineWidth: 1.5))
+            .padding(.horizontal, -8)
+            .id(row.id)
+    }
+
+    /// Opens Later if needed and scrolls the item into view. The highlight fades after a while.
+    private func reveal(_ id: String?, _ proxy: ScrollViewProxy) {
+        guard let id else { return }
+        if snapshot.laterRows.contains(where: { $0.id == id }) { model.showsLater = true }
+        DispatchQueue.main.async { withAnimation { proxy.scrollTo(id, anchor: .center) } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+            if model.focusedCommitmentID == id { model.focusedCommitmentID = nil }
         }
     }
 

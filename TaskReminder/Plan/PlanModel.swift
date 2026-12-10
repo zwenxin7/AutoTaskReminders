@@ -64,6 +64,8 @@ final class PlanWindowModel: ObservableObject {
     @Published var error: String?
     @Published var weekEvents: [CalendarEventSnapshot] = []
     @Published var isWorking = false
+    /// The item opened from a mark elsewhere. It's highlighted and scrolled into view.
+    @Published var focusedCommitmentID: String?
     let hoursNavigation: CalendarNavigation
     let calendar: Calendar
     private var weekSync: AnyCancellable?
@@ -91,6 +93,12 @@ final class PlanWindowModel: ObservableObject {
     }
 
     func goToThisWeek() { show(weekOf: Date()) }
+
+    /// Shows one must-be-done-by item: the list is in Spread, which scrolls it into view.
+    func focus(commitmentID: String) {
+        mode = .spread
+        focusedCommitmentID = commitmentID
+    }
 
     func report(_ message: String?, undo: (() -> String?)? = nil) {
         guard let message else { return }

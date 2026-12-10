@@ -260,3 +260,38 @@ enum PlanLayout {
         min(max(available * 0.32, 120), 280)
     }
 }
+
+// MARK: Marks in other task lists
+
+/// How a task shows that it's on the must-be-done-by list, in the Dashboard, the deadline column
+/// and the sidebar.
+struct CommitmentBadge: Equatable {
+    var commitmentID: String
+    var title: String
+    var mustBeDoneBy: Date
+    /// Work still uncovered by planned sessions. Nil when on pace.
+    var shortByMinutes: Int?
+    var isPastDue: Bool
+
+    var label: String? {
+        guard let shortByMinutes else { return nil }
+        return isPastDue ? "past due · \(PlanText.duration(shortByMinutes)) left"
+            : "short by \(PlanText.duration(shortByMinutes))"
+    }
+
+    /// One badge per task, keyed by the task's ID and its Reminder ID.
+    static func badges(commitments: [Commitment], sessions: [PlanSession], now: Date) -> [String: CommitmentBadge] {
+        var result: [String: CommitmentBadge] = [:]
+        for commitment in commitments {
+            let pace = CommitmentPace.make(for: commitment, sessions: sessions, now: now)
+            let behind = pace.isPastDue ? pace.remainingMinutes : pace.shortByMinutes
+            let badge = CommitmentBadge(commitmentID: commitment.id, title: commitment.title,
+                                        mustBeDoneBy: commitment.mustBeDoneBy,
+                                        shortByMinutes: behind > 0 ? behind : nil, isPastDue: pace.isPastDue)
+            for key in [commitment.taskID, commitment.reminderID].compactMap({ $0 }) where !key.isEmpty {
+                result[key] = badge
+            }
+        }
+        return result
+    }
+}

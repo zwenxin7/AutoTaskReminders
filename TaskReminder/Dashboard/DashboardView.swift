@@ -1909,6 +1909,7 @@ struct DashboardTaskRow: View {
                     .accessibilityValue(editor.isExpanded ? "Details expanded" : "Details collapsed")
                     .accessibilityIdentifier("dashboard-task-details-\(task.id)")
                 }
+                CommitmentMarker(task: task)
                 if let onChooseTime { PlanningTaskButton(task: task, onChooseTime: onChooseTime) }
                 FocusMenu(taskID: task.id, title: task.title)
             }

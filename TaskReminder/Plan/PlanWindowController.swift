@@ -17,6 +17,12 @@ final class PlanWindowController: NSObject, NSWindowDelegate {
 
     func closeWindow() { window?.close() }
 
+    /// Opens the window with one must-be-done-by item in view and highlighted.
+    func showWindow(focusing commitmentID: String) {
+        model.focus(commitmentID: commitmentID)
+        showWindow()
+    }
+
     func showWindow(on date: Date? = nil) {
         if let date { model.show(weekOf: date) }
         if window == nil {

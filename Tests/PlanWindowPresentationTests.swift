@@ -242,3 +242,42 @@ final class PlanWindowPresentationTests: XCTestCase {
         }
     }
 }
+
+final class CommitmentBadgeTests: XCTestCase {
+    private let calendar: Calendar = {
+        var value = Calendar(identifier: .gregorian)
+        value.timeZone = TimeZone(identifier: "America/New_York")!
+        return value
+    }()
+    private func at(_ hour: Int, day: Int = 9) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour))!
+    }
+
+    func testBadgesShowShortByOnlyWhenBehindAndKeyByTaskAndReminder() {
+        let behind = Commitment(id: "task:essay", source: .dueDate, title: "Essay", taskID: "essay-id", reminderID: "essay",
+                                mustBeDoneBy: at(18, day: 12), effortMinutes: 150, sessionTaskIDs: ["essay-id"])
+        let onPace = Commitment(id: "task:deck", source: .dueDate, title: "Deck", taskID: "deck", reminderID: "deck",
+                                mustBeDoneBy: at(18, day: 12), effortMinutes: 60, sessionTaskIDs: ["deck"])
+        let late = Commitment(id: "task:old", source: .dueDate, title: "Old", taskID: "old", reminderID: "old",
+                              mustBeDoneBy: at(8), effortMinutes: 45, sessionTaskIDs: ["old"])
+        var block = DailyPlanBlock(task: TaskItem(id: "deck", reminderID: "deck"), startDate: at(14, day: 10), durationMinutes: 60)
+        block.state = .pending
+        let sessions = PlanSessionReader.sessions(blocks: [block], anchors: [], now: at(9))
+        let badges = CommitmentBadge.badges(commitments: [behind, onPace, late], sessions: sessions, now: at(9))
+        XCTAssertEqual(badges["essay-id"]?.label, "short by 2h 30m")
+        XCTAssertEqual(badges["essay"]?.commitmentID, "task:essay", "Found by Reminder ID too.")
+        XCTAssertNotNil(badges["deck"])
+        XCTAssertNil(badges["deck"]?.label, "On pace shows only the flag.")
+        XCTAssertEqual(badges["old"]?.label, "past due · 45m left")
+        XCTAssertNil(badges["unrelated"])
+    }
+
+    @MainActor
+    func testOpeningFromAMarkFocusesThatItemInSpread() {
+        let model = PlanWindowModel()
+        model.mode = .hours
+        model.focus(commitmentID: "task:essay")
+        XCTAssertEqual(model.mode, .spread)
+        XCTAssertEqual(model.focusedCommitmentID, "task:essay")
+    }
+}

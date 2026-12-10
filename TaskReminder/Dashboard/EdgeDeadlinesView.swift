@@ -502,6 +502,7 @@ private struct EdgeDeadlineTaskRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .help([task.focusTitle.isEmpty ? title : task.focusTitle, lateDetail].compactMap { $0 }.joined(separator: "\n"))
                 .accessibilityLabel([title, lateDetail].compactMap { $0 }.joined(separator: ", "))
+            CommitmentMarker(task: task, compact: true)
             // The suggested time needs this space while the row is in use.
             if !isActive { detail }
             EdgePlanControl(task: task, session: session, now: now, isActive: isActive,

@@ -1,0 +1,71 @@
+import Combine
+import SwiftUI
+
+/// Keeps one up-to-date badge per task, so task rows elsewhere don't each rebuild the list.
+@MainActor
+final class CommitmentStatusStore: ObservableObject {
+    static let shared = CommitmentStatusStore()
+    @Published private(set) var badges: [String: CommitmentBadge] = [:]
+    private var changes: AnyCancellable?
+    private var clock: Timer?
+
+    init() {
+        let triggers: [AnyPublisher<Void, Never>] = [
+            DailyPlanManager.shared.$calendarRevision.map { _ in () }.eraseToAnyPublisher(),
+            LongTermStore.shared.$plans.map { _ in () }.eraseToAnyPublisher(),
+            LongTermStore.shared.$anchors.map { _ in () }.eraseToAnyPublisher(),
+            ReminderSyncEngine.shared.$allTasks.map { _ in () }.eraseToAnyPublisher(),
+            CommitmentPreferencesStore.shared.$value.map { _ in () }.eraseToAnyPublisher()
+        ]
+        changes = Publishers.MergeMany(triggers)
+            .debounce(for: .milliseconds(300), scheduler: RunLoop.main)
+            .sink { [weak self] in self?.refresh() }
+        clock = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refresh() }
+        }
+        refresh()
+    }
+
+    func refresh() {
+        let planner = CommitmentPlanner.shared
+        let next = CommitmentBadge.badges(commitments: planner.commitments(tasks: ReminderSyncEngine.shared.topLevelTasks),
+                                          sessions: planner.sessions, now: Date())
+        if next != badges { badges = next }
+    }
+
+    func badge(for task: TaskItem) -> CommitmentBadge? { badges[task.id] ?? badges[task.reminderID] }
+}
+
+/// A small flag on a task that's on the must-be-done-by list, with "short by" when behind.
+/// Clicking it opens the Plan window on that item.
+struct CommitmentMarker: View {
+    let task: TaskItem
+    var compact = false
+    @ObservedObject private var statuses = CommitmentStatusStore.shared
+
+    var body: some View {
+        if let badge = statuses.badge(for: task) {
+            Button {
+                PlanWindowController.shared.showWindow(focusing: badge.commitmentID)
+            } label: {
+                HStack(spacing: 3) {
+                    Text("⚑").font(.system(size: compact ? 9 : 10))
+                    if let label = badge.label {
+                        Text(label).font(.system(size: compact ? 9 : 10, weight: .semibold)).monospacedDigit()
+                            .lineLimit(1).fixedSize()
+                    }
+                }
+                .foregroundColor(Color(hex: badge.label == nil ? PlanPalette.colorHex(for: badge.commitmentID)
+                                       : PlanPalette.short.text))
+                .padding(.horizontal, badge.label == nil ? 2 : 5).padding(.vertical, 1)
+                .background(Capsule().fill(Color(hex: PlanPalette.short.fill)).opacity(badge.label == nil ? 0 : 1))
+            }
+            .buttonStyle(.plain)
+            .help("Must be done by \(badge.mustBeDoneBy.formatted(date: .abbreviated, time: .omitted))"
+                  + (badge.label.map { " · \($0)" } ?? " · on pace") + ". Click to open Plan.")
+            .accessibilityLabel("Must be done by \(badge.mustBeDoneBy.formatted(date: .abbreviated, time: .omitted))"
+                                + (badge.label.map { ", \($0)" } ?? ", on pace"))
+            .accessibilityHint("Opens the Plan window on this item")
+        }
+    }
+}
