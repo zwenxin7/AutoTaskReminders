@@ -126,3 +126,138 @@ final class MomentumTests: XCTestCase {
         XCTAssertFalse(IdleRules.isWithin(at(17, 30), hours))
     }
 }
+
+/// User action always wins over the timer. Every case runs on a fixed clock.
+final class MomentumStateTests: XCTestCase {
+    private let calendar: Calendar = {
+        var value = Calendar(identifier: .gregorian)
+        value.timeZone = TimeZone(identifier: "America/New_York")!
+        return value
+    }()
+    private func at(_ hour: Int, _ minute: Int = 0) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: hour, minute: minute))!
+    }
+    private func next(_ id: String) -> NextUp { NextUp(taskID: id, title: id, session: nil, detail: "") }
+    private func live(next: NextUp? = NextUp(taskID: "deck", title: "deck", session: nil, detail: ""),
+                      working: Bool = false, starts: [Date] = [], within: Bool = true,
+                      canPresent: Bool = true) -> MomentumState.Live {
+        MomentumState.Live(isWorking: working, next: next, plannedStarts: starts, isWithinHours: within,
+                           canPresent: canPresent)
+    }
+    private func shown(_ decision: MomentumState.Decision) -> String? {
+        if case .present(let next, _, _) = decision { return next.taskID }
+        return nil
+    }
+
+    func testFinishedNudgeUsesTheLiveNextAtFireTime() {
+        var state = MomentumState(now: at(9))
+        state.didFinish(taskID: "essay", at: at(10), breakMinutes: 5)
+        XCTAssertNil(shown(state.decide(at: at(10, 4), live: live())))
+        // The planned session was moved to another day: today's next is now a different task.
+        XCTAssertEqual(shown(state.decide(at: at(10, 5), live: live(next: next("errand")))), "errand")
+    }
+
+    func testNothingLeftToSuggestCancelsInsteadOfNudging() {
+        var state = MomentumState(now: at(9))
+        state.didFinish(taskID: "essay", at: at(10), breakMinutes: 5)
+        XCTAssertNil(shown(state.decide(at: at(10, 5), live: live(next: nil))), "Moved away, done or deleted.")
+        XCTAssertNil(state.nudge)
+    }
+
+    func testCompletingSomethingInBetweenReplacesThePendingNudge() {
+        var state = MomentumState(now: at(9))
+        state.didFinish(taskID: "essay", at: at(10), breakMinutes: 5)
+        state.didFinish(taskID: "deck", at: at(10, 3), breakMinutes: 5)
+        XCTAssertNil(shown(state.decide(at: at(10, 5), live: live())), "The old 10:05 nudge is gone.")
+        XCTAssertEqual(shown(state.decide(at: at(10, 8), live: live(next: next("tax")))), "tax")
+    }
+
+    func testStartingAnotherTaskCancelsAndRestartsTheIdleClock() {
+        var state = MomentumState(now: at(9))
+        state.didFinish(taskID: "essay", at: at(10), breakMinutes: 5)
+        XCTAssertNil(shown(state.decide(at: at(10, 2), live: live(working: true))))
+        XCTAssertNil(state.nudge)
+        XCTAssertEqual(state.lastAction, at(10, 2))
+        XCTAssertNil(shown(state.decide(at: at(10, 5), live: live())), "Nothing waits from before.")
+    }
+
+    func testEditingThePlanCancelsAndIdleCountsFromTheEdit() {
+        var state = MomentumState(now: at(9))
+        state.didFinish(taskID: "essay", at: at(10), breakMinutes: 5)
+        state.userActed(at: at(10, 3)) // A session moved, added or removed.
+        XCTAssertNil(shown(state.decide(at: at(10, 5), live: live())))
+        XCTAssertNil(shown(state.decide(at: at(10, 22), live: live())), "Idle waits 20 minutes from the edit.")
+        XCTAssertEqual(shown(state.decide(at: at(10, 23), live: live())), "deck")
+    }
+
+    func testNotNowStaysQuietUntilTheUserActsAgain() {
+        var state = MomentumState(now: at(9))
+        state.didFinish(taskID: "essay", at: at(10), breakMinutes: 5)
+        XCTAssertNotNil(shown(state.decide(at: at(10, 5), live: live())))
+        state.notNow(at: at(10, 6))
+        for minute in stride(from: 10, through: 59, by: 7) {
+            XCTAssertNil(shown(state.decide(at: at(10, minute), live: live())), "No timer re-fires at 10:\(minute).")
+        }
+        XCTAssertNil(shown(state.decide(at: at(14), live: live())), "Still quiet hours later with nothing planned.")
+        // Finishing something new ends the quiet time.
+        state.didFinish(taskID: "deck", at: at(14, 10), breakMinutes: 5)
+        XCTAssertEqual(shown(state.decide(at: at(14, 15), live: live(next: next("tax")))), "tax")
+    }
+
+    func testNotNowLiftsWhenTheNextPlannedSessionStarts() {
+        var state = MomentumState(now: at(9))
+        state.notNow(at: at(10))
+        let starts = [at(9), at(11)]
+        XCTAssertNil(shown(state.decide(at: at(10, 59), live: live(starts: starts))))
+        XCTAssertNil(shown(state.decide(at: at(11), live: live(starts: starts))), "Idle counts again from 11:00.")
+        XCTAssertFalse(state.isQuiet)
+        XCTAssertNil(shown(state.decide(at: at(11, 19), live: live(starts: starts))))
+        XCTAssertNotNil(shown(state.decide(at: at(11, 20), live: live(starts: starts))))
+    }
+
+    func testSnoozeIsCancelledByAnyAction() {
+        var state = MomentumState(now: at(9))
+        state.didFinish(taskID: "essay", at: at(10), breakMinutes: 5)
+        XCTAssertNotNil(shown(state.decide(at: at(10, 5), live: live())))
+        state.snooze(at: at(10, 6))
+        state.userActed(at: at(10, 8))
+        XCTAssertNil(shown(state.decide(at: at(10, 16), live: live())), "The 10:16 snooze is gone.")
+        XCTAssertNil(state.nudge)
+    }
+
+    func testSnoozeWithoutActionAsksOnceMore() {
+        var state = MomentumState(now: at(9))
+        state.didFinish(taskID: "essay", at: at(10), breakMinutes: 5)
+        _ = state.decide(at: at(10, 5), live: live())
+        state.snooze(at: at(10, 6))
+        XCTAssertNil(shown(state.decide(at: at(10, 15), live: live())))
+        XCTAssertNotNil(shown(state.decide(at: at(10, 16), live: live())))
+    }
+
+    func testUnansweredAsksTurnIntoQuietNotALoop() {
+        var state = MomentumState(now: at(9))
+        XCTAssertNotNil(shown(state.decide(at: at(9, 20), live: live())), "Idle after 20 minutes.")
+        XCTAssertNotNil(shown(state.decide(at: at(9, 25), live: live())), "One follow-up.")
+        for minute in stride(from: 26, through: 59, by: 3) {
+            XCTAssertNil(shown(state.decide(at: at(9, minute), live: live())))
+        }
+        XCTAssertTrue(state.isQuiet)
+    }
+
+    func testIdleStaysInsideScheduleHoursAndWaitsForOtherPopups() {
+        var state = MomentumState(now: at(9))
+        XCTAssertNil(shown(state.decide(at: at(9, 30), live: live(within: false))))
+        XCTAssertNil(shown(state.decide(at: at(9, 31), live: live(canPresent: false))), "Waits while a popup is open.")
+        XCTAssertNotNil(shown(state.decide(at: at(9, 32), live: live())))
+    }
+
+    func testBreakEndIsIgnoredDuringQuiet() {
+        var state = MomentumState(now: at(9))
+        state.notNow(at: at(10))
+        state.breakEnded(taskID: "essay", at: at(10, 5))
+        XCTAssertNil(state.nudge)
+        state.userActed(at: at(10, 6))
+        state.breakEnded(taskID: "essay", at: at(10, 7))
+        XCTAssertNotNil(state.nudge)
+    }
+}

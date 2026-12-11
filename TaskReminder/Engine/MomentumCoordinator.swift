@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// Keeps work moving: offers the next session after finishing, and nudges after a break ends or
@@ -8,10 +9,14 @@ final class MomentumCoordinator {
     static let shared = MomentumCoordinator()
 
     private var timer: Timer?
-    private(set) var nudge: Nudge?
-    private var lastActivity = Date()
+    private(set) var state: MomentumState
     /// Breaks already handled, by task and the timer alert that ended them.
     private var handledBreaks: [String: UUID] = [:]
+    /// The task whose finish or break the current nudge follows. Never suggested again by it.
+    private var followedTaskID: String?
+    /// Today's planned sessions and marked items as last seen, to notice plan edits.
+    private var planSignature = ""
+    private var subscriptions: [AnyCancellable] = []
     private let nowProvider: () -> Date
     private let calendar: Calendar
     private static let popupID = "momentum-nudge"
@@ -19,20 +24,43 @@ final class MomentumCoordinator {
     init(nowProvider: @escaping () -> Date = { Date() }, calendar: Calendar = .autoupdatingCurrent) {
         self.nowProvider = nowProvider
         self.calendar = calendar
+        state = MomentumState(now: nowProvider())
     }
+
+    var nudge: Nudge? { state.nudge }
 
     func start() {
         guard timer == nil else { return }
-        lastActivity = nowProvider()
+        state = MomentumState(now: nowProvider())
+        planSignature = currentPlanSignature()
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
+        // React to what the user does right away, instead of waiting for the next tick.
+        subscriptions = [
+            MiniProgressController.shared.$activeItems
+                .map { items in items.contains(where: Self.isWorking) }
+                .removeDuplicates()
+                .sink { [weak self] working in
+                    // Only the moment work starts or resumes counts, not every timer update.
+                    guard working else { return }
+                    Task { @MainActor in self?.didStartWork() }
+                },
+            Publishers.Merge3(
+                DailyPlanManager.shared.$calendarRevision.map { _ in () },
+                LongTermStore.shared.$anchors.map { _ in () },
+                CommitmentPreferencesStore.shared.$value.map { _ in () }
+            )
+            .debounce(for: .milliseconds(300), scheduler: RunLoop.main)
+            .sink { [weak self] in Task { @MainActor in self?.planMayHaveChanged() } }
+        ]
     }
 
     func stop() {
         timer?.invalidate()
         timer = nil
-        nudge = nil
+        subscriptions = []
+        state = MomentumState(now: nowProvider())
     }
 
     // MARK: What's next
@@ -66,18 +94,48 @@ final class MomentumCoordinator {
         return started
     }
 
-    // MARK: Events
+    // MARK: What the user does
 
     /// After a task is finished: the celebration offers what's next, and a nudge follows the break.
     func didFinish(taskID: String) {
-        let breakMinutes = FocusTimerSettings().breakMinutes
-        nudge = Nudge.finished(taskID: taskID, at: nowProvider(), breakMinutes: breakMinutes)
-        lastActivity = nowProvider()
+        followedTaskID = taskID
+        state.didFinish(taskID: taskID, at: nowProvider(), breakMinutes: FocusTimerSettings().breakMinutes)
+        closePopup()
     }
 
     func didStartWork() {
-        nudge = nil
-        lastActivity = nowProvider()
+        followedTaskID = nil
+        state.userActed(at: nowProvider())
+        closePopup()
+    }
+
+    /// A change to today's plan or the must-be-done-by list counts as the user acting: what the
+    /// timer had lined up may no longer be right.
+    private func planMayHaveChanged() {
+        let signature = currentPlanSignature()
+        guard signature != planSignature else { return }
+        planSignature = signature
+        followedTaskID = nil
+        state.userActed(at: nowProvider())
+        closePopup()
+    }
+
+    /// Sessions planned from now on and the marked list. Sessions passing or finishing by
+    /// themselves don't change it; moving, adding or removing one does.
+    private func currentPlanSignature() -> String {
+        let now = nowProvider()
+        let upcoming = CommitmentPlanner.shared.sessions.filter { $0.state == .planned && $0.start > now }
+            .map { "\($0.id)@\($0.start.timeIntervalSinceReferenceDate)+\($0.minutes)" }.sorted()
+        let marked = CommitmentPreferencesStore.shared.value.marked.sorted()
+        return (upcoming + ["|"] + marked).joined(separator: ",")
+    }
+
+    /// A task timer counting work or a break. A finished break waiting for a choice isn't.
+    nonisolated static func isWorking(_ item: MiniProgressItem) -> Bool {
+        item.type == .task && !item.isPaused && (item.focusTimer.map { $0.phase.isRunning } ?? true)
+    }
+
+    private func closePopup() {
         AlertWindowController.shared.closePopup(for: Self.popupID)
     }
 
@@ -86,47 +144,35 @@ final class MomentumCoordinator {
     func tick() {
         let now = nowProvider()
         let items = MiniProgressController.shared.activeItems.filter { $0.type == .task }
-        let working = items.contains { !$0.isPaused && $0.focusTimer.map { $0.phase.isRunning } ?? true }
-        if working {
-            lastActivity = now
-            if case .breakEnded = nudge?.reason {} else if nudge != nil { nudge = nil }
-        }
+        let working = items.contains(where: Self.isWorking)
         // A finished break that is still waiting gets one more ask, five minutes later.
         for item in items {
             guard let timer = item.focusTimer, timer.phase == .restComplete, let alert = timer.alertID,
                   handledBreaks[item.id] != alert else { continue }
             handledBreaks[item.id] = alert
-            if nudge == nil { nudge = .breakEnded(taskID: item.id, at: now) }
+            if state.nudge == nil {
+                followedTaskID = item.id
+                state.breakEnded(taskID: item.id, at: now)
+            }
         }
-        if case .breakEnded(let id) = nudge?.reason,
+        if case .breakEnded(let id) = state.nudge?.reason,
            items.first(where: { $0.id == id })?.focusTimer?.phase != .restComplete {
-            nudge = nil // Resumed, switched or closed.
+            state.userActed(at: now) // Resumed, switched or closed the timer.
         }
-        if nudge == nil, !working, items.allSatisfy({ $0.isPaused }),
-           IdleRules.shouldStartNudge(now: now, lastActivity: lastActivity, isRunning: !items.isEmpty && working,
-                                      hours: reminderHours(now)) {
-            nudge = Nudge(reason: .idle, firstAt: now)
+        let hours = SmartLaterRules.reminderHours(settings: SettingsManager.shared.settings, from: now,
+                                                  calendar: calendar, days: 1)
+        let today = CommitmentPlanner.shared.sessions.filter {
+            $0.state == .planned && calendar.isDate($0.start, inSameDayAs: now)
         }
-        guard var current = nudge, current.isDue(at: now) else { return }
-        if case .idle = current.reason, !IdleRules.isWithin(now, reminderHours(now)) { return }
-        guard AppHealthState.shared.canPresentAutomatically,
-              !AlertWindowController.shared.hasBlockingPopup() else { return }
-        let excluded: Set<String>
-        switch current.reason {
-        case .finished(let id), .breakEnded(let id): excluded = [id]
-        case .idle: excluded = []
-        }
-        guard let next = nextUp(excluding: excluded) else {
-            nudge = nil
-            return
-        }
-        current.didAsk(at: now)
-        nudge = current
-        present(next, reason: current.reason, canSnooze: current.canSnooze)
-    }
-
-    private func reminderHours(_ now: Date) -> [DateInterval] {
-        SmartLaterRules.reminderHours(settings: SettingsManager.shared.settings, from: now, calendar: calendar, days: 1)
+        // Everything is read now, at the moment a nudge would show.
+        let live = MomentumState.Live(
+            isWorking: working,
+            next: nextUp(excluding: followedTaskID.map { [$0] } ?? []),
+            plannedStarts: today.map(\.start),
+            isWithinHours: IdleRules.isWithin(now, hours),
+            canPresent: AppHealthState.shared.canPresentAutomatically && !AlertWindowController.shared.hasBlockingPopup())
+        guard case .present(let next, let reason, let canSnooze) = state.decide(at: now, live: live) else { return }
+        present(next, reason: reason, canSnooze: canSnooze)
     }
 
     private func present(_ next: NextUp, reason: Nudge.Reason, canSnooze: Bool) {
@@ -141,12 +187,11 @@ final class MomentumCoordinator {
             onStart: { [weak self] in self?.start(next) },
             onSnooze: { [weak self] in
                 guard let self else { return }
-                self.nudge?.snooze(at: self.nowProvider())
+                self.state.snooze(at: self.nowProvider())
             },
             onDismiss: { [weak self] in
                 guard let self else { return }
-                self.nudge = nil
-                self.lastActivity = self.nowProvider()
+                self.state.notNow(at: self.nowProvider())
             })
     }
 }

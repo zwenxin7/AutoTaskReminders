@@ -125,3 +125,100 @@ enum IdleRules {
         hours.contains { $0.start <= date && date < $0.end }
     }
 }
+
+/// What the nudges know, and what they do next. Every decision is made from live state at the
+/// moment a nudge would show, and anything the user does cancels what the timer had planned.
+struct MomentumState: Equatable {
+    /// What the app sees right now.
+    struct Live: Equatable {
+        var isWorking: Bool
+        /// The best next session or task right now, already excluding the one just finished.
+        var next: NextUp?
+        /// Start times of sessions planned for today.
+        var plannedStarts: [Date]
+        var isWithinHours: Bool
+        var canPresent: Bool
+    }
+
+    enum Decision: Equatable {
+        case none
+        case present(NextUp, reason: Nudge.Reason, canSnooze: Bool)
+    }
+
+    private(set) var nudge: Nudge?
+    /// The last thing the user did: started, finished, changed the plan, or the app started.
+    private(set) var lastAction: Date
+    /// Set by "Not now": quiet until the user acts again or the next planned session starts.
+    private(set) var quietSince: Date?
+
+    init(now: Date) { lastAction = now }
+
+    var isQuiet: Bool { quietSince != nil }
+
+    // MARK: The user acts
+
+    /// Starting, finishing, or changing the plan. Cancels any pending nudge, snoozed or not,
+    /// ends a "Not now" quiet time, and restarts the idle clock.
+    mutating func userActed(at now: Date) {
+        nudge = nil
+        quietSince = nil
+        lastAction = max(lastAction, now)
+    }
+
+    /// A finished task: a nudge when a short break would end, then once more.
+    mutating func didFinish(taskID: String, at now: Date, breakMinutes: Int) {
+        userActed(at: now)
+        nudge = .finished(taskID: taskID, at: now, breakMinutes: breakMinutes)
+    }
+
+    /// A timer break ended and is waiting. Ignored while the user asked for quiet.
+    mutating func breakEnded(taskID: String, at now: Date) {
+        guard quietSince == nil, nudge == nil else { return }
+        nudge = .breakEnded(taskID: taskID, at: now)
+    }
+
+    /// "Not now": no more nudges until the user acts or the next planned session starts.
+    mutating func notNow(at now: Date) {
+        nudge = nil
+        quietSince = now
+    }
+
+    /// "In 10 min": one snooze. Any action before then cancels it.
+    mutating func snooze(at now: Date) {
+        nudge?.snooze(at: now)
+    }
+
+    // MARK: Deciding
+
+    mutating func decide(at now: Date, live: Live) -> Decision {
+        if live.isWorking {
+            userActed(at: now)
+            return .none
+        }
+        if let current = nudge, current.isFinished {
+            // Every ask went unanswered: treat it as "Not now" rather than starting another loop.
+            nudge = nil
+            quietSince = now
+        }
+        if let quietSince {
+            // Quiet lasts until the next planned session's start.
+            guard let resume = live.plannedStarts.filter({ $0 > quietSince }).min(), now >= resume else { return .none }
+            self.quietSince = nil
+            lastAction = max(lastAction, resume)
+        }
+        if nudge == nil, live.isWithinHours, now.timeIntervalSince(lastAction) >= IdleRules.threshold {
+            nudge = Nudge(reason: .idle, firstAt: now)
+        }
+        guard var current = nudge, current.isDue(at: now) else { return .none }
+        if case .idle = current.reason, !live.isWithinHours { return .none }
+        guard live.canPresent else { return .none }
+        guard let next = live.next else {
+            // Nothing left to suggest: done, moved away or deleted.
+            nudge = nil
+            return .none
+        }
+        current.didAsk(at: now)
+        nudge = current
+        return .present(next, reason: current.reason, canSnooze: current.canSnooze)
+    }
+}
