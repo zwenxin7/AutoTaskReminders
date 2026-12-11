@@ -766,7 +766,8 @@ class TaskScheduler: ObservableObject {
         let dueEvent = plannedBlock == nil ? eventReminders().due(at: now, events: scheduleEvents()) : nil
         let action = TaskSchedulerTickPolicy.action(
             hasPendingClassification: hasEligibleClassification(at: now),
-            hasBlockingPopup: AlertWindowController.shared.hasBlockingPopup(),
+            // A momentum nudge never holds back a task reminder; showing the reminder closes it.
+            hasBlockingPopup: AlertWindowController.shared.hasBlockingPopup(excluding: MomentumCoordinator.popupID),
             isWithinActiveTime: CalendarDetector.shared.isWithinActiveTime(date: now),
             isInDND: CalendarDetector.shared.isInDNDPeriod(date: now),
             hasPlannedReminder: plannedBlock != nil || dueEvent != nil
@@ -1084,6 +1085,11 @@ class TaskScheduler: ObservableObject {
     private func classificationIsEligible(taskID: String, at now: Date) -> Bool {
         guard let deadline = classificationSnoozeDeadlines[taskID] else { return true }
         return now >= deadline
+    }
+
+    /// A planned session is due or a new task is waiting for review: the task popup owns the moment.
+    func hasPendingTaskReminder(at now: Date) -> Bool {
+        DailyPlanManager.shared.nextScheduledBlock(at: now) != nil || hasEligibleClassification(at: now)
     }
 
     private func hasEligibleClassification(at now: Date) -> Bool {

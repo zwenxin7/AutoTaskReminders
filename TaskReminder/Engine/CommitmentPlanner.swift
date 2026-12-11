@@ -9,13 +9,16 @@ struct RespreadChange: Equatable {
     var movedAnchors: [LongTermAnchor]
     var addedBlocks: [DailyPlanBlock]
     var unplacedMinutes: Int
+    /// Sessions made longer: as they were, and as saved.
+    var extendedBlocks: [(original: DailyPlanBlock, saved: DailyPlanBlock)] = []
 
     static func == (lhs: RespreadChange, rhs: RespreadChange) -> Bool {
         lhs.commitmentID == rhs.commitmentID &&
             lhs.movedBlocks.map(\.id) == rhs.movedBlocks.map(\.id) &&
             lhs.movedBlocks.map(\.state) == rhs.movedBlocks.map(\.state) &&
             lhs.movedAnchors == rhs.movedAnchors && lhs.addedBlocks == rhs.addedBlocks &&
-            lhs.unplacedMinutes == rhs.unplacedMinutes
+            lhs.unplacedMinutes == rhs.unplacedMinutes &&
+            lhs.extendedBlocks.map(\.saved) == rhs.extendedBlocks.map(\.saved)
     }
 }
 
@@ -116,6 +119,19 @@ final class CommitmentPlanner {
             }
             change.addedBlocks.append(saved)
         }
+        for growth in proposal.extended {
+            guard case .block(let id) = growth.session.source, let current = plan.scheduledBlock(id: id),
+                  current.state == .pending else {
+                return fail("A planned session has changed. Nothing was moved.")
+            }
+            var longer = current
+            longer.durationMinutes += growth.extraMinutes
+            if let error = plan.editCalendarBlock(longer, replacing: current, tasks: open) { return fail(error) }
+            guard let saved = plan.scheduledBlock(id: id) else {
+                return fail("The longer session could not be saved. Try again.")
+            }
+            change.extendedBlocks.append((current, saved))
+        }
         return .success(change)
     }
 
@@ -124,6 +140,9 @@ final class CommitmentPlanner {
     @discardableResult
     func undo(_ change: RespreadChange) -> String? {
         var problems: [String] = []
+        for (original, saved) in change.extendedBlocks.reversed() {
+            if let error = plan.revertCalendarBlock(saved, to: original) { problems.append(error) }
+        }
         for block in change.addedBlocks.reversed() {
             if let error = plan.revertCalendarBlock(block, to: nil) { problems.append(error) }
         }

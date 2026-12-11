@@ -115,13 +115,18 @@ struct PlanView: View {
         case .failure(let error):
             model.fail(error.message)
         case .success(let change):
-            let minutes = change.addedBlocks.reduce(0) { $0 + $1.durationMinutes }
-            var message = change.addedBlocks.isEmpty ? "No free time found before the date"
-                : "Added \(change.addedBlocks.count) session\(change.addedBlocks.count == 1 ? "" : "s") · \(PlanText.duration(minutes))"
-            if !change.addedBlocks.isEmpty && change.unplacedMinutes > 0 {
+            let addedMinutes = change.addedBlocks.reduce(0) { $0 + $1.durationMinutes }
+            let extraMinutes = change.extendedBlocks.reduce(0) { $0 + $1.saved.durationMinutes - $1.original.durationMinutes }
+            var parts: [String] = []
+            if !change.addedBlocks.isEmpty {
+                parts.append("Added \(change.addedBlocks.count) session\(change.addedBlocks.count == 1 ? "" : "s") · \(PlanText.duration(addedMinutes))")
+            }
+            if extraMinutes > 0 { parts.append("\(PlanText.duration(extraMinutes)) more on planned sessions") }
+            var message = parts.isEmpty ? "No free time found before the date" : parts.joined(separator: " · ")
+            if !parts.isEmpty && change.unplacedMinutes > 0 {
                 message += " · \(PlanText.duration(change.unplacedMinutes)) didn't fit"
             }
-            if change.addedBlocks.isEmpty && change.movedBlocks.isEmpty && change.movedAnchors.isEmpty {
+            if parts.isEmpty && change.movedBlocks.isEmpty && change.movedAnchors.isEmpty {
                 model.fail(message)
             } else {
                 done(message) { planner.undo(change) }

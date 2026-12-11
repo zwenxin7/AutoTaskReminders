@@ -26,6 +26,11 @@ enum MomentumRules {
         return NextUp(taskID: task.id, title: task.focusTitle, session: nil, detail: "Suggested next")
     }
 
+    /// A planned session is running now or starts within `window`.
+    static func hasSessionSoon(_ sessions: [PlanSession], now: Date, within window: TimeInterval) -> Bool {
+        sessions.contains { $0.state == .planned && $0.end > now && $0.start <= now.addingTimeInterval(window) }
+    }
+
     /// Planned sessions still ahead today (or running now), earliest first.
     static func todaysPlanned(_ sessions: [PlanSession], now: Date, calendar: Calendar) -> [PlanSession] {
         sessions.filter { $0.state == .planned && $0.end > now && calendar.isDate($0.start, inSameDayAs: now) }
@@ -138,6 +143,9 @@ struct MomentumState: Equatable {
         var plannedStarts: [Date]
         var isWithinHours: Bool
         var canPresent: Bool
+        /// A planned session is current or starts within 15 minutes, or a task reminder or new
+        /// task review is due. That reminder owns the moment; no nudge.
+        var taskReminderOwnsNow = false
     }
 
     enum Decision: Equatable {
@@ -190,9 +198,19 @@ struct MomentumState: Equatable {
 
     // MARK: Deciding
 
+    /// A task reminder took over: drop the nudge, and count idle time from now.
+    mutating func yieldToTaskReminder(at now: Date) {
+        nudge = nil
+        lastAction = max(lastAction, now)
+    }
+
     mutating func decide(at now: Date, live: Live) -> Decision {
         if live.isWorking {
             userActed(at: now)
+            return .none
+        }
+        if live.taskReminderOwnsNow {
+            yieldToTaskReminder(at: now)
             return .none
         }
         if let current = nudge, current.isFinished {

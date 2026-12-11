@@ -38,6 +38,12 @@ class AlertWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// Any popup waiting for an answer, shown or hidden (one ordered out while the user was away
+    /// still counts). The momentum nudge never stacks on one of these.
+    func hasPendingPopup(excluding excludedID: String? = nil) -> Bool {
+        activeWindows.keys.contains { $0 != excludedID }
+    }
+
     @MainActor
     func restorePendingPopupsAfterUserReturn() {
         guard AppHealthState.shared.canPresentAutomatically,
@@ -387,6 +393,11 @@ class AlertWindowController: NSObject, NSWindowDelegate {
                 WindowPresenter.bringToFront(panel, level: .modalPanel)
             }
             return
+        }
+        // One popup at a time: a reminder, form or celebration replaces a momentum nudge.
+        if id != MomentumCoordinator.popupID, activeWindows[MomentumCoordinator.popupID] != nil {
+            closePopup(for: MomentumCoordinator.popupID)
+            Task { @MainActor in MomentumCoordinator.shared.otherPopupShown() }
         }
         let hostingView = NSHostingView(rootView: view)
         if tracksContentSize { hostingView.sizingOptions = [] }

@@ -258,23 +258,44 @@ final class CommitmentPlanningTests: XCTestCase {
         let proposal = RespreadRules.plan(for: c, sessions: sessions, busy: [], hours: hours(), now: now,
                                           calendar: calendar)
         XCTAssertEqual(proposal.moved.map(\.id), ["block:\(missed.id)"])
-        XCTAssertEqual(proposal.added.reduce(0) { $0 + $1.minutes }, 180)
-        XCTAssertTrue(proposal.added.allSatisfy { $0.minutes <= 60 && $0.minutes >= 15 })
+        let extra = proposal.extended.reduce(0) { $0 + $1.extraMinutes }
+        XCTAssertEqual(proposal.added.reduce(0) { $0 + $1.minutes } + extra, 180)
         XCTAssertEqual(proposal.unplacedMinutes, 0)
         XCTAssertTrue(proposal.added.allSatisfy { $0.end <= c.mustBeDoneBy && $0.start >= now.addingTimeInterval(1800) })
+        // Today already has the 2 PM session for this item, so it grows instead of a second one.
+        XCTAssertEqual(proposal.extended.map(\.session.id), ["block:\(kept.id)"])
+        XCTAssertFalse(proposal.added.contains { calendar.isDate($0.start, inSameDayAs: now) })
+        // At most one new session per day, and each stays within the merged limit.
+        let days = proposal.added.map { calendar.component(.day, from: $0.start) }
+        XCTAssertEqual(days.count, Set(days).count)
+        XCTAssertTrue(proposal.added.allSatisfy { $0.minutes >= 15 && $0.minutes <= RespreadRules.maximumMergedMinutes })
         // Day 2 already holds 5 hours, so it gets the least.
         let perDay = Dictionary(grouping: proposal.added) { calendar.component(.day, from: $0.start) }
             .mapValues { $0.reduce(0) { $0 + $1.minutes } }
         XCTAssertLessThan(perDay[2] ?? 0, perDay[3] ?? 0)
-        // Catch-ups name the missed session until its 90 minutes are covered.
-        XCTAssertEqual(proposal.added.map(\.title).prefix(2), ["Catch up: Essay", "Catch up: Essay"])
-        XCTAssertEqual(proposal.added.last?.title, "Extra time: Essay")
-        // New sessions never overlap one another or what's planned.
-        let all = proposal.added.map { DateInterval(start: $0.start, end: $0.end) } +
-            [kept.interval, busyDay.interval]
+        // The first new session catches up the missed one.
+        XCTAssertEqual(proposal.added.first?.title, "Catch up: Essay")
+        // Nothing overlaps: new sessions, the longer 2 PM session and the busy day.
+        let longer = DateInterval(start: kept.startDate, duration: TimeInterval((60 + extra) * 60))
+        let all = proposal.added.map { DateInterval(start: $0.start, end: $0.end) } + [longer, busyDay.interval]
         for (i, a) in all.enumerated() {
             for b in all.dropFirst(i + 1) { XCTAssertFalse(a.intersects(b) && a.end != b.start && b.end != a.start) }
         }
+    }
+
+    func testRespreadGrowsAnExistingSessionInsteadOfAddingASecondOneThatDay() {
+        let c = commitment(by: at(23), effort: 120)
+        let planned = block("essay", start: at(14), minutes: 30)
+        let sessions = PlanSessionReader.sessions(blocks: [planned], anchors: [], now: now)
+        let proposal = RespreadRules.plan(for: c, sessions: sessions, busy: [], hours: hours(), now: now, calendar: calendar)
+        XCTAssertTrue(proposal.added.isEmpty, "No \"Extra time\" next to the 2 PM session.")
+        XCTAssertEqual(proposal.extended.map(\.extraMinutes), [90])
+        // When the time after it is taken, the day gets nothing rather than a second session.
+        let busy = [LaterBusyTime(interval: DateInterval(start: at(14, 30), end: at(23)), title: "Shift")]
+        let blocked = RespreadRules.plan(for: c, sessions: sessions, busy: busy, hours: hours(), now: now, calendar: calendar)
+        XCTAssertTrue(blocked.added.isEmpty)
+        XCTAssertTrue(blocked.extended.isEmpty)
+        XCTAssertEqual(blocked.unplacedMinutes, 90)
     }
 
     func testRespreadAvoidsBusyTimeAndReportsWhatDidNotFit() {
@@ -818,6 +839,25 @@ final class CommitmentEditRemoveTests: XCTestCase {
         XCTAssertFalse(f.planner.isMarked(task))
         XCTAssertNil(undoUnmark())
         XCTAssertTrue(f.planner.isMarked(task))
+    }
+
+    func testApplyingAGrowthMakesTheSessionLongerAndUndoPutsItBack() async throws {
+        let f = try await fixture()
+        defer { f.defaults.removePersistentDomain(forName: f.suite) }
+        f.planner.preferences.update { $0.marked.insert("essay") }
+        let task = TaskItem(id: "essay", title: "Essay", reminderID: "essay",
+                            dueDate: f.now.addingTimeInterval(4 * 86_400), durationMinutes: 240)
+        let start = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: f.now.addingTimeInterval(86_400))!
+        let block = DailyPlanBlock(task: task, startDate: start, durationMinutes: 30)
+        XCTAssertNil(f.plan.editCalendarBlock(block, replacing: nil, tasks: [task]))
+        let commitment = try XCTUnwrap(f.planner.commitments(tasks: [task]).first)
+        let session = try XCTUnwrap(f.planner.sessions.first)
+        let change = try f.planner.apply(RespreadPlan(extended: [RespreadExtension(session: session, extraMinutes: 45)]),
+                                         for: commitment, tasks: [task]).get()
+        XCTAssertEqual(f.plan.scheduledBlock(id: block.id)?.durationMinutes, 75)
+        XCTAssertEqual(f.plan.plannedCalendarBlocks.count, 1, "Still one session that day.")
+        XCTAssertNil(f.planner.undo(change))
+        XCTAssertEqual(f.plan.scheduledBlock(id: block.id)?.durationMinutes, 30)
     }
 
     func testMigrationKeepsTasksWithPlanWindowSessions() async throws {

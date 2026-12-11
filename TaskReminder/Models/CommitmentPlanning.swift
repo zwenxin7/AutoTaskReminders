@@ -306,19 +306,29 @@ struct RespreadSession: Equatable {
     var end: Date { start.addingTimeInterval(TimeInterval(minutes * 60)) }
 }
 
+/// Extra minutes added to the end of a session already planned that day.
+struct RespreadExtension: Equatable {
+    var session: PlanSession
+    var extraMinutes: Int
+}
+
 struct RespreadPlan: Equatable {
     /// Missed sessions that become records only.
     var moved: [PlanSession] = []
     var added: [RespreadSession] = []
+    /// A day that already has a session for this item gets more time on it, not a second session.
+    var extended: [RespreadExtension] = []
     /// Time that found no free slot before the must-be-done-by date.
     var unplacedMinutes = 0
 
-    var isEmpty: Bool { moved.isEmpty && added.isEmpty }
+    var isEmpty: Bool { moved.isEmpty && added.isEmpty && extended.isEmpty }
 }
 
 enum RespreadRules {
     static let maximumSessionMinutes = 60
     static let minimumSessionMinutes = 15
+    /// A session grown by re-spread stays at most this long.
+    static let maximumMergedMinutes = 180
 
     /// Marks the commitment's missed sessions as moved, keeps every planned session, and adds
     /// catch-up sessions until the commitment is on pace again. Each new session goes on the
@@ -360,32 +370,107 @@ enum RespreadRules {
 
         // Catch-ups name the missed sessions they replace, oldest first.
         var missedQueue = result.moved.sorted { $0.start < $1.start }.map { ($0, $0.minutes) }
+        func consumeMissed(_ minutes: Int) {
+            var remaining = minutes
+            while remaining > 0, !missedQueue.isEmpty {
+                let used = min(remaining, missedQueue[0].1)
+                missedQueue[0].1 -= used
+                remaining -= used
+                if missedQueue[0].1 <= 0 { missedQueue.removeFirst() }
+            }
+        }
+        // This item's sessions per day that can grow: planned ones ahead, and ones added here.
+        var existing: [Date: PlanSession] = [:]
+        var anchoredDays: Set<Date> = []
+        for session in owned where session.state == .planned && session.start > now {
+            let day = calendar.startOfDay(for: session.start)
+            guard case .block = session.source else { anchoredDays.insert(day); continue }
+            if existing[day].map({ session.end > $0.end }) ?? true { existing[day] = session }
+        }
+        var addedIndex: [Date: Int] = [:]
+        var extraByID: [String: Int] = [:]
+
+        func extensionSlot(after end: Date, minutes: Int, ignoring own: DateInterval, day: Date) -> Int? {
+            let dayEnd = calendar.date(byAdding: .day, value: 1, to: day)!
+            var length = minutes
+            while length >= minimumSessionMinutes {
+                let interval = DateInterval(start: end, duration: TimeInterval(length * 60))
+                let fits = interval.end <= min(dayEnd, deadline) &&
+                    hours.contains { $0.start <= interval.start && interval.end <= $0.end } &&
+                    !blocked.contains {
+                        $0.interval != own && $0.interval.start < interval.end.addingTimeInterval(SmartLaterRules.buffer) &&
+                            interval.start < $0.interval.end
+                    }
+                if fits { return length }
+                length -= 15
+            }
+            return nil
+        }
+
         while needed > 0 {
             let candidates = days.sorted { (load[$0] ?? 0, $0) < (load[$1] ?? 0, $1) }
-            guard let chosen = candidates.lazy.compactMap({ day -> (Date, DateInterval)? in
-                slot(on: day, minutes: chunk(needed), deadline: deadline, busy: blocked, hours: hours,
-                     now: now, calendar: calendar).map { (day, $0) }
-            }).first else { break }
-            let (chosenDay, interval) = chosen
-            let minutes = Int(interval.duration / 60)
-            var title = "Extra time: \(commitment.title)"
-            var taskID = commitment.taskID
-            if let first = missedQueue.first {
-                title = "Catch up: \(first.0.title)"
-                taskID = first.0.planID == nil ? first.0.taskID : (commitment.taskID ?? first.0.taskID)
-                var remaining = minutes
-                while remaining > 0, !missedQueue.isEmpty {
-                    let used = min(remaining, missedQueue[0].1)
-                    missedQueue[0].1 -= used
-                    remaining -= used
-                    if missedQueue[0].1 <= 0 { missedQueue.removeFirst() }
+            var placed = false
+            for day in candidates {
+                let want = chunk(needed)
+                if anchoredDays.contains(day) { continue }
+                if let index = addedIndex[day] {
+                    // A session added earlier in this re-spread grows instead of a second one.
+                    let current = result.added[index]
+                    let own = DateInterval(start: current.start, end: current.end)
+                    guard current.minutes < maximumMergedMinutes,
+                          let extra = extensionSlot(after: current.end, minutes: min(want, maximumMergedMinutes - current.minutes),
+                                                    ignoring: own, day: day) else { continue }
+                    result.added[index].minutes += extra
+                    blocked.removeAll { $0.interval == own }
+                    blocked.append(LaterBusyTime(interval: DateInterval(start: current.start, end: result.added[index].end),
+                                                 title: current.title))
+                    consumeMissed(extra)
+                    load[day, default: 0] += extra
+                    needed -= extra
+                    placed = true
+                    break
                 }
+                if let session = existing[day] {
+                    // The day already has a session for this item: make it longer.
+                    let total = session.minutes + (extraByID[session.id] ?? 0)
+                    let end = session.start.addingTimeInterval(TimeInterval(total * 60))
+                    let own = DateInterval(start: session.start, end: end)
+                    guard total < maximumMergedMinutes,
+                          let extra = extensionSlot(after: end, minutes: min(want, maximumMergedMinutes - total),
+                                                    ignoring: own, day: day) else { continue }
+                    extraByID[session.id, default: 0] += extra
+                    blocked.removeAll { $0.interval == own || $0.interval == session.interval }
+                    blocked.append(LaterBusyTime(interval: DateInterval(start: session.start, duration: TimeInterval((total + extra) * 60)),
+                                                 title: session.title))
+                    consumeMissed(extra)
+                    load[day, default: 0] += extra
+                    needed -= extra
+                    placed = true
+                    break
+                }
+                guard let interval = slot(on: day, minutes: want, deadline: deadline, busy: blocked, hours: hours,
+                                          now: now, calendar: calendar) else { continue }
+                let minutes = Int(interval.duration / 60)
+                var title = "Extra time: \(commitment.title)"
+                var taskID = commitment.taskID
+                if let first = missedQueue.first {
+                    title = "Catch up: \(first.0.title)"
+                    taskID = first.0.planID == nil ? first.0.taskID : (commitment.taskID ?? first.0.taskID)
+                }
+                guard let taskID else { continue }
+                consumeMissed(minutes)
+                result.added.append(RespreadSession(taskID: taskID, title: title, start: interval.start, minutes: minutes))
+                addedIndex[day] = result.added.count - 1
+                blocked.append(LaterBusyTime(interval: interval, title: title))
+                load[day, default: 0] += minutes
+                needed -= minutes
+                placed = true
+                break
             }
-            guard let taskID else { break }
-            result.added.append(RespreadSession(taskID: taskID, title: title, start: interval.start, minutes: minutes))
-            blocked.append(LaterBusyTime(interval: interval, title: title))
-            load[chosenDay, default: 0] += minutes
-            needed -= minutes
+            if !placed { break }
+        }
+        result.extended = owned.compactMap { session in
+            extraByID[session.id].map { RespreadExtension(session: session, extraMinutes: $0) }
         }
         result.unplacedMinutes = max(needed, 0)
         return result

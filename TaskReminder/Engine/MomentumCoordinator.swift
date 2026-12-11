@@ -19,7 +19,9 @@ final class MomentumCoordinator {
     private var subscriptions: [AnyCancellable] = []
     private let nowProvider: () -> Date
     private let calendar: Calendar
-    private static let popupID = "momentum-nudge"
+    static let popupID = "momentum-nudge"
+    /// Sessions starting within this long are left to their own reminder.
+    static let ownReminderWindow: TimeInterval = 15 * 60
 
     init(nowProvider: @escaping () -> Date = { Date() }, calendar: Calendar = .autoupdatingCurrent) {
         self.nowProvider = nowProvider
@@ -135,6 +137,11 @@ final class MomentumCoordinator {
         item.type == .task && !item.isPaused && (item.focusTimer.map { $0.phase.isRunning } ?? true)
     }
 
+    /// A task reminder, form or celebration took the screen. The nudge steps aside.
+    func otherPopupShown() {
+        state.yieldToTaskReminder(at: nowProvider())
+    }
+
     private func closePopup() {
         AlertWindowController.shared.closePopup(for: Self.popupID)
     }
@@ -170,7 +177,10 @@ final class MomentumCoordinator {
             next: nextUp(excluding: followedTaskID.map { [$0] } ?? []),
             plannedStarts: today.map(\.start),
             isWithinHours: IdleRules.isWithin(now, hours),
-            canPresent: AppHealthState.shared.canPresentAutomatically && !AlertWindowController.shared.hasBlockingPopup())
+            canPresent: AppHealthState.shared.canPresentAutomatically
+                && !AlertWindowController.shared.hasPendingPopup(excluding: Self.popupID),
+            taskReminderOwnsNow: TaskScheduler.shared.hasPendingTaskReminder(at: now)
+                || MomentumRules.hasSessionSoon(today, now: now, within: Self.ownReminderWindow))
         guard case .present(let next, let reason, let canSnooze) = state.decide(at: now, live: live) else { return }
         present(next, reason: reason, canSnooze: canSnooze)
     }

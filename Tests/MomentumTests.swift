@@ -261,3 +261,70 @@ final class MomentumStateTests: XCTestCase {
         XCTAssertNotNil(state.nudge)
     }
 }
+
+/// The task popup owns its moment; the nudge never stacks on it.
+final class MomentumPopupOwnershipTests: XCTestCase {
+    private let calendar: Calendar = {
+        var value = Calendar(identifier: .gregorian)
+        value.timeZone = TimeZone(identifier: "America/New_York")!
+        return value
+    }()
+    private func at(_ hour: Int, _ minute: Int = 0) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: hour, minute: minute))!
+    }
+    private func live(owns: Bool = false, canPresent: Bool = true) -> MomentumState.Live {
+        MomentumState.Live(isWorking: false, next: NextUp(taskID: "apply", title: "apply", session: nil, detail: ""),
+                           plannedStarts: [], isWithinHours: true, canPresent: canPresent, taskReminderOwnsNow: owns)
+    }
+    private func shown(_ decision: MomentumState.Decision) -> Bool {
+        if case .present = decision { return true }
+        return false
+    }
+
+    func testIdleNudgeNeverFiresWhileATaskReminderIsDueOrShowing() {
+        var state = MomentumState(now: at(12))
+        // 12:20: a session is due and its popup is up (the 12:36 case from the screenshot).
+        XCTAssertFalse(shown(state.decide(at: at(12, 20), live: live(owns: true))))
+        XCTAssertFalse(shown(state.decide(at: at(12, 36), live: live(owns: true))))
+        XCTAssertNil(state.nudge)
+        // Once it's over, idle counts 20 minutes from then, not from noon.
+        XCTAssertFalse(shown(state.decide(at: at(12, 50), live: live())))
+        XCTAssertTrue(shown(state.decide(at: at(12, 56), live: live())))
+    }
+
+    func testAHiddenPendingPopupAlsoBlocksTheNudge() {
+        var state = MomentumState(now: at(12))
+        XCTAssertFalse(shown(state.decide(at: at(12, 25), live: live(canPresent: false))))
+        XCTAssertTrue(shown(state.decide(at: at(12, 26), live: live())))
+    }
+
+    func testFinishNudgeYieldsToASessionStartingSoon() {
+        var state = MomentumState(now: at(12))
+        state.didFinish(taskID: "essay", at: at(12), breakMinutes: 5)
+        // The next session starts at 12:15: its own popup shows it then.
+        XCTAssertFalse(shown(state.decide(at: at(12, 5), live: live(owns: true))))
+        XCTAssertNil(state.nudge)
+    }
+
+    func testAShowingNudgeStepsAsideForATaskReminder() {
+        var state = MomentumState(now: at(12))
+        XCTAssertTrue(shown(state.decide(at: at(12, 20), live: live())))
+        state.yieldToTaskReminder(at: at(12, 22))
+        XCTAssertNil(state.nudge)
+        XCTAssertFalse(shown(state.decide(at: at(12, 30), live: live())), "Idle restarts from the reminder.")
+    }
+
+    func testSessionSoonCoversRunningAndNextFifteenMinutes() {
+        func session(_ hour: Int, _ minute: Int, minutes: Int = 30, state: PlanSession.State = .planned) -> PlanSession {
+            let start = at(hour, minute)
+            return PlanSession(id: "\(hour)\(minute)", source: .block("\(hour)\(minute)"), taskID: "t", reminderID: nil, planID: nil,
+                               title: "t", start: start, minutes: minutes, state: state, dedupeKeys: [])
+        }
+        let window: TimeInterval = 15 * 60
+        XCTAssertTrue(MomentumRules.hasSessionSoon([session(12, 0, minutes: 60)], now: at(12, 36), within: window))
+        XCTAssertTrue(MomentumRules.hasSessionSoon([session(12, 45)], now: at(12, 36), within: window))
+        XCTAssertFalse(MomentumRules.hasSessionSoon([session(13, 0)], now: at(12, 36), within: window))
+        XCTAssertFalse(MomentumRules.hasSessionSoon([session(12, 40, state: .done)], now: at(12, 36), within: window))
+        XCTAssertFalse(MomentumRules.hasSessionSoon([session(11, 0)], now: at(12, 36), within: window))
+    }
+}
