@@ -1235,6 +1235,8 @@ struct AchievementOverviewLayout: Layout {
 }
 
 struct AchievementsDashboardView: View {
+    /// Tighter spacing, for the home window's Data page.
+    var dense = false
     @ObservedObject private var store = AchievementStore.shared
     @ObservedObject private var statuses = CommitmentStatusStore.shared
     @Environment(\.usesCompactTaskRows) private var compact
@@ -1285,14 +1287,14 @@ struct AchievementsDashboardView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Spacing.lg) {
-                VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: dense ? Spacing.md : Spacing.lg) {
+                VStack(alignment: .leading, spacing: dense ? 2 : 8) {
                     Text("YOUR DATA")
                         .font(.system(size: 11, weight: .medium))
                         .tracking(1.7)
                         .foregroundColor(.primaryOrange)
                     Text("Look at what you’ve accomplished.")
-                        .font(.system(size: 28, weight: .light))
+                        .font(dense ? PlanStyle.display(24) : .system(size: 28, weight: .light))
                     Text("You showed up. You followed through. These wins are yours.")
                         .font(.system(size: 13))
                         .foregroundColor(.textSecondary)
@@ -1321,7 +1323,7 @@ struct AchievementsDashboardView: View {
                         Text("Your next achievement will appear here.").bodyStyle()
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(Spacing.xxl)
+                    .padding(dense ? Spacing.lg : Spacing.xxl)
                     .background(WorkspaceSurface())
                     .cornerRadius(12)
                 } else {
@@ -1354,7 +1356,8 @@ struct AchievementsDashboardView: View {
                         .padding(.vertical, Spacing.sm)
                 }
             }
-            .padding(Spacing.xl)
+            .padding(.horizontal, dense ? 22 : Spacing.xl)
+            .padding(.top, dense ? 26 : Spacing.xl).padding(.bottom, dense ? 12 : Spacing.xl)
         }
         .background(Color.clear)
         .onAppear { store.refreshMetrics() }

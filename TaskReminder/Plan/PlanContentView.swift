@@ -34,33 +34,69 @@ struct PlanContentView: View {
 
     private var calendar: Calendar { model.calendar }
 
+    @State private var topHeight: CGFloat = 0
+
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: PlanLayout.sectionSpacing) {
             header
-            // One vertical scroll for the whole page, in both views. The hour grid shows the whole
-            // day at once, so nothing scrolls inside it.
-            ScrollViewReader { proxy in
-                ScrollView(.vertical) {
-                    VStack(spacing: 14) {
-                        rail
-                        runway
+            GeometryReader { geometry in
+                if PlanLayout.weekFillsRest(available: geometry.size.height, topHeight: topHeight) {
+                    // Everything fits: the page stays still, and the week scrolls inside itself.
+                    VStack(spacing: PlanLayout.sectionSpacing) {
+                        top
                         modeSwitch
-                        if isThisWeek, let next = snapshot.nextUp { upNext(next) }
-                        if model.mode == .spread { spread } else if let hours = snapshot.hours { hoursGrid(hours) }
-                        if let session = snapshot.session(id: model.selectedSessionID) { drawer(session) }
-                        if model.mode == .spread { footer }
+                        ScrollView(.vertical) { weekContent.padding(.bottom, 4) }
+                            .frame(maxHeight: .infinity)
+                            .clipShape(RoundedRectangle(cornerRadius: PlanStyle.radius, style: .continuous))
                     }
-                    .padding(.top, 2).padding(.bottom, 4)
+                } else {
+                    // A small window, or the week shown in full: one scroll for the whole page.
+                    ScrollViewReader { proxy in
+                        ScrollView(.vertical) {
+                            VStack(spacing: PlanLayout.sectionSpacing) {
+                                top
+                                modeSwitch
+                                weekContent
+                            }
+                            .padding(.bottom, 4)
+                        }
+                        .onAppear { reveal(model.focusedCommitmentID, proxy) }
+                        .onChange(of: model.focusedCommitmentID) { reveal($0, proxy) }
+                    }
                 }
-                .onAppear { reveal(model.focusedCommitmentID, proxy) }
-                .onChange(of: model.focusedCommitmentID) { reveal($0, proxy) }
             }
         }
-        .padding(.horizontal, 22).padding(.top, 30).padding(.bottom, 18)
+        .padding(.horizontal, 22).padding(.top, 26).padding(.bottom, 12)
         .background(PlanStyle.page)
         .foregroundColor(PlanStyle.ink)
         .overlay(alignment: .bottom) { toastView }
         .environment(\.colorScheme, .light)
+        .onPreferenceChange(PlanTopHeightKey.self) { topHeight = $0 }
+        .onChange(of: model.focusedCommitmentID) { id in
+            if let id, snapshot.laterRows.contains(where: { $0.id == id }) { model.showsLater = true }
+        }
+    }
+
+    /// The must-be-done-by list and the runway, measured so the week can take what's left.
+    private var top: some View {
+        VStack(spacing: PlanLayout.sectionSpacing) {
+            rail
+            runway
+        }
+        .background(GeometryReader { Color.clear.preference(key: PlanTopHeightKey.self, value: $0.size.height) })
+    }
+
+    @ViewBuilder private var weekContent: some View {
+        if PlanLayout.weekStyle == .collapsed && !model.showsWeek {
+            EmptyView()
+        } else {
+            VStack(spacing: PlanLayout.sectionSpacing) {
+                if isThisWeek, let next = snapshot.nextUp { upNext(next) }
+                if model.mode == .spread { spread } else if let hours = snapshot.hours { hoursGrid(hours) }
+                if let session = snapshot.session(id: model.selectedSessionID) { drawer(session) }
+                if model.mode == .spread { footer }
+            }
+        }
     }
 
     private func hoursGrid(_ hours: PlanHoursPresentation) -> some View {
@@ -72,16 +108,14 @@ struct PlanContentView: View {
     // MARK: Header
 
     private var header: some View {
-        HStack(alignment: .lastTextBaseline, spacing: 14) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(snapshot.now.formatted(.dateTime.weekday(.wide).month(.wide).day()))
-                    .font(.system(size: 12, weight: .medium)).foregroundColor(PlanStyle.secondary)
-                Text(weekTitle).font(PlanStyle.display(30))
-            }
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(weekTitle).font(PlanStyle.display(24))
             Button { model.moveWeek(-1) } label: { Image(systemName: "chevron.left") }
                 .keyboardShortcut(.leftArrow, modifiers: .command).help("Previous week (⌘←)")
             Button { model.moveWeek(1) } label: { Image(systemName: "chevron.right") }
                 .keyboardShortcut(.rightArrow, modifiers: .command).help("Next week (⌘→)")
+            Text(snapshot.now.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+                .font(.system(size: 12, weight: .medium)).foregroundColor(PlanStyle.secondary)
             if !isThisWeek {
                 Button("This week") { model.goToThisWeek() }.keyboardShortcut("t", modifiers: .command)
             }
@@ -90,7 +124,6 @@ struct PlanContentView: View {
                 Text(error).font(.system(size: 12)).foregroundColor(Color(hex: PlanPalette.short.text))
                     .lineLimit(2).frame(maxWidth: 320, alignment: .trailing)
             }
-
         }
         .buttonStyle(.borderless)
     }
@@ -98,13 +131,21 @@ struct PlanContentView: View {
     /// The detailed views of everything this week sit below the runway.
     private var modeSwitch: some View {
         HStack {
-            Text("Everything this week").font(PlanStyle.display(17))
+            if PlanLayout.weekStyle == .collapsed {
+                Button { model.showsWeek.toggle() } label: {
+                    Image(systemName: "chevron.right").rotationEffect(.degrees(model.showsWeek ? 90 : 0))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(model.showsWeek ? "Hide this week" : "Show this week")
+            }
+            Text("Everything this week").font(PlanStyle.display(16))
             Spacer()
             PlanSegmented(options: PlanDisplayMode.allCases.map { ($0, $0.rawValue) }, selection: $model.mode)
                 .frame(width: 170)
                 .accessibilityIdentifier("plan-mode")
         }
         .padding(.horizontal, 4)
+        .frame(height: PlanLayout.modeSwitchHeight)
     }
 
     @ViewBuilder private var runway: some View {
@@ -125,9 +166,9 @@ struct PlanContentView: View {
 
     private var rail: some View {
         PlanPanel {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text("Must be done by").font(PlanStyle.display(19))
+                    Text("Must be done by").font(PlanStyle.display(16))
                     Spacer()
                     Button(action: actions.newCommitment) { Label("New must-be-done-by", systemImage: "plus") }
                         .buttonStyle(PlanPillStyle(text: PlanStyle.ink, fill: PlanStyle.page))
@@ -152,13 +193,13 @@ struct PlanContentView: View {
     }
 
     private var suggestedRows: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text("SUGGESTED").font(PlanStyle.label).tracking(0.8).foregroundColor(PlanSuggestionStyle.ink)
                 Text(PlanSuggestionStyle.caption(snapshot.suggestionSettings))
                     .font(.system(size: 11)).foregroundColor(PlanStyle.secondary)
             }
-            .padding(.top, 6)
+            .padding(.top, 4)
             ForEach(snapshot.suggestions) { suggestion in
                 PlanSuggestionRowView(suggestion: suggestion, now: snapshot.now, calendar: calendar, actions: actions)
             }
@@ -170,7 +211,7 @@ struct PlanContentView: View {
     private func railRow(_ row: PlanRailRow) -> some View {
         let focused = model.focusedCommitmentID == row.id
         return PlanRailRowView(row: row, actions: actions)
-            .padding(.horizontal, 8).padding(.vertical, 4)
+            .padding(.horizontal, 8).padding(.vertical, 2)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(focused ? Color(hex: row.colorHex).opacity(0.10) : Color.clear))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -252,7 +293,8 @@ struct PlanContentView: View {
                 .buttonStyle(PlanPillStyle(text: .white, fill: PlanStyle.ink))
                 .accessibilityIdentifier("plan-start-next")
         }
-        .padding(.horizontal, 18).padding(.vertical, 12)
+        .padding(.horizontal, 16).padding(.vertical, 6)
+        .frame(minHeight: 44)
         .background(RoundedRectangle(cornerRadius: PlanStyle.radius, style: .continuous).fill(Color.white))
     }
 
@@ -326,22 +368,25 @@ private struct PlanRailRowView: View {
 
     var body: some View {
         HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(row.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                Button {
-                    effort = max(row.pace.effortMinutes, 15); editingEffort = true
-                } label: {
-                    Text(row.detailText).font(PlanStyle.digits(12)).foregroundColor(PlanStyle.secondary)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(row.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                HStack(spacing: 0) {
+                    Button {
+                        effort = max(row.pace.effortMinutes, 15); editingEffort = true
+                    } label: {
+                        Text(row.detailText).font(PlanStyle.digits(11)).foregroundColor(PlanStyle.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Effort: \(PlanText.duration(row.pace.effortMinutes)). Click to change.")
+                    .popover(isPresented: $editingEffort) { effortEditor }
+                    if let note = row.remindersNote {
+                        Text(" · \(note)").font(.system(size: 11)).foregroundColor(PlanStyle.secondary.opacity(0.8))
+                            .help("The date here is kept in TaskReminder only. Reminders is unchanged.")
+                    }
                 }
-                .buttonStyle(.plain)
-                .help("Effort: \(PlanText.duration(row.pace.effortMinutes)). Click to change.")
-                .popover(isPresented: $editingEffort) { effortEditor }
-                if let note = row.remindersNote {
-                    Text(note).font(.system(size: 10)).foregroundColor(PlanStyle.secondary.opacity(0.8))
-                        .help("The date here is kept in TaskReminder only. Reminders is unchanged.")
-                }
+                .lineLimit(1)
             }
-            .frame(width: 230, alignment: .leading)
+            .frame(width: PlanLayout.nameWidth, alignment: .leading)
             track.frame(height: 22)
             status.frame(width: 210, alignment: .trailing)
             Menu {
@@ -356,6 +401,7 @@ private struct PlanRailRowView: View {
             .help("Edit or remove. Reminders is never changed.")
             .accessibilityLabel("More for \(row.title)")
         }
+        .frame(minHeight: PlanLayout.railRowHeight)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(row.title), \(row.detailText)")
     }
@@ -450,7 +496,7 @@ private struct PlanDayColumnView: View {
             addButton
         }
         .padding(8)
-        .frame(maxWidth: .infinity, minHeight: 240, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 180, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
             .fill(isTargeted ? PlanStyle.page : Color.clear))
         .dropDestination(for: String.self) { ids, _ in
@@ -544,16 +590,16 @@ struct PlanRunwayView: View {
     let onTap: (RunwayRow, RunwayCell) -> Void
 
     private let titleWidth: CGFloat = 190
-    private let rowHeight: CGFloat = 36
+    private let rowHeight: CGFloat = PlanLayout.runwayCellHeight
 
     private var rows: some View {
-        VStack(spacing: 6) { ForEach(runway.rows) { row($0) } }
+        VStack(spacing: 4) { ForEach(runway.rows) { row($0) } }
     }
 
     var body: some View {
         PlanPanel {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("The runway: two weeks, every deadline").font(PlanStyle.display(19))
+            VStack(alignment: .leading, spacing: 5) {
+                Text("The runway: two weeks, every deadline").font(PlanStyle.display(16))
                 header
                 if runway.rows.isEmpty {
                     Text("Nothing has a date yet. Tasks with a due date in Reminders show here.")
@@ -561,11 +607,11 @@ struct PlanRunwayView: View {
                 }
                 if runway.rows.count > RunwayPresentation.visibleRows {
                     ScrollView(.vertical) { rows }
-                        .frame(height: CGFloat(RunwayPresentation.visibleRows) * (rowHeight + 6))
+                        .frame(height: CGFloat(RunwayPresentation.visibleRows) * (rowHeight + 4))
                 } else {
                     rows
                 }
-                Divider().padding(.vertical, 2)
+                Divider()
                 loadRow
                 legend
             }
@@ -577,14 +623,14 @@ struct PlanRunwayView: View {
             Color.clear.frame(width: titleWidth, height: 1)
             ForEach(runway.days, id: \.self) { day in
                 let isToday = calendar.isDate(day, inSameDayAs: now)
-                VStack(spacing: 1) {
+                HStack(spacing: 3) {
                     Text(day.formatted(Date.FormatStyle(timeZone: calendar.timeZone).weekday(.narrow)))
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.system(size: 9, weight: .semibold)).opacity(0.7)
                     Text(day.formatted(Date.FormatStyle(timeZone: calendar.timeZone).day()))
-                        .font(PlanStyle.digits(12, weight: .semibold))
+                        .font(PlanStyle.digits(11, weight: .semibold))
                 }
                 .foregroundColor(isToday ? .white : PlanStyle.ink)
-                .frame(maxWidth: .infinity).padding(.vertical, 4)
+                .frame(maxWidth: .infinity).padding(.vertical, 3)
                 .background(RoundedRectangle(cornerRadius: 6).fill(isToday ? PlanStyle.ink : Color.clear))
             }
         }
@@ -623,7 +669,7 @@ struct PlanRunwayView: View {
                     .font(PlanStyle.digits(10, weight: .medium))
                     .foregroundColor(item.isOver ? Color(hex: "#C0612B") : PlanStyle.secondary)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 2)
                     .background(RoundedRectangle(cornerRadius: 5)
                         .fill(item.isOver ? Color(hex: PlanPalette.short.fill) : Color.clear))
                     .accessibilityLabel("\(item.day.formatted(.dateTime.weekday(.wide).day())): \(PlanText.duration(item.minutes))")
@@ -635,6 +681,7 @@ struct PlanRunwayView: View {
         Text("Only must-be-done-by work · Solid = done · Tinted = planned · Orange dashes = missed (re-spread it) · "
              + "⚑ = must be done by · Load goes orange above your usual \(PlanText.duration(runway.capacityMinutes))")
             .font(.system(size: 10)).foregroundColor(PlanStyle.secondary)
+            .lineLimit(1).truncationMode(.tail)
     }
 }
 
@@ -667,7 +714,7 @@ private struct PlanRunwayCellView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(2)
                 }
             }
-            .frame(maxWidth: .infinity).frame(height: 34)
+            .frame(maxWidth: .infinity).frame(height: PlanLayout.runwayCellHeight)
             .overlay(alignment: .bottom) {
                 if cell.isFlag { Rectangle().fill(PlanStyle.ink).frame(height: 2.5) }
             }
@@ -734,20 +781,19 @@ private struct PlanSuggestionRowView: View {
 
     var body: some View {
         HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text(suggestion.task.title.isEmpty ? "Untitled task" : suggestion.task.title)
-                    .font(.system(size: 14, weight: .semibold)).foregroundColor(Color(hex: "#5B3FB0")).lineLimit(1)
-                Text(suggestion.detailText).font(PlanStyle.digits(12)).foregroundColor(PlanSuggestionStyle.soft)
-                if let due = suggestion.due {
-                    Text("Reminders says \(due.formatted(Date.FormatStyle(timeZone: calendar.timeZone).month(.abbreviated).day()))")
-                        .font(.system(size: 10)).foregroundColor(Color(hex: "#8B7BC4"))
-                }
+                    .font(.system(size: 13, weight: .semibold)).foregroundColor(Color(hex: "#5B3FB0")).lineLimit(1)
+                Text(suggestion.detailText + (suggestion.due.map {
+                    " · Reminders says \($0.formatted(Date.FormatStyle(timeZone: calendar.timeZone).month(.abbreviated).day()))"
+                } ?? ""))
+                .font(PlanStyle.digits(11)).foregroundColor(PlanSuggestionStyle.soft).lineLimit(1)
             }
-            .frame(width: 230, alignment: .leading)
+            .frame(width: PlanLayout.nameWidth, alignment: .leading)
             track.frame(height: 22)
             Button { actions.markSuggestion(suggestion.task) } label: {
                 Text("⚑ Mark").font(.system(size: 12, weight: .semibold)).foregroundColor(PlanSuggestionStyle.ink)
-                    .padding(.horizontal, 14).padding(.vertical, 6)
+                    .padding(.horizontal, 14).padding(.vertical, 4)
                     .background(Capsule().fill(PlanSuggestionStyle.fill))
                     .overlay(Capsule().strokeBorder(PlanSuggestionStyle.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
                     .contentShape(Capsule())
@@ -760,11 +806,12 @@ private struct PlanSuggestionRowView: View {
                 .buttonStyle(.plain).font(.system(size: 11)).foregroundColor(PlanStyle.secondary).underline()
                 .help("Hide it until its date gets closer")
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 2)
+        .frame(minHeight: PlanLayout.railRowHeight)
         .overlay(alignment: .top) {
             Rectangle().fill(Color.clear).frame(height: 1)
                 .overlay(Rectangle().stroke(Color(hex: "#E2D8FA"), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
-                .offset(y: -6)
+                .offset(y: -3)
         }
         .accessibilityElement(children: .contain)
     }

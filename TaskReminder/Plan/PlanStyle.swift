@@ -30,7 +30,7 @@ struct PlanPanel<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         content
-            .padding(18)
+            .padding(.horizontal, 16).padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: PlanStyle.radius, style: .continuous).fill(PlanStyle.card))
             .shadow(color: PlanStyle.ink.opacity(0.05), radius: 6, y: 2)

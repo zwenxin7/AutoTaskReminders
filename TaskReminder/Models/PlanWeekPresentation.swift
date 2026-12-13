@@ -263,6 +263,26 @@ enum PlanPlacementRules {
 }
 
 enum PlanLayout {
+    /// How "Everything this week" uses the window. The user is choosing between these from
+    /// prototypes; until then the week keeps its normal height and the page scrolls (tightOnly).
+    enum WeekStyle { case fillAndScroll, collapsed, tightOnly }
+    nonisolated(unsafe) static var weekStyle: WeekStyle = .tightOnly
+
+    static let sectionSpacing: CGFloat = 8
+    static let modeSwitchHeight: CGFloat = 30
+    static let railRowHeight: CGFloat = 40
+    static let runwayCellHeight: CGFloat = 26
+    static let nameWidth: CGFloat = 320
+    /// The week keeps at least this much height when it fills the rest.
+    static let minimumWeekHeight: CGFloat = 260
+
+    /// The week fills what's left and scrolls inside, keeping the page still, when the list and
+    /// runway leave it room; otherwise the whole page scrolls.
+    static func weekFillsRest(available: CGFloat, topHeight: CGFloat, style: WeekStyle = weekStyle) -> Bool {
+        guard style == .fillAndScroll, topHeight > 0 else { return false }
+        return available - topHeight - modeSwitchHeight - 2 * sectionSpacing >= minimumWeekHeight
+    }
+
     /// Height for the must-be-done-by list above the hour grid: about a third of the space, so the
     /// grid always keeps most of the window.
     static func hoursRailHeight(available: CGFloat) -> CGFloat {

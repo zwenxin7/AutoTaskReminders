@@ -111,6 +111,8 @@ final class PlanWindowModel: ObservableObject {
     @Published var focusedCommitmentID: String?
     /// The home window's section.
     @Published var page: PlanHomePage = .plan
+    /// For the collapsed week style: whether "Everything this week" is open.
+    @Published var showsWeek = false
     /// A task waiting for the Mark sheet, from a context menu elsewhere.
     @Published var markingTask: TaskItem?
     let hoursNavigation: CalendarNavigation
@@ -160,4 +162,10 @@ final class PlanWindowModel: ObservableObject {
         guard let message else { return }
         error = message
     }
+}
+
+
+struct PlanTopHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }

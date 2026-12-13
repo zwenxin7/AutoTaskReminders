@@ -177,9 +177,7 @@ struct PlanSettingsPage: View {
 /// The Data page: the existing Data tab as it is.
 struct PlanDataPage: View {
     var body: some View {
-        ScrollView {
-            AchievementsDashboardView()
-                .padding(.horizontal, 26).padding(.top, 30).padding(.bottom, 24)
-        }
+        // The Data tab scrolls by itself; no second scroll around it.
+        AchievementsDashboardView(dense: true)
     }
 }

@@ -198,6 +198,17 @@ final class PlanHomeRoutingTests: XCTestCase {
         XCTAssertTrue(PlannerRetirement.oldFlowsRetired)
     }
 
+    func testTheWeekFillsTheRestOnlyWhenTheListAndRunwayLeaveRoom() {
+        XCTAssertEqual(PlanLayout.weekStyle, .tightOnly, "Until a week style is chosen, the page scrolls.")
+        XCTAssertFalse(PlanLayout.weekFillsRest(available: 2000, topHeight: 500))
+        XCTAssertTrue(PlanLayout.weekFillsRest(available: 820, topHeight: 500, style: .fillAndScroll))
+        XCTAssertFalse(PlanLayout.weekFillsRest(available: 700, topHeight: 500, style: .fillAndScroll),
+                       "Too little left: the page scrolls.")
+        XCTAssertFalse(PlanLayout.weekFillsRest(available: 820, topHeight: 0, style: .fillAndScroll), "Not measured yet.")
+        XCTAssertFalse(PlanLayout.weekFillsRest(available: 2000, topHeight: 500, style: .tightOnly))
+        XCTAssertFalse(PlanLayout.weekFillsRest(available: 2000, topHeight: 500, style: .collapsed))
+    }
+
     /// Renders each home page with sample data. With PLAN_SCREENSHOT_DIR set, also saves PNGs.
     func testHomePagesRender() throws {
         var calendar = Calendar(identifier: .gregorian)
@@ -247,6 +258,41 @@ final class PlanHomeRoutingTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let directory = ProcessInfo.processInfo.environment["PLAN_SCREENSHOT_DIR"].map(URL.init(fileURLWithPath:))
+        // More marked items: four on the list plus three suggestions, as in daily use.
+        let extra = [
+            Commitment(id: "task:taxes", source: .dueDate, title: "Tax forms", taskID: "taxes", reminderID: "taxes",
+                       mustBeDoneBy: at(17, day: 16), effortMinutes: 120, sessionTaskIDs: ["taxes"]),
+            Commitment(id: "task:site", source: .dueDate, title: "Portfolio site, first version", taskID: "site",
+                       reminderID: "site", mustBeDoneBy: at(17, day: 19), effortMinutes: 240, sessionTaskIDs: ["site"])]
+        let all = commitments + extra
+        let allRows = PlanRail.rows(commitments: all, sessions: sessions, now: now, calendar: calendar)
+        snapshot.commitments = all
+        snapshot.nextRows = allRows.next
+        snapshot.laterRows = allRows.later
+        snapshot.runway = RunwayPresentation.make(start: weekStart, commitments: all, sessions: sessions,
+                                                  capacityMinutes: 120, now: now, calendar: calendar)
+        snapshot.nextUp = NextUp(taskID: "essay", title: "Essay draft", session: nil, detail: "Planned 2:00 PM · 1h")
+        let sizes: [(name: String, size: CGSize)] = [("dense-1440", CGSize(width: 1440, height: 900)),
+                                                     ("dense-1280", CGSize(width: 1280, height: 800))]
+        for (name, size) in sizes {
+            let model = PlanWindowModel(now: now, calendar: calendar, defaults: defaults)
+            let view = PlanHomeView(model: model, suggestionCount: snapshot.suggestions.count,
+                                    plan: AnyView(PlanContentView(snapshot: snapshot, model: model, actions: PlanActions())),
+                                    data: AnyView(PlanDataPage()), settings: AnyView(EmptyView()))
+                .environment(\.timeZone, calendar.timeZone)
+                .frame(width: size.width, height: size.height)
+            let hosting = NSHostingView(rootView: view)
+            hosting.frame = NSRect(origin: .zero, size: size)
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            hosting.layoutSubtreeIfNeeded()
+            let bitmap = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+            hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+            if let directory {
+                let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                try data.write(to: directory.appendingPathComponent("home-plan-\(name).png"))
+            }
+        }
         for page in PlanHomePage.allCases {
             let model = PlanWindowModel(now: now, calendar: calendar, defaults: defaults)
             model.page = page
@@ -259,11 +305,14 @@ final class PlanHomeRoutingTests: XCTestCase {
             let hosting = NSHostingView(rootView: view)
             hosting.frame = NSRect(x: 0, y: 0, width: 1490, height: 900)
             hosting.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            hosting.layoutSubtreeIfNeeded()
             let bitmap = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
             hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
             if let directory {
                 let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-                try data.write(to: directory.appendingPathComponent("home-\(page.rawValue.lowercased()).png"))
+                let file = page == .data ? "home-data-dense.png" : "home-\(page.rawValue.lowercased()).png"
+                try data.write(to: directory.appendingPathComponent(file))
             }
         }
     }
