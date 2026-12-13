@@ -164,7 +164,9 @@ final class LongTermCoordinator: ObservableObject {
               !AlertWindowController.shared.hasBlockingPopup() else { return }
 
         // Planning the week in Dashboard includes this review, so let daily planning open first.
-        if !DailyPlanManager.shared.shouldShowPlanToday(), shouldShowWeeklyReview(at: now) {
+        // The Plan window's pace and Re-spread replace the weekly review, target review and daily check.
+        let reviewsRetired = PlannerRetirement.oldFlowsRetired
+        if !reviewsRetired, !DailyPlanManager.shared.shouldShowPlanToday(), shouldShowWeeklyReview(at: now) {
             markWeeklyReviewShown()
             AlertWindowController.shared.showLongTermWeeklyReview(
                 taskCount: store.plans.filter { $0.state != .completed }.count,
@@ -174,7 +176,7 @@ final class LongTermCoordinator: ObservableObject {
             return
         }
 
-        if let targetReview = dueTargetReview(at: now) {
+        if !reviewsRetired, let targetReview = dueTargetReview(at: now) {
             let report = TargetDateReviewReport.make(
                 plan: targetReview.plan,
                 task: targetReview.task,
@@ -192,7 +194,7 @@ final class LongTermCoordinator: ObservableObject {
             return
         }
 
-        if let todayAnchor = protectedAnchor(on: now), shouldShowDailyCheck(at: now) {
+        if !reviewsRetired, let todayAnchor = protectedAnchor(on: now), shouldShowDailyCheck(at: now) {
             markDailyCheckShown(at: now)
             AlertWindowController.shared.showLongTermDailyCheck(
                 anchor: todayAnchor,

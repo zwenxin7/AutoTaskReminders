@@ -12,6 +12,10 @@ struct PlanActions {
     var move: (String, Date) -> Void = { _, _ in }
     var add: (Date, Commitment) -> Void = { _, _ in }
     var markDone: (PlanSession) -> Void = { _ in }
+    /// Mark a suggested task: opens the Mark sheet.
+    var markSuggestion: (TaskItem) -> Void = { _ in }
+    /// "Not now" on a suggestion.
+    var dismissSuggestion: (PlanSuggestion) -> Void = { _ in }
     var startNext: (NextUp) -> Void = { _ in }
     /// A runway cell was clicked: add, clear or re-spread, by the cell's kind.
     var runwayTap: (RunwayRow, RunwayCell) -> Void = { _, _ in }
@@ -142,8 +146,25 @@ struct PlanContentView: View {
                         Text("Later (\(snapshot.laterRows.count))").font(.system(size: 13, weight: .semibold))
                     }
                 }
+                if !snapshot.suggestions.isEmpty { suggestedRows }
             }
         }
+    }
+
+    private var suggestedRows: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("SUGGESTED").font(PlanStyle.label).tracking(0.8).foregroundColor(PlanSuggestionStyle.ink)
+                Text(PlanSuggestionStyle.caption(snapshot.suggestionSettings))
+                    .font(.system(size: 11)).foregroundColor(PlanStyle.secondary)
+            }
+            .padding(.top, 6)
+            ForEach(snapshot.suggestions) { suggestion in
+                PlanSuggestionRowView(suggestion: suggestion, now: snapshot.now, calendar: calendar, actions: actions)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Suggested")
     }
 
     private func railRow(_ row: PlanRailRow) -> some View {
@@ -685,5 +706,90 @@ private struct PlanRunwayCellView: View {
         case .missed: return Color(hex: PlanPalette.short.text)
         case .open, .closed: return PlanStyle.secondary
         }
+    }
+}
+
+
+// MARK: Suggestions
+
+enum PlanSuggestionStyle {
+    static let ink = Color(hex: "#6D28D9")
+    static let soft = Color(hex: "#7C6AB8")
+    static let line = Color(hex: "#7C3AED")
+    static let fill = Color(hex: "#FBF9FF")
+    static let border = Color(hex: "#B9A6EA")
+
+    static func caption(_ settings: SuggestionSettings) -> String {
+        "Unmarked tasks due within \(settings.days) day\(settings.days == 1 ? "" : "s")"
+            + (settings.includesNew ? " or new in Reminders" : "") + ", \(settings.maximum) at most."
+    }
+}
+
+/// A suggested task in the same row style as the marked ones, faint and dashed.
+private struct PlanSuggestionRowView: View {
+    let suggestion: PlanSuggestion
+    let now: Date
+    let calendar: Calendar
+    let actions: PlanActions
+
+    var body: some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(suggestion.task.title.isEmpty ? "Untitled task" : suggestion.task.title)
+                    .font(.system(size: 14, weight: .semibold)).foregroundColor(Color(hex: "#5B3FB0")).lineLimit(1)
+                Text(suggestion.detailText).font(PlanStyle.digits(12)).foregroundColor(PlanSuggestionStyle.soft)
+                if let due = suggestion.due {
+                    Text("Reminders says \(due.formatted(Date.FormatStyle(timeZone: calendar.timeZone).month(.abbreviated).day()))")
+                        .font(.system(size: 10)).foregroundColor(Color(hex: "#8B7BC4"))
+                }
+            }
+            .frame(width: 230, alignment: .leading)
+            track.frame(height: 22)
+            Button { actions.markSuggestion(suggestion.task) } label: {
+                Text("⚑ Mark").font(.system(size: 12, weight: .semibold)).foregroundColor(PlanSuggestionStyle.ink)
+                    .padding(.horizontal, 14).padding(.vertical, 6)
+                    .background(Capsule().fill(PlanSuggestionStyle.fill))
+                    .overlay(Capsule().strokeBorder(PlanSuggestionStyle.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .frame(width: 210, alignment: .trailing)
+            .help("Put it on the must-be-done-by list. Reminders stays as it is.")
+            .accessibilityLabel("Mark \(suggestion.task.title) must be done by")
+            Button("Not now") { actions.dismissSuggestion(suggestion) }
+                .buttonStyle(.plain).font(.system(size: 11)).foregroundColor(PlanStyle.secondary).underline()
+                .help("Hide it until its date gets closer")
+        }
+        .padding(.vertical, 4)
+        .overlay(alignment: .top) {
+            Rectangle().fill(Color.clear).frame(height: 1)
+                .overlay(Rectangle().stroke(Color(hex: "#E2D8FA"), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+                .offset(y: -6)
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private var track: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            let fractions = PlanRail.trackFractions(due: suggestion.due, now: now, calendar: calendar)
+            ZStack(alignment: .leading) {
+                Capsule().fill(PlanStyle.hairline).frame(height: 2)
+                if let flag = fractions.flag {
+                    Path { path in
+                        path.move(to: CGPoint(x: 0, y: 11)); path.addLine(to: CGPoint(x: width * flag, y: 11))
+                    }
+                    .stroke(PlanSuggestionStyle.line.opacity(0.55), style: StrokeStyle(lineWidth: 2, dash: [4, 3]))
+                    Text("⚑").font(.system(size: 13)).foregroundColor(PlanSuggestionStyle.line)
+                        .offset(x: width * flag - 3, y: -7)
+                } else {
+                    Text("no date yet").font(.system(size: 10)).foregroundColor(Color(hex: "#8B7BC4"))
+                        .offset(x: width * fractions.today + 8, y: -7)
+                }
+                Rectangle().fill(PlanStyle.ink).frame(width: 2, height: 16).offset(x: width * fractions.today - 1)
+            }
+            .frame(height: geometry.size.height)
+        }
+        .accessibilityHidden(true)
     }
 }

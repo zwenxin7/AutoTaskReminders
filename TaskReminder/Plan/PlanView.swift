@@ -10,6 +10,8 @@ struct PlanView: View {
     @ObservedObject private var work = WorkHistoryStore.shared
     @ObservedObject private var focus = FocusStore.shared
     @ObservedObject private var preferences = CommitmentPreferencesStore.shared
+    @ObservedObject private var statuses = CommitmentStatusStore.shared
+    @ObservedObject private var suggestionSettings = SuggestionSettingsStore.shared
     @Environment(\.undoManager) private var undoManager
     @State private var creating = false
     @State private var editing: Commitment?
@@ -68,6 +70,8 @@ struct PlanView: View {
                                  calendar: calendar)
         snapshot.nextUp = MomentumCoordinator.shared.nextUp()
         snapshot.addChoices = PlanTaskChoice.make(commitments: snapshot.commitments, tasks: tasks)
+        snapshot.suggestions = statuses.suggestions
+        snapshot.suggestionSettings = suggestionSettings.value
         return snapshot
     }
 
@@ -81,6 +85,8 @@ struct PlanView: View {
             move: { id, day in move(snapshot.session(id: id), to: day) },
             add: { day, commitment in add(on: day, for: commitment, snapshot: snapshot) },
             markDone: markDone,
+            markSuggestion: { task in model.markingTask = task },
+            dismissSuggestion: { suggestion in dismiss(suggestion) },
             startNext: { next in
                 if !MomentumCoordinator.shared.start(next) { model.fail("This task couldn't be started. Try again.") }
             },
@@ -138,6 +144,17 @@ struct PlanView: View {
         switch planner.setEffort(commitment, minutes: minutes) {
         case .success(let undo): done("Effort set to \(PlanText.duration(minutes))", undo: undo)
         case .failure(let error): model.fail(error.message)
+        }
+    }
+
+    /// "Not now": hidden until its date gets closer. Stored only in TaskReminder.
+    private func dismiss(_ suggestion: PlanSuggestion) {
+        let key = suggestion.task.reminderID.isEmpty ? suggestion.task.id : suggestion.task.reminderID
+        let previous = preferences.value.dismissedSuggestions[key]
+        preferences.update { $0.dismissedSuggestions[key] = PlanSuggestionRules.dismissalValue(for: suggestion) }
+        done(suggestion.daysLeft == nil ? "Hidden. It won't be suggested again." : "Hidden until its date gets closer.") {
+            preferences.update { $0.dismissedSuggestions[key] = previous }
+            return nil
         }
     }
 

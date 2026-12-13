@@ -386,6 +386,12 @@ class TaskScheduler: ObservableObject {
     }
     
     func showDailyPlan() {
+        if PlannerRetirement.oldFlowsRetired {
+            // The Plan Today time now opens the Plan window on today.
+            PlanWindowController.shared.showWindow(on: nowProvider(), page: .plan)
+            DailyPlanManager.shared.markPlanShown()
+            return
+        }
         FocusStore.shared.refreshHistory()
         FocusStore.shared.offerPlan(evenIfEmpty: true)
         DashboardWindowController.shared.showWindow(showHome: true)
@@ -498,6 +504,8 @@ class TaskScheduler: ObservableObject {
 
     /// Offers a new time once after a session is missed, when the user isn't in a calendar event.
     private func presentMissedSession(_ missed: [DailyPlanBlock], at now: Date) -> Bool {
+        // Missed sessions now show on the runway with Re-spread; no popup for each one.
+        guard !PlannerRetirement.oldFlowsRetired else { return false }
         let delays = DailyPlanManager.shared.reminderDelays
         let ready = missed.filter { block in
             guard let task = currentTask(for: block.taskID), !task.isCompleted, !hasOpenSession(for: task) else { return false }
@@ -804,7 +812,8 @@ class TaskScheduler: ObservableObject {
         let missed = DailyPlanManager.shared.missedBlocks(at: now)
         if presentMissedSession(missed, at: now) { return }
         // While a missed session waits for an event to end, don't show the same task another way.
-        let waitingIDs = Set(missed.map { ReminderSyncEngine.shared.groupID(for: $0.taskID) })
+        let waitingIDs = PlannerRetirement.oldFlowsRetired ? []
+            : Set(missed.map { ReminderSyncEngine.shared.groupID(for: $0.taskID) })
         let delays = DailyPlanManager.shared.reminderDelays
         let pool = DailyPlanManager.shared.automaticReminderTasks(from: tasks, at: now)
             .filter { !waitingIDs.contains($0.id) && delays[$0.id].map { $0.until <= now } ?? true }

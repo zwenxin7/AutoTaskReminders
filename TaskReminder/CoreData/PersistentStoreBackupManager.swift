@@ -311,3 +311,39 @@ struct PersistentStoreBackupManager {
         return backupURL
     }
 }
+
+extension PersistentStoreBackupManager {
+    /// A verified copy of the current store in Backups, before a data change that isn't a model
+    /// upgrade. Returns nil when there is no store yet.
+    @discardableResult
+    func createVerifiedSnapshot(sourceURL: URL = CoreDataStack.productionStoreURL, now: Date = Date(),
+                                prefix: String) throws -> URL? {
+        let fileManager = FileManager.default
+        guard fileManager.fileExists(atPath: sourceURL.path) else { return nil }
+        let metadata = try NSPersistentStoreCoordinator.metadataForPersistentStore(
+            ofType: NSSQLiteStoreType, at: sourceURL, options: nil)
+        let model = CoreDataStack.makeManagedObjectModel(version: CoreDataStack.currentModelVersion)
+        guard model.isConfiguration(withName: nil, compatibleWithStoreMetadata: metadata) else {
+            throw PersistentStoreBackupError.incompatibleStore
+        }
+        let directory = sourceURL.deletingLastPathComponent().appendingPathComponent("Backups", isDirectory: true)
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let backupURL = directory.appendingPathComponent("\(prefix)-\(formatter.string(from: now)).sqlite")
+        let copier = NSPersistentStoreCoordinator(managedObjectModel: model)
+        try copier.replacePersistentStore(at: backupURL, destinationOptions: nil, withPersistentStoreFrom: sourceURL,
+                                          sourceOptions: [NSReadOnlyPersistentStoreOption: true], ofType: NSSQLiteStoreType)
+        do {
+            let verifier = NSPersistentStoreCoordinator(managedObjectModel: model)
+            let store = try verifier.addPersistentStore(ofType: NSSQLiteStoreType, configurationName: nil, at: backupURL,
+                                                        options: [NSReadOnlyPersistentStoreOption: true])
+            try verifier.remove(store)
+        } catch {
+            throw PersistentStoreBackupError.backupVerificationFailed(error.localizedDescription)
+        }
+        return backupURL
+    }
+}

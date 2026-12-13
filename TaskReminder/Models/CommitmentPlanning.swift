@@ -515,12 +515,15 @@ struct CommitmentPreferences: Codable, Equatable {
     var titles: [String: String] = [:]
     /// Effort chosen for a task that has only a Reminders due date, by Reminder ID.
     var efforts: [String: Int] = [:]
+    /// Suggestions answered "Not now", by Reminder ID, with the days left at that moment
+    /// (`Int.max` for a task with no date). One comes back only once fewer days are left.
+    var dismissedSuggestions: [String: Int] = [:]
 
     func isRemoved(_ reminderID: String) -> Bool { removed[reminderID] != nil }
 
     init() {}
 
-    private enum CodingKeys: String, CodingKey { case removed, marked = "kept", titles, efforts, version }
+    private enum CodingKeys: String, CodingKey { case removed, marked = "kept", titles, efforts, version, dismissedSuggestions }
 
     /// Fields added later read as empty from older saves.
     init(from decoder: Decoder) throws {
@@ -528,6 +531,7 @@ struct CommitmentPreferences: Codable, Equatable {
         removed = try values.decodeIfPresent([String: String].self, forKey: .removed) ?? [:]
         marked = try values.decodeIfPresent(Set<String>.self, forKey: .marked) ?? []
         version = try values.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        dismissedSuggestions = try values.decodeIfPresent([String: Int].self, forKey: .dismissedSuggestions) ?? [:]
         titles = try values.decodeIfPresent([String: String].self, forKey: .titles) ?? [:]
         efforts = try values.decodeIfPresent([String: Int].self, forKey: .efforts) ?? [:]
     }

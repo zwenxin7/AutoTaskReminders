@@ -29,21 +29,22 @@ final class PlanWindowController: NSObject, NSWindowDelegate {
         showWindow()
     }
 
-    func showWindow(on date: Date? = nil) {
+    func showWindow(on date: Date? = nil, page: PlanHomePage? = nil) {
         if let date { model.show(weekOf: date) }
+        if let page { model.page = page }
         if window == nil {
-            let hosting = NSHostingView(rootView: PlanView(model: model))
+            let hosting = NSHostingView(rootView: PlanHomeLiveView(model: model))
             hosting.sizingOptions = []
             let window = PlanWindow(
-                contentRect: NSRect(origin: .zero, size: NSSize(width: 1280, height: 860)),
+                contentRect: NSRect(origin: .zero, size: NSSize(width: 1490, height: 900)),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                 backing: .buffered, defer: false)
             window.setHostedContent(hosting)
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
-            window.title = "Plan"
+            window.title = "TaskReminder"
             window.backgroundColor = NSColor(Color(hex: PlanPalette.page))
-            window.minSize = NSSize(width: 980, height: 640)
+            window.minSize = NSSize(width: 1180, height: 640)
             window.tabbingMode = .disallowed
             window.isReleasedWhenClosed = false
             window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
@@ -57,5 +58,19 @@ final class PlanWindowController: NSObject, NSWindowDelegate {
     func windowDidResignKey(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === self.window else { return }
         window.level = .normal
+    }
+}
+
+
+/// The live home window: the Plan page with the stores, Data and Settings beside it.
+struct PlanHomeLiveView: View {
+    @ObservedObject var model: PlanWindowModel
+    @ObservedObject private var statuses = CommitmentStatusStore.shared
+
+    var body: some View {
+        PlanHomeView(model: model, suggestionCount: statuses.suggestions.count,
+                     plan: AnyView(PlanView(model: model)),
+                     data: AnyView(PlanDataPage()),
+                     settings: AnyView(PlanSettingsPage(suggestions: SuggestionSettingsStore.shared)))
     }
 }

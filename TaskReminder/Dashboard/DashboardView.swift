@@ -1036,7 +1036,8 @@ private struct MainDashboardView: View {
     private func updateFocus(offersPlan: Bool) {
         if offersPlan { FocusStore.shared.refreshHistory() }
         let hasNewPeriod = FocusStore.shared.refreshPlan()
-        if offersPlan || hasNewPeriod { FocusStore.shared.offerPlan() }
+        // Plan Today and Plan Week checklists are retired; the Plan window plans instead.
+        if (offersPlan || hasNewPeriod) && !PlannerRetirement.oldFlowsRetired { FocusStore.shared.offerPlan() }
     }
 }
 
@@ -1233,8 +1234,9 @@ struct AchievementOverviewLayout: Layout {
     }
 }
 
-private struct AchievementsDashboardView: View {
+struct AchievementsDashboardView: View {
     @ObservedObject private var store = AchievementStore.shared
+    @ObservedObject private var statuses = CommitmentStatusStore.shared
     @Environment(\.usesCompactTaskRows) private var compact
     private let columns = [GridItem(.adaptive(minimum: 220), spacing: Spacing.md)]
 
@@ -1253,10 +1255,11 @@ private struct AchievementsDashboardView: View {
             value: "\(store.metrics.completedTasks)",
             detail: "Next celebration at \(store.nextTaskMilestone)"
         )
+        // Replaces "Long-term tasks": what's on the must-be-done-by list now.
         AchievementStatCard(
-            title: "Long-term tasks",
-            value: "\(store.metrics.completedLongTermTasks)",
-            detail: "Next celebration at \(store.nextLongTermMilestone)"
+            title: "Must be done by",
+            value: "\(statuses.commitmentCount)",
+            detail: statuses.commitmentCount == 1 ? "item on your list" : "items on your list"
         )
     }
 

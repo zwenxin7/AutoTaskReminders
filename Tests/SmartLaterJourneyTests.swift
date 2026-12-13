@@ -121,6 +121,9 @@ final class SmartLaterJourneyTests: XCTestCase {
     }
 
     func testMissedSessionWaitsForTheEventThenRemindsOnce() async throws {
+        // Exercises the old flow, which stays in the code for one release behind PlannerRetirement.
+        PlannerRetirement.oldFlowsRetired = false
+        defer { PlannerRetirement.oldFlowsRetired = true }
         let item = task("missed"), id = UUID().uuidString
         ReminderSyncEngine.shared.allTasks = [item]
         var block = DailyPlanBlock(task: item, startDate: now, durationMinutes: 30)

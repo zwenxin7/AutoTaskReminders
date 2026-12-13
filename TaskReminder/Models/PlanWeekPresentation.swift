@@ -73,6 +73,15 @@ enum PlanRail {
         LongTermPlanningRules.mondayStart(for: now, calendar: calendar)
     }
 
+    /// Where a date and today fall on the 14-day track, from 0 to 1. A date off the track pins to
+    /// its end.
+    static func trackFractions(due: Date?, now: Date, calendar: Calendar) -> (flag: Double?, today: Double) {
+        let start = trackStart(now: now, calendar: calendar)
+        let span = calendar.date(byAdding: .day, value: spanDays, to: start)!.timeIntervalSince(start)
+        func fraction(_ date: Date) -> Double { min(max(date.timeIntervalSince(start) / span, 0), 1) }
+        return (due.map(fraction), fraction(now))
+    }
+
     static func row(for commitment: Commitment, sessions: [PlanSession], now: Date,
                     calendar: Calendar) -> PlanRailRow {
         let pace = CommitmentPace.make(for: commitment, sessions: sessions, now: now)

@@ -102,11 +102,12 @@ final class EdgeCalendarIntegrationTests: XCTestCase {
         let day = rules.date()
         let original = rules.event(id: "old", start: day, end: day.addingTimeInterval(3600))
         var continuation: CheckedContinuation<[CalendarEventSnapshot], Error>?
-        let pending = Task { await feed.load(on: day, selectedIDs: ["selected"]) { _, _ in
+        // The rules' own calendar, so the expected range doesn't depend on the Mac's time zone.
+        let pending = Task { await feed.load(on: day, selectedIDs: ["selected"], calendar: rules.calendar) { _, _ in
             try await withCheckedThrowingContinuation { continuation = $0 }
         } }
         while continuation == nil { await Task.yield() }
-        await feed.load(on: day, selectedIDs: ["new"]) { range, ids in
+        await feed.load(on: day, selectedIDs: ["new"], calendar: rules.calendar) { range, ids in
             XCTAssertEqual(ids, ["new"])
             XCTAssertEqual(range.start, rules.calendar.date(byAdding: .day, value: -1, to: rules.calendar.startOfDay(for: day)))
             return []

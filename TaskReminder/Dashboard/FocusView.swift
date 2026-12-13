@@ -212,8 +212,10 @@ private struct FocusNowLine: View {
 
     private var planButton: some View {
         HStack(spacing: Spacing.sm) {
-            Button("Plan today") { store.openPlan(.today) }
-                .buttonStyle(PillButtonStyle(size: .regular)).accessibilityIdentifier("focus-plan-today")
+            if !PlannerRetirement.oldFlowsRetired {
+                Button("Plan today") { store.openPlan(.today) }
+                    .buttonStyle(PillButtonStyle(size: .regular)).accessibilityIdentifier("focus-plan-today")
+            }
             Button("Plan") { PlanWindowController.shared.showWindow() }
                 .buttonStyle(PillButtonStyle(kind: .quiet, size: .regular)).accessibilityIdentifier("focus-open-plan")
                 .help("Open the Plan window: what must be done by when, spread over the week")
@@ -480,7 +482,7 @@ private struct FocusChoices: View {
                     : FocusText.week(planner.thisWeek, planner)).captionStyle()
                 Spacer(minLength: Spacing.md)
                 FocusAddButton(store: store, planner: planner, period: store.showsToday ? planner.today : planner.thisWeek)
-                if !store.showsToday {
+                if !store.showsToday && !PlannerRetirement.oldFlowsRetired {
                     Button("Plan next week") { store.openPlan(.nextWeek) }
                         .buttonStyle(PillButtonStyle(kind: .quiet))
                         .accessibilityIdentifier("focus-plan-next-week")
@@ -550,7 +552,7 @@ private struct FocusChoices: View {
     // Outside planning, unfinished work takes one quiet line.
     @ViewBuilder private func review(_ period: FocusPeriod, kind: FocusDraft.Kind) -> some View {
         let count = planner.carryover(to: period, state: store.state).count
-        if count > 0 {
+        if count > 0 && !PlannerRetirement.oldFlowsRetired {
             HStack {
                 Text("\(count) unfinished \(count == 1 ? "task" : "tasks") from \(kind == .today ? "earlier" : "past weeks")")
                     .captionStyle()

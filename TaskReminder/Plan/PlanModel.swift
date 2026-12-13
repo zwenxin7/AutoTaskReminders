@@ -37,6 +37,9 @@ struct PlanSnapshot {
     var hours: PlanHoursPresentation? = nil
     /// Tasks offered when adding on the hour grid: must-be-done-by items first.
     var addChoices: [PlanTaskChoice] = []
+    /// Unmarked tasks offered to mark, under the must-be-done-by rows.
+    var suggestions: [PlanSuggestion] = []
+    var suggestionSettings = SuggestionSettings()
 
     static func make(now: Date, weekStart: Date, plans: [LongTermPlan], tasks: [TaskItem],
                      preferences: CommitmentPreferences = CommitmentPreferences(),
@@ -106,6 +109,8 @@ final class PlanWindowModel: ObservableObject {
     @Published var isWorking = false
     /// The item opened from a mark elsewhere. It's highlighted and scrolled into view.
     @Published var focusedCommitmentID: String?
+    /// The home window's section.
+    @Published var page: PlanHomePage = .plan
     /// A task waiting for the Mark sheet, from a context menu elsewhere.
     @Published var markingTask: TaskItem?
     let hoursNavigation: CalendarNavigation

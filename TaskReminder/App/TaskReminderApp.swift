@@ -10,8 +10,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         registerLoginItem()
         observeSystemEvents()
         EdgeDeadlinesWindowController.shared.start()
-        MiniProgressController.shared.startDesktopCompanion { screen in
-            DashboardWindowController.shared.showWindow(on: screen, showHome: true)
+        MiniProgressController.shared.startDesktopCompanion { _ in
+            // The pill's "open" goes to the home window: Plan.
+            PlanWindowController.shared.showWindow(page: .plan)
         }
 
         Task { @MainActor in
@@ -156,10 +157,19 @@ struct TaskReminderApp: App {
         MenuBarExtra("TaskReminder", systemImage: "bell.badge.fill") {
             Button(action: {
                 presentAfterMenuCloses {
+                    PlanWindowController.shared.showWindow(page: .plan)
+                }
+            }) {
+                Label("Open TaskReminder", systemImage: "flag.checkered")
+            }
+
+            // The old Dashboard stays reachable for one release.
+            Button(action: {
+                presentAfterMenuCloses {
                     DashboardWindowController.shared.showWindow()
                 }
             }) {
-                Label("Open Dashboard", systemImage: "rectangle.split.2x1")
+                Label("Classic Dashboard", systemImage: "rectangle.split.2x1")
             }
 
             Button(action: {
@@ -168,15 +178,6 @@ struct TaskReminderApp: App {
                 }
             }) {
                 Label("Small To-Dos", systemImage: "basket")
-            }
-            .disabled(!appHealth.canUseLocalData)
-
-            Button(action: {
-                presentAfterMenuCloses {
-                    PlanWindowController.shared.showWindow()
-                }
-            }) {
-                Label("Plan", systemImage: "flag.checkered")
             }
             .disabled(!appHealth.canUseLocalData)
 

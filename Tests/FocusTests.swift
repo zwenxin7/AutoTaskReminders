@@ -605,6 +605,9 @@ final class FocusTests: XCTestCase {
     }
 
     func testNativeControlsPlanAddRemoveAndUndo() throws {
+        // Exercises the old flow, which stays in the code for one release behind PlannerRetirement.
+        PlannerRetirement.oldFlowsRetired = false
+        defer { PlannerRetirement.oldFlowsRetired = true }
         exposeControls()
         var big = task("proposal"); big.steps = [task("outline")]
         roots = [big, task("a", due: at(0)), task("b", due: at(0)), task("c")]
