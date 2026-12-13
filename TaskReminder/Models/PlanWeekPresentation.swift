@@ -263,25 +263,11 @@ enum PlanPlacementRules {
 }
 
 enum PlanLayout {
-    /// How "Everything this week" uses the window. The user is choosing between these from
-    /// prototypes; until then the week keeps its normal height and the page scrolls (tightOnly).
-    enum WeekStyle { case fillAndScroll, collapsed, tightOnly }
-    nonisolated(unsafe) static var weekStyle: WeekStyle = .tightOnly
-
     static let sectionSpacing: CGFloat = 8
     static let modeSwitchHeight: CGFloat = 30
     static let railRowHeight: CGFloat = 40
     static let runwayCellHeight: CGFloat = 26
     static let nameWidth: CGFloat = 320
-    /// The week keeps at least this much height when it fills the rest.
-    static let minimumWeekHeight: CGFloat = 260
-
-    /// The week fills what's left and scrolls inside, keeping the page still, when the list and
-    /// runway leave it room; otherwise the whole page scrolls.
-    static func weekFillsRest(available: CGFloat, topHeight: CGFloat, style: WeekStyle = weekStyle) -> Bool {
-        guard style == .fillAndScroll, topHeight > 0 else { return false }
-        return available - topHeight - modeSwitchHeight - 2 * sectionSpacing >= minimumWeekHeight
-    }
 
     /// Height for the must-be-done-by list above the hour grid: about a third of the space, so the
     /// grid always keeps most of the window.
@@ -610,5 +596,58 @@ struct PlanHoursPresentation: Equatable {
     /// The time at a point in a day column, snapped to quarter hours.
     static func time(on day: Date, offsetMinutes: Double, firstHour: Int, calendar: Calendar) -> Date {
         CalendarGridRules.date(on: day, minute: Double(firstHour * 60) + offsetMinutes, calendar: calendar)
+    }
+}
+
+// MARK: Compact list
+
+/// One must-be-done-by item as a small chip: the essentials only.
+struct CompactCommitmentChip: Identifiable, Equatable {
+    enum Status: Equatable {
+        case pastDue
+        /// Short by this many minutes; clicking re-spreads.
+        case short(Int)
+        case onPace
+    }
+
+    var id: String { row.id }
+    var row: PlanRailRow
+    var daysText: String
+    var isLate: Bool
+    var progress: Double
+    var status: Status
+    /// Full name and date, for hover and VoiceOver.
+    var help: String
+
+    var statusText: String {
+        switch status {
+        case .pastDue: return "Past due"
+        case .short(let minutes): return "−\(PlanText.compactDuration(minutes)) ↻"
+        case .onPace: return "✓ pace"
+        }
+    }
+
+    static func make(_ row: PlanRailRow, calendar: Calendar) -> CompactCommitmentChip {
+        let days = row.daysLeft
+        let daysText = days < 0 ? "\(-days)d over" : days == 0 ? "today" : "\(days)d"
+        let status: Status
+        switch row.status {
+        case .pastDue: status = .pastDue
+        case .shortBy(let minutes): status = .short(minutes)
+        case .onPace: status = .onPace
+        }
+        let date = row.commitment.mustBeDoneBy.formatted(
+            Date.FormatStyle(timeZone: calendar.timeZone).weekday(.abbreviated).month(.abbreviated).day())
+        return CompactCommitmentChip(row: row, daysText: daysText, isLate: days < 0, progress: row.pace.percentDone ?? 0,
+                                     status: status, help: "\(row.title) · must be done by \(date) · \(row.detailText)")
+    }
+}
+
+extension PlanText {
+    /// "1h30", "1h", "45m": the shortest form, for chips.
+    static func compactDuration(_ minutes: Int) -> String {
+        let value = max(minutes, 0), hours = value / 60, rest = value % 60
+        if hours == 0 { return "\(rest)m" }
+        return rest == 0 ? "\(hours)h" : "\(hours)h\(String(format: "%02d", rest))"
     }
 }

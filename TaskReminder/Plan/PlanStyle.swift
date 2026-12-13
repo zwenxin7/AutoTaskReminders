@@ -91,6 +91,7 @@ struct PlanSegmented<Value: Hashable>: View {
                 let isOn = option.value == selection
                 Button { selection = option.value } label: {
                     Text(option.title).font(.system(size: 12, weight: .semibold))
+                        .lineLimit(1).fixedSize()
                         .foregroundColor(isOn ? .white : PlanStyle.ink)
                         .padding(.horizontal, 14).padding(.vertical, 6)
                         .frame(maxWidth: .infinity)

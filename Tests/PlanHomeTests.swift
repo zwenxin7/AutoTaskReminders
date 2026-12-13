@@ -198,17 +198,6 @@ final class PlanHomeRoutingTests: XCTestCase {
         XCTAssertTrue(PlannerRetirement.oldFlowsRetired)
     }
 
-    func testTheWeekFillsTheRestOnlyWhenTheListAndRunwayLeaveRoom() {
-        XCTAssertEqual(PlanLayout.weekStyle, .tightOnly, "Until a week style is chosen, the page scrolls.")
-        XCTAssertFalse(PlanLayout.weekFillsRest(available: 2000, topHeight: 500))
-        XCTAssertTrue(PlanLayout.weekFillsRest(available: 820, topHeight: 500, style: .fillAndScroll))
-        XCTAssertFalse(PlanLayout.weekFillsRest(available: 700, topHeight: 500, style: .fillAndScroll),
-                       "Too little left: the page scrolls.")
-        XCTAssertFalse(PlanLayout.weekFillsRest(available: 820, topHeight: 0, style: .fillAndScroll), "Not measured yet.")
-        XCTAssertFalse(PlanLayout.weekFillsRest(available: 2000, topHeight: 500, style: .tightOnly))
-        XCTAssertFalse(PlanLayout.weekFillsRest(available: 2000, topHeight: 500, style: .collapsed))
-    }
-
     /// Renders each home page with sample data. With PLAN_SCREENSHOT_DIR set, also saves PNGs.
     func testHomePagesRender() throws {
         var calendar = Calendar(identifier: .gregorian)
@@ -272,10 +261,12 @@ final class PlanHomeRoutingTests: XCTestCase {
         snapshot.runway = RunwayPresentation.make(start: weekStart, commitments: all, sessions: sessions,
                                                   capacityMinutes: 120, now: now, calendar: calendar)
         snapshot.nextUp = NextUp(taskID: "essay", title: "Essay draft", session: nil, detail: "Planned 2:00 PM · 1h")
-        let sizes: [(name: String, size: CGSize)] = [("dense-1440", CGSize(width: 1440, height: 900)),
-                                                     ("dense-1280", CGSize(width: 1280, height: 800))]
-        for (name, size) in sizes {
+        let sizes: [(name: String, size: CGSize, compact: Bool)] = [
+            ("dense-1440", CGSize(width: 1440, height: 900), false), ("full-1280", CGSize(width: 1280, height: 800), false),
+            ("compact-1280", CGSize(width: 1280, height: 800), true)]
+        for (name, size, compact) in sizes {
             let model = PlanWindowModel(now: now, calendar: calendar, defaults: defaults)
+            model.compactList = compact
             let view = PlanHomeView(model: model, suggestionCount: snapshot.suggestions.count,
                                     plan: AnyView(PlanContentView(snapshot: snapshot, model: model, actions: PlanActions())),
                                     data: AnyView(PlanDataPage()), settings: AnyView(EmptyView()))
@@ -315,5 +306,65 @@ final class PlanHomeRoutingTests: XCTestCase {
                 try data.write(to: directory.appendingPathComponent(file))
             }
         }
+    }
+}
+
+final class CompactCommitmentChipTests: XCTestCase {
+    private let calendar: Calendar = {
+        var value = Calendar(identifier: .gregorian)
+        value.timeZone = TimeZone(identifier: "America/New_York")!
+        return value
+    }()
+    private func at(_ hour: Int, day: Int = 9) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour))!
+    }
+    private func chip(by date: Date, effort: Int, done: Int = 0, planned: Int = 0) -> CompactCommitmentChip {
+        let commitment = Commitment(id: "task:essay", source: .dueDate, title: "Essay draft", taskID: "essay", reminderID: "essay",
+                                    mustBeDoneBy: date, effortMinutes: effort, sessionTaskIDs: ["essay"])
+        var blocks: [DailyPlanBlock] = []
+        if done > 0 {
+            var block = DailyPlanBlock(task: TaskItem(id: "essay", reminderID: "essay"), startDate: at(6), durationMinutes: done)
+            block.state = .completed; blocks.append(block)
+        }
+        if planned > 0 {
+            blocks.append(DailyPlanBlock(task: TaskItem(id: "essay", reminderID: "essay"), startDate: at(14), durationMinutes: planned))
+        }
+        let sessions = PlanSessionReader.sessions(blocks: blocks, anchors: [], now: at(9))
+        return .make(PlanRail.row(for: commitment, sessions: sessions, now: at(9), calendar: calendar), calendar: calendar)
+    }
+
+    func testStatusDaysAndProgress() {
+        let short = chip(by: at(18, day: 14), effort: 240, done: 60, planned: 90)
+        XCTAssertEqual(short.status, .short(90))
+        XCTAssertEqual(short.statusText, "−1h30 ↻")
+        XCTAssertEqual(short.daysText, "5d")
+        XCTAssertFalse(short.isLate)
+        XCTAssertEqual(short.progress, 0.25, accuracy: 0.001)
+        XCTAssertTrue(short.help.contains("Essay draft · must be done by Mon, Dec 14"))
+
+        let onPace = chip(by: at(23), effort: 60, planned: 60)
+        XCTAssertEqual(onPace.status, .onPace)
+        XCTAssertEqual(onPace.statusText, "✓ pace")
+        XCTAssertEqual(onPace.daysText, "today")
+
+        let late = chip(by: at(12, day: 6), effort: 60)
+        XCTAssertEqual(late.status, .pastDue)
+        XCTAssertEqual(late.statusText, "Past due")
+        XCTAssertEqual(late.daysText, "3d over")
+        XCTAssertTrue(late.isLate)
+
+        XCTAssertEqual(PlanText.compactDuration(60), "1h")
+        XCTAssertEqual(PlanText.compactDuration(45), "45m")
+        XCTAssertEqual(PlanText.compactDuration(125), "2h05")
+    }
+
+    @MainActor
+    func testTheCompactChoiceIsRemembered() throws {
+        let suite = "CompactCommitmentChipTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertFalse(PlanWindowModel(defaults: defaults).compactList, "Full to start.")
+        PlanWindowModel(defaults: defaults).compactList = true
+        XCTAssertTrue(PlanWindowModel(defaults: defaults).compactList)
     }
 }

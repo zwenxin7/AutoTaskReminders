@@ -111,8 +111,11 @@ final class PlanWindowModel: ObservableObject {
     @Published var focusedCommitmentID: String?
     /// The home window's section.
     @Published var page: PlanHomePage = .plan
-    /// For the collapsed week style: whether "Everything this week" is open.
-    @Published var showsWeek = false
+    /// Must be done by as compact chips (marked items only) instead of full rows. Remembered.
+    @Published var compactList: Bool {
+        didSet { defaults.set(compactList, forKey: Self.compactListKey) }
+    }
+    static let compactListKey = "plan.mustBeDoneByCompact"
     /// A task waiting for the Mark sheet, from a context menu elsewhere.
     @Published var markingTask: TaskItem?
     let hoursNavigation: CalendarNavigation
@@ -124,6 +127,7 @@ final class PlanWindowModel: ObservableObject {
         self.defaults = defaults
         // The last view chosen opens again.
         mode = defaults.string(forKey: PlanDisplayMode.storageKey).flatMap(PlanDisplayMode.init(rawValue:)) ?? .spread
+        compactList = defaults.bool(forKey: Self.compactListKey)
         weekStart = LongTermPlanningRules.mondayStart(for: now, calendar: calendar)
         hoursNavigation = CalendarNavigation(date: now, mode: .week, calendar: calendar)
         hoursNavigation.showsTasks = false
@@ -162,10 +166,4 @@ final class PlanWindowModel: ObservableObject {
         guard let message else { return }
         error = message
     }
-}
-
-
-struct PlanTopHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
